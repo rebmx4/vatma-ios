@@ -43,7 +43,7 @@ struct PhoneDiskApp: App {
                 if computers.connected {
                     DiskScreen(disk: disk, transfers: transfers, filesLock: filesLock)
                 } else {
-                    PairComputerScreen(computers: computers, pendingInvitation: $pendingInvitation)
+                    PairComputerScreen(computers: computers, filesLock: filesLock, pendingInvitation: $pendingInvitation)
                 }
             }
                 .preferredColorScheme(.dark)
@@ -67,14 +67,11 @@ struct PhoneDiskApp: App {
                 .onReceive(computers.$computer.dropFirst()) { computer in
                     disk.resetWebsite()
                     if computer != nil || PairedComputer.hasLegacyComputer { disk.reload() }
-                    if computer != nil {
-                        if addComputer { addComputer = false }
-                        else if !filesLock.enabled { lockSettings = true }
-                    }
+                    if computer != nil && addComputer { addComputer = false }
                 }
                 .onReceive(disk.openProtection) { lockSettings = true }
-                .onReceive(disk.closeComputer) { disconnect = true }
-                .onReceive(disk.openPairing) { addComputer = true }
+                .onReceive(disk.closeComputer) { if !filesLock.needsUnlock { disconnect = true } }
+                .onReceive(disk.openPairing) { if !filesLock.needsUnlock { addComputer = true } }
                 .onReceive(disk.accessLost) { Task { await computers.disconnect(revoke: false) } }
                 .onOpenURL { url in
                     guard let invitation = PairInvitation(url.absoluteString) else { return }
@@ -83,10 +80,9 @@ struct PhoneDiskApp: App {
                 }
                 .sheet(isPresented: $addComputer, onDismiss: {
                     pendingInvitation = nil
-                    if PairedComputer.load() != nil && !filesLock.enabled { lockSettings = true }
                 }) {
                     NavigationStack {
-                        PairComputerScreen(computers: computers, pendingInvitation: $pendingInvitation)
+                        PairComputerScreen(computers: computers, filesLock: filesLock, pendingInvitation: $pendingInvitation)
                             .toolbar {
                                 ToolbarItem(placement: .cancellationAction) {
                                     Button("Закрыть") { addComputer = false }
@@ -102,20 +98,19 @@ struct PhoneDiskApp: App {
                         Task { try? await transfers.scan() }
                     }
                     if state == .background {
-                        filesLock.background()
+                        filesLock.lock()
                         if filesLock.enabled { disk.pauseMedia() }
                         Transfers.schedule()
                     }
                 }
-                .confirmationDialog("Защита «Файлов»", isPresented: $lockSettings, titleVisibility: .visible) {
-                    if filesLock.enabled {
-                        Button("Отключить защиту", role: .destructive) { Task { await filesLock.setEnabled(false) } }
-                    } else {
-                        Button("Включить Face ID или код iPhone") { Task { await filesLock.setEnabled(true) } }
+                .confirmationDialog("Защита «Моего диска»", isPresented: $lockSettings, titleVisibility: .visible) {
+                    Button("Заблокировать сейчас") {
+                        filesLock.lock()
+                        disk.pauseMedia()
                     }
                     Button("Закрыть", role: .cancel) {}
                 } message: {
-                    Text("Системная проверка открывает «Файлы» после запуска и возврата в приложение.")
+                    Text("Face ID или код iPhone требуются для доступа к папкам и передачам.")
                 }
                 .alert("Отключить компьютер?", isPresented: $disconnect) {
                     Button("Отключить", role: .destructive) { Task { await computers.disconnect(revoke: true) } }
@@ -551,10 +546,10 @@ struct DiskScreen: View {
                     .opacity(currentTab == .transfers || filesLock.needsUnlock ? 0 : 1)
                     .allowsHitTesting(currentTab != .transfers && !filesLock.needsUnlock)
                     .accessibilityHidden(currentTab == .transfers || filesLock.needsUnlock)
-                if currentTab != .transfers && filesLock.needsUnlock { unlockScreen }
-                if currentTab == .transfers { queue }
+                if filesLock.needsUnlock { unlockScreen }
+                else if currentTab == .transfers { queue }
             }
-            if currentTab == .transfers { transferControls }
+            if currentTab == .transfers && !filesLock.needsUnlock { transferControls }
             transferTabs
         }
         .background(Color.black)
@@ -569,6 +564,7 @@ struct DiskScreen: View {
         }
         .onReceive(disk.openTransfers) { showTransfers(.download) }
         .onReceive(disk.uploadSelection) { selection in
+            guard !filesLock.needsUnlock else { return }
             pickerType=selection.type
             pickPhotos=selection.type != "files"
             if let destination=selection.destination { pick(destination) }
@@ -611,7 +607,7 @@ struct DiskScreen: View {
 
     private var unlockScreen: some View {
         ContentUnavailableView {
-            Label("Файлы защищены", systemImage: "lock")
+            Label("«Мой диск» заблокирован", systemImage: "lock")
         } actions: {
             Button("Разблокировать") { Task { await filesLock.unlock() } }
                 .buttonStyle(.borderedProminent)
@@ -620,7 +616,7 @@ struct DiskScreen: View {
     }
 
     private func unlockIfNeeded() {
-        guard phase == .active, currentTab == .files, filesLock.needsUnlock,
+        guard phase == .active, filesLock.needsUnlock,
               !filesLock.authenticating, !offeredUnlock else { return }
         offeredUnlock = true
         Task { await filesLock.unlock() }
@@ -896,11 +892,7 @@ struct DiskScreen: View {
                 if !selectingTransfers {
                     if job.downloadURL != nil {
                         if job.isFinished, let name = job.localName {
-                            if filesLock.needsUnlock {
-                                transferIcon("Разблокировать скачанный файл", "lock") { Task { await filesLock.unlock() } }
-                            } else {
-                                completedDownload(job, name: name)
-                            }
+                            completedDownload(job, name: name)
                         }
                         downloadActions(job)
                     } else if !job.isFinished &&

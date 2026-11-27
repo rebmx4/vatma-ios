@@ -251,7 +251,12 @@ final class Computers: ObservableObject {
 
 @MainActor
 final class FilesLock: ObservableObject {
-    @Published private(set) var enabled = UserDefaults.standard.bool(forKey: "phone-disk-files-lock")
+    let enabled: Bool = {
+        #if DEBUG && targetEnvironment(simulator)
+        if Transfers.base.host == "127.0.0.1" { return false }
+        #endif
+        return true
+    }()
     @Published private(set) var unlocked = false
     @Published private(set) var authenticating = false
     @Published var message = ""
@@ -260,25 +265,25 @@ final class FilesLock: ObservableObject {
 
     var needsUnlock: Bool { enabled && !unlocked }
 
-    func background() {
+    func lock() {
         generation += 1
         unlocked = false
         context?.invalidate()
     }
 
     func unlock() async {
-        guard needsUnlock, await authenticate() else { return }
+        guard needsUnlock, await authenticate(reason: "Подтвердите доступ к «Моему диску»") else { return }
         unlocked = true
     }
 
-    func setEnabled(_ value: Bool) async {
-        guard value != enabled, await authenticate() else { return }
-        enabled = value
-        unlocked = value
-        UserDefaults.standard.set(value, forKey: "phone-disk-files-lock")
+    func authorizePairing() async -> Bool {
+        if !enabled { return true }
+        guard await authenticate(reason: "Подтвердите подключение компьютера") else { return false }
+        unlocked = true
+        return true
     }
 
-    private func authenticate() async -> Bool {
+    private func authenticate(reason: String) async -> Bool {
         guard !authenticating else { return false }
         let context = LAContext()
         let revision = generation
@@ -291,8 +296,8 @@ final class FilesLock: ObservableObject {
         self.context = context
         defer { self.context = nil; authenticating = false }
         do {
-            let success = try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Подтвердите доступ к файлам")
-            return success && generation == revision
+            let success = try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
+            return success && generation == revision && !Task.isCancelled
         } catch {
             if generation == revision, let failure = error as? LAError,
                ![.userCancel, .systemCancel, .appCancel].contains(failure.code) {
@@ -305,9 +310,12 @@ final class FilesLock: ObservableObject {
 
 struct PairComputerScreen: View {
     @ObservedObject var computers: Computers
+    @ObservedObject var filesLock: FilesLock
     @Binding var pendingInvitation: PairInvitation?
+    @Environment(\.scenePhase) private var phase
     @State private var scan = false
-    @State private var loading = false
+    @State private var scannedInvitation: PairInvitation?
+    @State private var connectionTask: Task<Void, Never>?
     @State private var message: String?
 
     var body: some View {
@@ -315,11 +323,11 @@ struct PairComputerScreen: View {
             Spacer()
             Image(systemName: "desktopcomputer").font(.system(size: 48, weight: .light)).foregroundStyle(.tint)
                 .accessibilityHidden(true)
-            Text("Добавить компьютер").font(.title.bold())
+            Text(computers.connected ? "Добавить компьютер" : "Подключите компьютер").font(.title.bold())
             Text(instructions)
                 .foregroundStyle(.secondary).multilineTextAlignment(.center)
-            if loading {
-                ProgressView("Подключаюсь к компьютеру…")
+            if connectionTask != nil {
+                ProgressView(filesLock.authenticating ? "Подтвердите подключение" : "Подключаюсь к компьютеру…")
             } else if let invitation = pendingInvitation {
                 Button("Подключить компьютер") {
                     pendingInvitation = nil
@@ -341,13 +349,24 @@ struct PairComputerScreen: View {
         }
         .padding(26)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onChange(of: pendingInvitation?.code) { _, code in
+        .onChange(of: pendingInvitation?.code, initial: true) { _, code in
             if code != nil {
                 scan = false
                 message = nil
+                startFirstConnection()
             }
         }
-        .sheet(isPresented: $scan) {
+        .onChange(of: phase) { _, phase in
+            if phase == .active { startFirstConnection() }
+            if phase == .background { connectionTask?.cancel() }
+        }
+        .onDisappear { connectionTask?.cancel() }
+        .sheet(isPresented: $scan, onDismiss: {
+            if let invitation = scannedInvitation {
+                scannedInvitation = nil
+                pendingInvitation = invitation
+            }
+        }) {
             NavigationStack {
                 QRScanner { code in
                     scan = false
@@ -355,7 +374,7 @@ struct PairComputerScreen: View {
                         message = PairingFailure.invalid.localizedDescription
                         return
                     }
-                    connect(invitation)
+                    scannedInvitation = invitation
                 } failed: {
                     scan = false
                     message = "Камера недоступна. Проверьте разрешение в настройках iPhone."
@@ -370,7 +389,7 @@ struct PairComputerScreen: View {
 
     private var instructions: String {
         if pendingInvitation == nil {
-            return "На ПК откройте «Мой диск», выберите папку и нажмите «Подключить телефон»."
+            return "На компьютере нажмите «Подключить телефон». Отсканируйте QR-код с экрана компьютера."
         }
         if computers.connected {
             return "Подтвердите подключение по QR-коду. Новый компьютер заменит текущий."
@@ -378,13 +397,21 @@ struct PairComputerScreen: View {
         return "Подтвердите подключение к компьютеру по QR-коду."
     }
 
+    private func startFirstConnection() {
+        guard phase == .active, !computers.connected, connectionTask == nil,
+              let invitation = pendingInvitation else { return }
+        pendingInvitation = nil
+        connect(invitation)
+    }
+
     private func connect(_ invitation: PairInvitation) {
-        loading = true
+        guard connectionTask == nil else { return }
         message = nil
-        Task {
-            defer { loading = false }
+        connectionTask = Task {
+            defer { connectionTask = nil }
+            guard await filesLock.authorizePairing(), !Task.isCancelled else { return }
             do { try await computers.pair(invitation) }
-            catch { message = error.localizedDescription }
+            catch { if !Task.isCancelled { message = error.localizedDescription } }
         }
     }
 
