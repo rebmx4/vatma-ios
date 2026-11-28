@@ -1,0 +1,121 @@
+--- a/BFA7Bridge/BFA7LabModels.swift
++++ b/BFA7Bridge/BFA7LabModels.swift
+@@ -14,6 +14,7 @@
+     let serviceData: String
+     let profileHint: String
+     let advertisedServices: String
++    let isConnectable: Bool?
+ }
+
+ struct BFA7GATTCharacteristic: Identifiable, Hashable {
+--- a/BFA7Bridge/ContentView.swift
++++ b/BFA7Bridge/ContentView.swift
+@@ -74,8 +74,14 @@
+                                 Text("Profile: \(device.profileHint)").font(.caption2).foregroundStyle(.secondary)
+                                 Text("Services: \(device.advertisedServices)").font(.caption2).foregroundStyle(.secondary)
+                                 Text("Data: \(device.serviceData)").font(.caption2).foregroundStyle(.secondary)
+-                                Button("Подключиться и прочитать GATT") {
+-                                    glasses.connect(device)
++                                if device.isConnectable == false {
++                                    Text("Обнаружен. Жду сигнала для подключения")
++                                        .font(.caption)
++                                        .foregroundStyle(.secondary)
++                                } else {
++                                    Button("Подключиться и прочитать GATT") {
++                                        glasses.connect(device)
++                                    }
+                                 }
+                             }
+                             .padding(.vertical, 4)
+--- a/BFA7Bridge/GlassesTransport.swift
++++ b/BFA7Bridge/GlassesTransport.swift
+@@ -74,7 +74,7 @@
+         appendLog("Сканирование BFA7", kind: .discovery)
+         central.scanForPeripherals(
+             withServices: nil,
+-            options: [CBCentralManagerScanOptionAllowDuplicatesKey: false]
++            options: [CBCentralManagerScanOptionAllowDuplicatesKey: true]
+         )
+     }
+
+@@ -85,6 +85,10 @@
+     }
+
+     func connect(_ device: BFA7Device) {
++        guard device.isConnectable != false else {
++            appendLog("Нет сигнала для подключения к \(device.name)", kind: .connection)
++            return
++        }
+         guard let peripheral = peripherals[device.id] else {
+             appendLog("BFA7: периферия не найдена в кеше", kind: .error)
+             return
+@@ -363,7 +367,7 @@
+         }
+         stopScan()
+
+-        let candidates = devices.sorted { left, right in
++        let candidates = devices.filter { $0.isConnectable != false }.sorted { left, right in
+             let leftScore = gattHunterScore(left)
+             let rightScore = gattHunterScore(right)
+             if leftScore == rightScore { return left.rssi > right.rssi }
+@@ -475,7 +479,10 @@
+         connectionTimeoutTask = Task { [weak self] in
+             try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+             await MainActor.run {
+-                guard let self, self.currentPeripheral?.identifier == peripheralID, self.connectionState == "Подключение..." else { return }
++                guard !Task.isCancelled,
++                      let self,
++                      self.currentPeripheral?.identifier == peripheralID,
++                      self.connectionState == "Подключение..." else { return }
+                 self.central.cancelPeripheralConnection(peripheral)
+                 self.resetGATTState(clearPeripheral: true)
+                 self.connectionState = "Таймаут подключения"
+@@ -619,7 +626,6 @@
+                         advertisementData: [String : Any],
+                         rssi RSSI: NSNumber) {
+         let advertisedName = (advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? peripheral.name
+-        let name = advertisedName ?? "BLE device / неизвестное имя"
+         let nameLooksLikeBFA7 = advertisedName.map {
+             $0.localizedCaseInsensitiveContains("BFA7")
+                 || $0.localizedCaseInsensitiveContains("Xiaomi AI Glasses")
+@@ -634,9 +640,15 @@
+         let fe95Data = serviceData.first(where: { $0.key == miBeaconService })?.value
+         let svData = serviceData.first(where: { $0.key == svCommandService })?.value
+
+-        let looksLikeBFA7 = hasFE95 || hasSV || nameLooksLikeBFA7
+-
++        let existingIndex = devices.firstIndex { $0.id == peripheral.identifier }
++        let previous = existingIndex.map { devices[$0] }
++        let looksLikeBFA7 = hasFE95 || hasSV || nameLooksLikeBFA7 || previous != nil
+         guard looksLikeBFA7 else { return }
++
++        let advertisedConnectable = advertisementData[CBAdvertisementDataIsConnectable] as? Bool
++        // The same peripheral can alternate between connectable packets and beacons.
++        // Keep a connectable candidate once observed during this scan.
++        if advertisedConnectable == false, previous?.isConnectable == true { return }
+
+         let dataSummary = [
+             fe95Data.map { "FE95=" + $0.bfa7ShortHexString },
+@@ -653,15 +665,17 @@
+         ].compactMap { $0 }.joined(separator: "+")
+         let device = BFA7Device(
+             id: peripheral.identifier,
+-            name: name,
++            name: advertisedName ?? previous?.name ?? "BLE device / неизвестное имя",
+             rssi: RSSI.intValue,
+-            serviceData: dataSummary.isEmpty ? "—" : dataSummary,
+-            profileHint: profileHint.isEmpty ? "unknown" : profileHint,
+-            advertisedServices: serviceSummary.isEmpty ? "—" : serviceSummary
++            serviceData: dataSummary.isEmpty ? (previous?.serviceData ?? "—") : dataSummary,
++            profileHint: profileHint.isEmpty ? (previous?.profileHint ?? "unknown") : profileHint,
++            advertisedServices: serviceSummary.isEmpty ? (previous?.advertisedServices ?? "—") : serviceSummary,
++            isConnectable: advertisedConnectable ?? previous?.isConnectable
+         )
+         peripherals[peripheral.identifier] = peripheral
+
+-        if let index = devices.firstIndex(where: { $0.id == device.id }) {
++        if let index = existingIndex {
++            guard devices[index] != device else { return }
+             devices[index] = device
+         } else {
+             devices.append(device)

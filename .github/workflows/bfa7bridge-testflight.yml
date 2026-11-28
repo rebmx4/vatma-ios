@@ -1,9 +1,9 @@
 {
-  "name": "Xiaomi AI Glasses for ATMA TestFlight",
+  "name": "Xiaomi AI Glasses for ATMA iOS Build",
   "on": {
     "push": {
       "branches": [
-        "test/bfa7bridge-atma-20261128"
+        "test/bfa7bridge-atma-ble-fix-20261128"
       ]
     }
   },
@@ -39,36 +39,8 @@
           "run": "python3 -B prepare.py \"$RUNNER_TEMP/BFA7Bridge\"\nxcodebuild -version\napp=\"$RUNNER_TEMP/BFA7Bridge/BFA7Bridge\"\nplutil -lint \"$app/Info.plist\" \"$app/BFA7Bridge.entitlements\" \"$app/PrivacyInfo.xcprivacy\"\nxcodebuild -list -project \"$RUNNER_TEMP/BFA7Bridge/BFA7Bridge.xcodeproj\""
         },
         {
-          "name": "Install the pinned signing tools",
-          "run": "python3 -m venv \"$RUNNER_TEMP/bfa7-venv\"\n\"$RUNNER_TEMP/bfa7-venv/bin/pip\" install --disable-pip-version-check codemagic-cli-tools==0.70.0\nprintf \"%s\\n\" \"$RUNNER_TEMP/bfa7-venv/bin\" >> \"$GITHUB_PATH\""
-        },
-        {
-          "name": "Check the app record and select the next build number",
-          "env": {
-            "APP_STORE_CONNECT_KEY_IDENTIFIER": "${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}",
-            "APP_STORE_CONNECT_ISSUER_ID": "${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}",
-            "APP_STORE_CONNECT_PRIVATE_KEY": "${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}"
-          },
-          "run": "python3 -B store.py preflight \"$RUNNER_TEMP/bfa7-testflight-version\""
-        },
-        {
-          "name": "Sign, validate and upload for TestFlight",
-          "env": {
-            "APP_STORE_CONNECT_KEY_IDENTIFIER": "${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}",
-            "APP_STORE_CONNECT_ISSUER_ID": "${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}",
-            "APP_STORE_CONNECT_PRIVATE_KEY": "${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}",
-            "CERT_KEY_B64": "${{ secrets.CERT_KEY_B64 }}"
-          },
-          "run": "bash upload.sh"
-        },
-        {
-          "name": "Verify Apple processing and external eligibility",
-          "env": {
-            "APP_STORE_CONNECT_KEY_IDENTIFIER": "${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}",
-            "APP_STORE_CONNECT_ISSUER_ID": "${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}",
-            "APP_STORE_CONNECT_PRIVATE_KEY": "${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}"
-          },
-          "run": "python3 -B store.py verify \"$RUNNER_TEMP/bfa7-testflight-version\""
+          "name": "Compile BFA7 Bridge for iPhone",
+          "run": "set -eu\nproject=\"$RUNNER_TEMP/BFA7Bridge/BFA7Bridge.xcodeproj\"\nderived=\"$RUNNER_TEMP/bfa7-derived-data\"\nxcodebuild build -project \"$project\" -scheme BFA7Bridge -configuration Release -destination \"generic/platform=iOS\" -derivedDataPath \"$derived\" CODE_SIGNING_ALLOWED=NO MARKETING_VERSION=1.0.0 CURRENT_PROJECT_VERSION=18\napp=\"$derived/Build/Products/Release-iphoneos/BFA7Bridge.app\"\ntest -x \"$app/BFA7Bridge\"\n/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' \"$app/Info.plist\"\n/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' \"$app/Info.plist\""
         }
       ]
     }
