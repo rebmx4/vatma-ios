@@ -147,9 +147,9 @@ def verify(version, number):
                 if status in {"FAILED", "INVALID"}:
                     raise RuntimeError(f"Apple processing ended with {status}")
                 if status == "VALID":
-                    if attrs.get("buildAudienceType") != "INTERNAL_ONLY":
-                        raise RuntimeError("App Store Connect did not confirm the internal-only audience")
-                    print(f"Verified internal TestFlight build {build['id']}", flush=True)
+                    if attrs.get("buildAudienceType") != "APP_STORE_ELIGIBLE":
+                        raise RuntimeError("App Store Connect did not confirm eligibility for external TestFlight")
+                    print(f"Verified external-eligible TestFlight build {build['id']}", flush=True)
                     return
         if attempt < 31:
             time.sleep(25)

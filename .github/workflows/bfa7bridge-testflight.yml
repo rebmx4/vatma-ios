@@ -52,7 +52,7 @@
           "run": "python3 -B store.py preflight \"$RUNNER_TEMP/bfa7-testflight-version\""
         },
         {
-          "name": "Sign, validate and upload for internal TestFlight",
+          "name": "Sign, validate and upload for TestFlight",
           "env": {
             "APP_STORE_CONNECT_KEY_IDENTIFIER": "${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}",
             "APP_STORE_CONNECT_ISSUER_ID": "${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}",
@@ -62,7 +62,7 @@
           "run": "bash upload.sh"
         },
         {
-          "name": "Verify Apple processing and internal audience",
+          "name": "Verify Apple processing and external eligibility",
           "env": {
             "APP_STORE_CONNECT_KEY_IDENTIFIER": "${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}",
             "APP_STORE_CONNECT_ISSUER_ID": "${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}",
