@@ -16,6 +16,7 @@ export APP_VERSION="$app_version" BUILD_NUMBER="$build_number"
 
 xcodebuild -help > "$RUNNER_TEMP/bfa7-xcode-help" 2>&1 || true
 grep -q testFlightInternalTestingOnly "$RUNNER_TEMP/bfa7-xcode-help"
+python3 -B store.py enable-hotspot
 keychain initialize
 export CERTIFICATE_PRIVATE_KEY
 CERTIFICATE_PRIVATE_KEY="$(python3 -B -c 'import base64, os, sys; sys.stdout.buffer.write(base64.b64decode(os.environ["CERT_KEY_B64"], validate=True))')"

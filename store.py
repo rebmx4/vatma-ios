@@ -20,7 +20,7 @@ APPROVED_STATES = {
 }
 
 
-def read(path, **params):
+def read(path, payload=None, **params):
     if not path.startswith("/v1/"):
         raise ValueError("Expected an App Store Connect API resource")
     timestamp = int(time.time())
@@ -35,10 +35,16 @@ def read(path, **params):
     if params:
         url += "?" + urlencode(params)
     try:
-        with urlopen(Request(url, headers={"Authorization": f"Bearer {token}"}), timeout=25) as response:
+        headers = {"Authorization": f"Bearer {token}"}
+        body = None
+        if payload is not None:
+            headers["Content-Type"] = "application/json"
+            body = json.dumps(payload).encode()
+        with urlopen(Request(url, data=body, headers=headers), timeout=25) as response:
             return json.load(response)
     except HTTPError as exc:
-        raise RuntimeError(f"App Store Connect GET {path} returned HTTP {exc.code}") from None
+        method = "POST" if payload is not None else "GET"
+        raise RuntimeError(f"App Store Connect {method} {path} returned HTTP {exc.code}") from None
 
 
 def version_parts(value):
@@ -85,6 +91,31 @@ def preflight():
     return ".".join(str(part) for part in version), max([15, *integer_builds]) + 1
 
 
+def enable_hotspot():
+    bundles = read("/v1/bundleIds", **{
+        "filter[identifier]": BUNDLE_ID, "fields[bundleIds]": "identifier",
+    })["data"]
+    if len(bundles) != 1 or bundles[0]["attributes"]["identifier"] != BUNDLE_ID:
+        raise RuntimeError("Could not resolve the ATMA developer identifier")
+    bundle_id = bundles[0]["id"]
+    capabilities = read(f"/v1/bundleIds/{bundle_id}/bundleIdCapabilities", **{
+        "fields[bundleIdCapabilities]": "capabilityType", "limit": 100,
+    })["data"]
+    if any(item["attributes"]["capabilityType"] == "HOT_SPOT" for item in capabilities):
+        print("Hotspot Configuration is already enabled for ATMA.")
+        return
+    result = read("/v1/bundleIdCapabilities", payload={
+        "data": {
+            "type": "bundleIdCapabilities",
+            "attributes": {"capabilityType": "HOT_SPOT"},
+            "relationships": {"bundleId": {"data": {"type": "bundleIds", "id": bundle_id}}},
+        },
+    })
+    if result["data"]["attributes"]["capabilityType"] != "HOT_SPOT":
+        raise RuntimeError("Apple did not confirm Hotspot Configuration")
+    print("Enabled Hotspot Configuration for the ATMA developer identifier.")
+
+
 def verify(version, number):
     for attempt in range(32):
         try:
@@ -122,6 +153,8 @@ if __name__ == "__main__":
         app_version, build_number = preflight()
         Path(sys.argv[2]).write_text(f"{app_version}\n{build_number}\n", encoding="utf-8")
         print(f"Selected TestFlight {app_version} ({build_number})")
+    elif sys.argv[1] == "enable-hotspot":
+        enable_hotspot()
     elif sys.argv[1] == "verify":
         app_version, build_number = Path(sys.argv[2]).read_text(encoding="utf-8").splitlines()
         verify(app_version, build_number)
