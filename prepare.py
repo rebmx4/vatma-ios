@@ -5,6 +5,7 @@ import plistlib
 import urllib.request
 import zipfile
 from pathlib import Path
+from subprocess import run
 
 SOURCE_REVISION = "58e322d7ae76c8a727aa58aedca8b59a17c60540"
 SOURCE_SHA256 = "ce9dc33682e7a900c9dc8c11bb15277b3531136b618746d7f5d657c037a4443e"
@@ -134,6 +135,9 @@ def prepare(source_bytes, icon, output):
         scheme_path.parent.mkdir(parents=True)
         scheme_path.write_bytes(scheme)
         (output / project_path).write_text(project, encoding="utf-8", newline="\n")
+
+    patch = Path(__file__).with_name("diagnostics.patch")
+    run(["git", "apply", "--whitespace=error", str(patch)], cwd=output, check=True)
 
 
 if __name__ == "__main__":

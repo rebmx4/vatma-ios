@@ -1,0 +1,53 @@
+import Foundation
+
+enum DiagnosticsTestError: Error {
+    case invalidSetup
+    case unexpectedQueueCount
+    case deliveryFailed
+}
+
+@main
+struct DiagnosticsDeliveryTest {
+    static func main() async throws {
+        guard CommandLine.arguments.count == 4 else { throw DiagnosticsTestError.invalidSetup }
+        let page = try String(contentsOfFile: CommandLine.arguments[1], encoding: .utf8)
+        guard let start = page.range(of: "bfa7diag://pair/"),
+              let end = page[start.lowerBound...].firstIndex(of: "<"),
+              let setup = BFA7DiagnosticConfiguration.decode(code: String(page[start.lowerBound..<end])) else {
+            throw DiagnosticsTestError.invalidSetup
+        }
+
+        let directory = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
+        let mode = CommandLine.arguments[3]
+        let config = mode == "wrong_pin"
+            ? BFA7DiagnosticConfiguration(endpoint: setup.endpoint, fingerprint: String(repeating: "0", count: 64), token: setup.token)
+            : setup
+        let delivery = try BFA7DiagnosticDelivery(configuration: config, directory: directory) { status in
+            print("Client queue: \(status.pending), delivered: \(status.delivered)")
+        }
+        let initialCount = try BFA7DiagnosticsOutbox(directory: directory).count
+        guard initialCount == (mode == "resume" ? 1 : 0) else {
+            throw DiagnosticsTestError.unexpectedQueueCount
+        }
+
+        let action = mode == "resume" ? "test.resumed" : "test." + mode
+        await delivery.enqueue(BFA7DiagnosticEvent(action: action))
+        if mode == "resume" {
+            for _ in 0..<75 {
+                if try BFA7DiagnosticsOutbox(directory: directory).count == 0 {
+                    await delivery.stop()
+                    return
+                }
+                try await Task.sleep(nanoseconds: 200_000_000)
+            }
+            await delivery.stop()
+            throw DiagnosticsTestError.deliveryFailed
+        }
+
+        try await Task.sleep(nanoseconds: 1_500_000_000)
+        await delivery.stop()
+        guard try BFA7DiagnosticsOutbox(directory: directory).count == 1 else {
+            throw DiagnosticsTestError.unexpectedQueueCount
+        }
+    }
+}

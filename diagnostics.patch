@@ -1,0 +1,1722 @@
+diff --git a/BFA7Bridge.xcodeproj/project.pbxproj b/BFA7Bridge.xcodeproj/project.pbxproj
+index 0a69ba7..34af3bb 100644
+--- a/BFA7Bridge.xcodeproj/project.pbxproj
++++ b/BFA7Bridge.xcodeproj/project.pbxproj
+@@ -30,6 +30,9 @@
+ 		AA00000000000000000000A3 /* MIWBTAESCTR.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000000000000000000A4 /* MIWBTAESCTR.swift */; };
+ 		AA00000000000000000000B1 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AA00000000000000000000B2 /* Assets.xcassets */; };
+ 		AA00000000000000000000B3 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AA00000000000000000000B4 /* PrivacyInfo.xcprivacy */; };
++		D14A000000000000000000B1 /* BFA7DiagnosticsOutbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = D14A000000000000000000C1 /* BFA7DiagnosticsOutbox.swift */; };
++		D14A000000000000000000B2 /* BFA7Diagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = D14A000000000000000000C2 /* BFA7Diagnostics.swift */; };
++		D14A000000000000000000B3 /* BFA7DiagnosticsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D14A000000000000000000C3 /* BFA7DiagnosticsView.swift */; };
+ /* End PBXBuildFile section */
+
+ /* Begin PBXFileReference section */
+@@ -58,6 +61,9 @@
+ 		AA00000000000000000000A4 /* MIWBTAESCTR.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MIWBTAESCTR.swift; sourceTree = "<group>"; };
+ 		AA00000000000000000000B2 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+ 		AA00000000000000000000B4 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
++		D14A000000000000000000C1 /* BFA7DiagnosticsOutbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BFA7DiagnosticsOutbox.swift; sourceTree = "<group>"; };
++		D14A000000000000000000C2 /* BFA7Diagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BFA7Diagnostics.swift; sourceTree = "<group>"; };
++		D14A000000000000000000C3 /* BFA7DiagnosticsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BFA7DiagnosticsView.swift; sourceTree = "<group>"; };
+ /* End PBXFileReference section */
+
+ /* Begin PBXFrameworksBuildPhase section */
+@@ -86,6 +92,9 @@
+ 				AA0000000000000000000022 /* BluetoothManager.swift */,
+ 				AA0000000000000000000023 /* ContentView.swift */,
+ 				AA0000000000000000000025 /* BFA7EventBus.swift */,
++				D14A000000000000000000C3 /* BFA7DiagnosticsView.swift */,
++				D14A000000000000000000C2 /* BFA7Diagnostics.swift */,
++				D14A000000000000000000C1 /* BFA7DiagnosticsOutbox.swift */,
+ 				AA0000000000000000000026 /* BFA7LabModels.swift */,
+ 				AA0000000000000000000027 /* GlassesTransport.swift */,
+ 				AA0000000000000000000028 /* MediaTransfer.swift */,
+@@ -186,6 +195,9 @@
+ 				AA0000000000000000000012 /* BluetoothManager.swift in Sources */,
+ 				AA0000000000000000000013 /* ContentView.swift in Sources */,
+ 				AA0000000000000000000015 /* BFA7EventBus.swift in Sources */,
++				D14A000000000000000000B3 /* BFA7DiagnosticsView.swift in Sources */,
++				D14A000000000000000000B2 /* BFA7Diagnostics.swift in Sources */,
++				D14A000000000000000000B1 /* BFA7DiagnosticsOutbox.swift in Sources */,
+ 				AA0000000000000000000016 /* BFA7LabModels.swift in Sources */,
+ 				AA0000000000000000000017 /* GlassesTransport.swift in Sources */,
+ 				AA0000000000000000000018 /* MediaTransfer.swift in Sources */,
+diff --git a/BFA7Bridge/BFA7BridgeApp.swift b/BFA7Bridge/BFA7BridgeApp.swift
+index 13f2cf4..7605d08 100644
+--- a/BFA7Bridge/BFA7BridgeApp.swift
++++ b/BFA7Bridge/BFA7BridgeApp.swift
+@@ -1,7 +1,9 @@
+ import SwiftUI
+
+ @main
++@MainActor
+ struct BFA7BridgeApp: App {
++    @StateObject private var diagnostics = BFA7Diagnostics.shared
+     @StateObject private var glasses = GlassesTransport()
+     @StateObject private var media = MediaTransfer()
+     @StateObject private var wifiImportLab = WiFiImportLab()
+@@ -16,6 +18,13 @@ struct BFA7BridgeApp: App {
+     var body: some Scene {
+         WindowGroup {
+             ContentView()
++                .task { await diagnostics.restore() }
++                .onOpenURL { diagnostics.handlePairingLink($0) }
++                .sheet(isPresented: $diagnostics.showsSettings) {
++                    BFA7DiagnosticsView()
++                        .environmentObject(diagnostics)
++                }
++                .environmentObject(diagnostics)
+                 .environmentObject(glasses)
+                 .environmentObject(media)
+                 .environmentObject(glasses.protocolLab)
+diff --git a/BFA7Bridge/BFA7Diagnostics.swift b/BFA7Bridge/BFA7Diagnostics.swift
+new file mode 100644
+index 0000000..a050571
+--- /dev/null
++++ b/BFA7Bridge/BFA7Diagnostics.swift
+@@ -0,0 +1,316 @@
++import Foundation
++import Combine
++import CryptoKit
++import Security
++
++struct BFA7DiagnosticConfiguration: Codable, Sendable {
++    let endpoint: URL
++    let fingerprint: String
++    let token: String
++
++    private static let key = "ru.atma.app.BFA7Bridge.Diagnostics"
++
++    static func decode(code: String) -> Self? {
++        var encoded = code.trimmingCharacters(in: .whitespacesAndNewlines)
++        let prefix = "bfa7diag://pair/"
++        if encoded.hasPrefix(prefix) { encoded.removeFirst(prefix.count) }
++        guard encoded.count <= 1500 else { return nil }
++        encoded = encoded.replacingOccurrences(of: "-", with: "+")
++            .replacingOccurrences(of: "_", with: "/")
++        encoded += String(repeating: "=", count: (4 - encoded.count % 4) % 4)
++        guard let data = Data(base64Encoded: encoded),
++              let configuration = try? JSONDecoder().decode(Self.self, from: data),
++              configuration.isValid else { return nil }
++        return configuration
++    }
++
++    private var isValid: Bool {
++        guard endpoint.scheme == "https", let host = endpoint.host, let port = endpoint.port,
++              (1024...65535).contains(port), endpoint.path == "/v1/events",
++              endpoint.user == nil, endpoint.password == nil, endpoint.query == nil, endpoint.fragment == nil else {
++            return false
++        }
++        let segments = host.split(separator: ".", omittingEmptySubsequences: false)
++        guard segments.count == 4 else { return false }
++        let address = segments.compactMap { UInt8($0) }
++        guard address.count == 4 else { return false }
++        let local = address[0] == 10 || address[0] == 127
++            || (address[0] == 172 && (16...31).contains(address[1]))
++            || (address[0] == 192 && address[1] == 168)
++        let hex = CharacterSet(charactersIn: "0123456789abcdef")
++        return local && fingerprint.utf8.count == 64 && token.utf8.count == 64
++            && fingerprint.unicodeScalars.allSatisfy(hex.contains)
++            && token.unicodeScalars.allSatisfy(hex.contains)
++    }
++
++    private static var keychainQuery: [String: Any] {
++        [kSecClass as String: kSecClassGenericPassword,
++         kSecAttrService as String: key, kSecAttrAccount as String: "receiver"]
++    }
++
++    static func load() -> Self? {
++        var query = keychainQuery
++        query[kSecReturnData as String] = true
++        query[kSecMatchLimit as String] = kSecMatchLimitOne
++        var result: CFTypeRef?
++        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
++              let data = result as? Data,
++              let configuration = try? JSONDecoder().decode(Self.self, from: data),
++              configuration.isValid else { return nil }
++        return configuration
++    }
++
++    func save() throws {
++        let data = try JSONEncoder().encode(self)
++        let update = [kSecValueData as String: data]
++        var status = SecItemUpdate(Self.keychainQuery as CFDictionary, update as CFDictionary)
++        if status == errSecItemNotFound {
++            var entry = Self.keychainQuery
++            entry[kSecValueData as String] = data
++            entry[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
++            status = SecItemAdd(entry as CFDictionary, nil)
++        }
++        guard status == errSecSuccess else { throw BFA7DiagnosticError.keychain }
++    }
++
++    static func remove() throws {
++        let status = SecItemDelete(keychainQuery as CFDictionary)
++        guard status == errSecSuccess || status == errSecItemNotFound else { throw BFA7DiagnosticError.keychain }
++    }
++}
++
++private enum BFA7DiagnosticError: Error {
++    case keychain
++    case rejected(Int)
++}
++
++private final class BFA7DiagnosticTrust: NSObject, URLSessionTaskDelegate {
++    private let host: String
++    private let fingerprint: String
++
++    init(host: String, fingerprint: String) {
++        self.host = host
++        self.fingerprint = fingerprint
++    }
++
++    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
++                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
++        guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
++              challenge.protectionSpace.host == host,
++              let trust = challenge.protectionSpace.serverTrust,
++              let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
++              let certificate = chain.first,
++              SHA256.hash(data: SecCertificateCopyData(certificate) as Data)
++                .map({ String(format: "%02x", $0) }).joined() == fingerprint,
++              SecTrustSetAnchorCertificates(trust, [certificate] as CFArray) == errSecSuccess,
++              SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess,
++              SecTrustEvaluateWithError(trust, nil) else {
++            completionHandler(.cancelAuthenticationChallenge, nil)
++            return
++        }
++        completionHandler(.useCredential, URLCredential(trust: trust))
++    }
++
++    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
++                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
++        completionHandler(nil)
++    }
++}
++
++struct BFA7DiagnosticStatus: Sendable {
++    let message: String
++    let pending: Int
++    let delivered: Int
++}
++
++actor BFA7DiagnosticDelivery {
++    private let configuration: BFA7DiagnosticConfiguration
++    private let session: URLSession
++    private let report: @Sendable (BFA7DiagnosticStatus) -> Void
++    private var outbox: BFA7DiagnosticsOutbox
++    private var delivery: Task<Void, Never>?
++    private var isActive = true
++    private var delivered = 0
++
++    init(configuration: BFA7DiagnosticConfiguration, directory: URL,
++         report: @escaping @Sendable (BFA7DiagnosticStatus) -> Void) throws {
++        self.configuration = configuration
++        self.report = report
++        self.outbox = try BFA7DiagnosticsOutbox(directory: directory)
++        let settings = URLSessionConfiguration.ephemeral
++        settings.timeoutIntervalForRequest = 5
++        settings.timeoutIntervalForResource = 8
++        settings.httpShouldSetCookies = false
++        self.session = URLSession(
++            configuration: settings,
++            delegate: BFA7DiagnosticTrust(host: configuration.endpoint.host ?? "", fingerprint: configuration.fingerprint),
++            delegateQueue: nil
++        )
++    }
++
++    func enqueue(_ event: BFA7DiagnosticEvent) {
++        guard isActive else { return }
++        do {
++            try outbox.append(event)
++        } catch {
++            updateStatus("Не удалось сохранить событие на iPhone")
++            return
++        }
++        if delivery == nil {
++            delivery = Task { await drain() }
++        }
++    }
++
++    func stop() async {
++        isActive = false
++        delivery?.cancel()
++        session.invalidateAndCancel()
++        await delivery?.value
++    }
++
++    private func drain() async {
++        defer { delivery = nil }
++        var retrySeconds: UInt64 = 1
++        while isActive && !Task.isCancelled && outbox.count > 0 {
++            do {
++                guard let batch = try outbox.firstBatch() else { return }
++                var request = URLRequest(url: configuration.endpoint)
++                request.httpMethod = "POST"
++                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
++                request.setValue("Bearer " + configuration.token, forHTTPHeaderField: "Authorization")
++                let (_, response) = try await session.upload(for: request, from: batch.body)
++                try Task.checkCancellation()
++                let code = (response as? HTTPURLResponse)?.statusCode ?? 0
++                guard code == 204 else { throw BFA7DiagnosticError.rejected(code) }
++                try outbox.acknowledge(batch)
++                delivered += batch.files.count
++                retrySeconds = 1
++                updateStatus("Отчёты поступают на ПК")
++            } catch {
++                guard isActive, !Task.isCancelled else { return }
++                if let rejection = error as? BFA7DiagnosticError, case let .rejected(code) = rejection {
++                    updateStatus("ПК ответил \(code). События в очереди")
++                } else {
++                    updateStatus("Жду подключения к ПК")
++                }
++                do { try await Task.sleep(nanoseconds: retrySeconds * 1_000_000_000) }
++                catch { return }
++                retrySeconds = min(retrySeconds * 2, 8)
++            }
++        }
++    }
++
++    private func updateStatus(_ message: String) {
++        report(BFA7DiagnosticStatus(message: message, pending: outbox.count, delivered: delivered))
++    }
++}
++
++@MainActor
++final class BFA7Diagnostics: ObservableObject {
++    static let shared = BFA7Diagnostics()
++
++    @Published private(set) var status = "Отправка выключена"
++    @Published private(set) var pending = 0
++    @Published private(set) var delivered = 0
++    @Published private(set) var receiver: String?
++    @Published private(set) var isChanging = false
++    @Published var showsSettings = false
++    @Published var offeredCode: String?
++
++    private var delivery: BFA7DiagnosticDelivery?
++    private var enqueueTask: Task<Void, Never>?
++    private var configurationID = UUID()
++    private var hasRestored = false
++
++    func restore() async {
++        guard !hasRestored else { return }
++        hasRestored = true
++        guard let configuration = BFA7DiagnosticConfiguration.load() else { return }
++        await configure(configuration, save: false)
++    }
++
++    func handlePairingLink(_ url: URL) {
++        guard url.scheme == "bfa7diag", url.host == "pair",
++              BFA7DiagnosticConfiguration.decode(code: url.absoluteString) != nil else { return }
++        offeredCode = url.absoluteString
++        showsSettings = true
++    }
++
++    func enable(code: String) async {
++        guard let configuration = BFA7DiagnosticConfiguration.decode(code: code) else {
++            status = "Код подключения не распознан"
++            return
++        }
++        await configure(configuration, save: true)
++    }
++
++    func disable() async {
++        guard !isChanging else { return }
++        isChanging = true
++        defer { isChanging = false }
++        do {
++            try BFA7DiagnosticConfiguration.remove()
++            await stopDelivery()
++            status = "Отправка выключена"
++            receiver = nil
++        } catch {
++            status = "Не удалось отключить отправку"
++        }
++    }
++
++    func record(_ action: String, result: String? = nil, count: Int? = nil, characteristic: String? = nil) {
++        enqueue(BFA7DiagnosticEvent(action: action, result: result, count: count, characteristic: characteristic))
++    }
++
++    func enqueue(_ event: BFA7DiagnosticEvent) {
++        guard let delivery else { return }
++        let previous = enqueueTask
++        enqueueTask = Task {
++            await previous?.value
++            await delivery.enqueue(event)
++        }
++    }
++
++    private func stopDelivery() async {
++        configurationID = UUID()
++        let previous = delivery
++        delivery = nil
++        let enqueued = enqueueTask
++        enqueueTask = nil
++        await previous?.stop()
++        await enqueued?.value
++    }
++
++    private func configure(_ configuration: BFA7DiagnosticConfiguration, save: Bool) async {
++        guard !isChanging else { return }
++        isChanging = true
++        defer { isChanging = false }
++        do {
++            let support = try FileManager.default.url(
++                for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true
++            )
++            let directory = support.appendingPathComponent("BFA7Diagnostics", isDirectory: true)
++                .appendingPathComponent(configuration.fingerprint, isDirectory: true)
++            if save { try configuration.save() }
++            await stopDelivery()
++            let id = configurationID
++            let next = try BFA7DiagnosticDelivery(configuration: configuration, directory: directory) { [weak self] update in
++                Task { @MainActor in
++                    guard let self, self.configurationID == id else { return }
++                    self.status = update.message
++                    self.pending = update.pending
++                    self.delivered = update.delivered
++                }
++            }
++            delivery = next
++            receiver = configuration.endpoint.host
++            pending = 0
++            delivered = 0
++            status = "Подключаюсь к ПК"
++            record("diagnostics.started")
++        } catch {
++            receiver = nil
++            status = "Не удалось включить отправку"
++        }
++    }
++}
+diff --git a/BFA7Bridge/BFA7DiagnosticsOutbox.swift b/BFA7Bridge/BFA7DiagnosticsOutbox.swift
+new file mode 100644
+index 0000000..72591d2
+--- /dev/null
++++ b/BFA7Bridge/BFA7DiagnosticsOutbox.swift
+@@ -0,0 +1,77 @@
++import Foundation
++
++struct BFA7DiagnosticEvent: Codable, Equatable, Sendable {
++    let id: UUID
++    let at: Int64
++    let action: String
++    let result: String?
++    let count: Int?
++    let characteristic: String?
++
++    init(id: UUID = UUID(), date: Date = Date(), action: String,
++         result: String? = nil, count: Int? = nil, characteristic: String? = nil) {
++        self.id = id
++        self.at = Int64(date.timeIntervalSince1970 * 1_000)
++        self.action = action
++        self.result = result
++        self.count = count
++        self.characteristic = characteristic
++    }
++}
++
++struct BFA7DiagnosticBatch: Encodable {
++    let version = 1
++    let events: [BFA7DiagnosticEvent]
++
++    enum CodingKeys: String, CodingKey {
++        case version, events
++    }
++}
++
++struct BFA7DiagnosticsOutbox {
++    struct Batch {
++        let files: [URL]
++        let body: Data
++    }
++
++    private let directory: URL
++    private var files: [URL]
++    private var nextSequence: UInt64
++    var count: Int { files.count }
++
++    init(directory: URL) throws {
++        self.directory = directory
++        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
++        let stored = try FileManager.default.contentsOfDirectory(
++            at: directory, includingPropertiesForKeys: nil, options: .skipsHiddenFiles
++        )
++        files = stored.filter { $0.pathExtension == "json" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
++        let latest = files.last.flatMap { UInt64($0.deletingPathExtension().lastPathComponent) } ?? 0
++        nextSequence = latest + 1
++    }
++
++    mutating func append(_ event: BFA7DiagnosticEvent) throws {
++        let filename = String(format: "%020llu", nextSequence) + ".json"
++        let file = directory.appendingPathComponent(filename)
++        let data = try JSONEncoder().encode(event)
++        try data.write(to: file, options: .atomic)
++        files.append(file)
++        nextSequence += 1
++    }
++
++    func firstBatch() throws -> Batch? {
++        let selected = Array(files.prefix(64))
++        guard !selected.isEmpty else { return nil }
++        let decoder = JSONDecoder()
++        let events = try selected.map { try decoder.decode(BFA7DiagnosticEvent.self, from: Data(contentsOf: $0)) }
++        return Batch(files: selected, body: try JSONEncoder().encode(BFA7DiagnosticBatch(events: events)))
++    }
++
++    mutating func acknowledge(_ batch: Batch) throws {
++        for file in batch.files {
++            guard files.first == file else { break }
++            try FileManager.default.removeItem(at: file)
++            files.removeFirst()
++        }
++    }
++}
+diff --git a/BFA7Bridge/BFA7DiagnosticsView.swift b/BFA7Bridge/BFA7DiagnosticsView.swift
+new file mode 100644
+index 0000000..5fbaf65
+--- /dev/null
++++ b/BFA7Bridge/BFA7DiagnosticsView.swift
+@@ -0,0 +1,60 @@
++import SwiftUI
++import UIKit
++
++struct BFA7DiagnosticsView: View {
++    @EnvironmentObject private var diagnostics: BFA7Diagnostics
++    @Environment(\.dismiss) private var dismiss
++    @State private var code = ""
++
++    var body: some View {
++        NavigationStack {
++            Form {
++                Section {
++                    LabeledContent("Статус", value: diagnostics.status)
++                    if let receiver = diagnostics.receiver {
++                        LabeledContent("ПК", value: receiver)
++                        LabeledContent("В очереди", value: String(diagnostics.pending))
++                        LabeledContent("Доставлено", value: String(diagnostics.delivered))
++                        Button("Остановить отправку", role: .destructive) {
++                            Task { await diagnostics.disable() }
++                        }
++                        .disabled(diagnostics.isChanging)
++                    }
++                }
++
++                Section {
++                    SecureField("Код подключения", text: $code)
++                        .textInputAutocapitalization(.never)
++                        .autocorrectionDisabled()
++                    Button("Вставить код") {
++                        code = UIPasteboard.general.string ?? ""
++                    }
++                    Button("Включить отправку") {
++                        let value = code
++                        Task {
++                            await diagnostics.enable(code: value)
++                            if diagnostics.receiver != nil { code = "" }
++                        }
++                    }
++                    .disabled(code.isEmpty || diagnostics.isChanging)
++                } footer: {
++                    Text("Приложение отправляет на ПК время, действие и статус. Записи и снимки хранятся в приложении.")
++                }
++            }
++            .navigationTitle("Онлайн-диагностика")
++            .toolbar {
++                ToolbarItem(placement: .confirmationAction) {
++                    Button("Готово") { dismiss() }
++                }
++            }
++            .onAppear { loadOfferedCode(diagnostics.offeredCode) }
++            .onChange(of: diagnostics.offeredCode) { _, offered in loadOfferedCode(offered) }
++        }
++    }
++
++    private func loadOfferedCode(_ offered: String?) {
++        guard let offered else { return }
++        code = offered
++        diagnostics.offeredCode = nil
++    }
++}
+diff --git a/BFA7Bridge/BFA7EventBus.swift b/BFA7Bridge/BFA7EventBus.swift
+index 32ac385..659a59d 100644
+--- a/BFA7Bridge/BFA7EventBus.swift
++++ b/BFA7Bridge/BFA7EventBus.swift
+@@ -47,6 +47,19 @@ final class BFA7EventBus: ObservableObject {
+
+     func publish(_ event: BFA7Event) {
+         events.append(event)
++        if event.kind != .value {
++            // The local journal may contain data bytes and identifiers. Remote events use codes only.
++            var action = "ble.event." + event.kind.rawValue
++            switch event.title {
++            case "BUTTON EXPERIMENT START": action = "camera.experiment.started"
++            case "BUTTON PRESS MARK": action = "camera.button.marked_manually"
++            case "BUTTON EXPERIMENT REPORT GENERATED": action = "camera.experiment.report"
++            default: break
++            }
++            BFA7Diagnostics.shared.enqueue(BFA7DiagnosticEvent(
++                id: event.id, date: event.date, action: action
++            ))
++        }
+         if events.count > limit {
+             events.removeFirst(events.count - limit)
+         }
+diff --git a/BFA7Bridge/BFA7WiFiJoiner.swift b/BFA7Bridge/BFA7WiFiJoiner.swift
+index 9ac8c65..221b81f 100644
+--- a/BFA7Bridge/BFA7WiFiJoiner.swift
++++ b/BFA7Bridge/BFA7WiFiJoiner.swift
+@@ -18,8 +18,10 @@ final class BFA7WiFiJoiner: ObservableObject {
+     }
+
+     func joinAndRefresh(media: MediaTransfer) async {
++        BFA7Diagnostics.shared.record("wifi.join", result: "requested")
+         let ssid = ssidText.trimmingCharacters(in: .whitespacesAndNewlines)
+         guard !ssid.isEmpty else {
++            BFA7Diagnostics.shared.record("wifi.join", result: "missing_ssid")
+             status = "Введите SSID очков"
+             return
+         }
+@@ -35,14 +37,18 @@ final class BFA7WiFiJoiner: ObservableObject {
+             try await apply(configuration)
+             status = "Wi-Fi prompt завершён; проверяю 192.168.43.1"
+             let reachable = await media.quickRefreshFileList(timeout: 5)
++            BFA7Diagnostics.shared.record("wifi.file_list", result: reachable ? "reachable" : "unreachable")
+             status = reachable ? "BFA7 Wi-Fi доступен" : "Подключение выполнено, но /v1/filelists не ответил"
+         } catch let error as NSError where error.domain == NEHotspotConfigurationErrorDomain && error.code == NEHotspotConfigurationError.alreadyAssociated.rawValue {
+             status = "Уже подключено; проверяю 192.168.43.1"
+             let reachable = await media.quickRefreshFileList(timeout: 5)
++            BFA7Diagnostics.shared.record("wifi.file_list", result: reachable ? "reachable" : "unreachable")
+             status = reachable ? "BFA7 Wi-Fi доступен" : "Wi-Fi есть, но /v1/filelists не ответил"
+         } catch {
++            BFA7Diagnostics.shared.record("wifi.join", result: "error", count: (error as NSError).code)
+             status = "Wi-Fi join ошибка; проверяю 192.168.43.1"
+             let reachable = await media.quickRefreshFileList(timeout: 5)
++            BFA7Diagnostics.shared.record("wifi.file_list", result: reachable ? "reachable" : "unreachable")
+             status = reachable ? "BFA7 Wi-Fi доступен после fallback" : "Wi-Fi join ошибка: \(error.localizedDescription)"
+         }
+     }
+diff --git a/BFA7Bridge/ContentView.swift b/BFA7Bridge/ContentView.swift
+index 408ac30..cfcee62 100644
+--- a/BFA7Bridge/ContentView.swift
++++ b/BFA7Bridge/ContentView.swift
+@@ -2,16 +2,32 @@ import SwiftUI
+ import UIKit
+
+ struct ContentView: View {
++    @Environment(\.scenePhase) private var scenePhase
++    @State private var tab = "device"
++
+     var body: some View {
+-        TabView {
++        TabView(selection: $tab) {
+             DeviceView()
+                 .tabItem { Label("Device", systemImage: "eyeglasses") }
++                .tag("device")
+             CaptureView()
+                 .tabItem { Label("Capture", systemImage: "photo.on.rectangle") }
++                .tag("capture")
+             AskView()
+                 .tabItem { Label("Ask", systemImage: "mic.badge.plus") }
++                .tag("ask")
+             LabView()
+                 .tabItem { Label("Lab", systemImage: "waveform.path.ecg.rectangle") }
++                .tag("lab")
++        }
++        .onChange(of: tab) { _, tab in BFA7Diagnostics.shared.record("ui.tab", result: tab) }
++        .onChange(of: scenePhase) { _, phase in
++            switch phase {
++            case .active: BFA7Diagnostics.shared.record("app.lifecycle", result: "active")
++            case .inactive: BFA7Diagnostics.shared.record("app.lifecycle", result: "inactive")
++            case .background: BFA7Diagnostics.shared.record("app.lifecycle", result: "background")
++            @unknown default: break
++            }
+         }
+     }
+ }
+@@ -19,6 +35,7 @@ struct ContentView: View {
+ private struct DeviceView: View {
+     @EnvironmentObject private var glasses: GlassesTransport
+     @EnvironmentObject private var sessions: BFA7SessionStore
++    @EnvironmentObject private var diagnostics: BFA7Diagnostics
+     @State private var scannerExpanded = true
+     @State private var gattExpanded = false
+     @State private var capabilitiesExpanded = false
+@@ -29,6 +46,20 @@ private struct DeviceView: View {
+     var body: some View {
+         NavigationStack {
+             List {
++                Section {
++                    Button {
++                        diagnostics.record("ui.device.open_diagnostics")
++                        diagnostics.showsSettings = true
++                    } label: {
++                        Label("Онлайн-диагностика", systemImage: "waveform.path")
++                    }
++                    if diagnostics.receiver != nil {
++                        Text(diagnostics.status)
++                            .font(.caption)
++                            .foregroundStyle(.secondary)
++                    }
++                }
++
+                 Section("Bluetooth") {
+                     HStack {
+                         Text("Состояние")
+@@ -37,6 +68,7 @@ private struct DeviceView: View {
+                     }
+
+                     Button(glasses.isScanning ? "Остановить сканирование" : "Найти BFA7") {
++                        BFA7Diagnostics.shared.record(glasses.isScanning ? "ui.device.scan_stop" : "ui.device.scan_start")
+                         if glasses.isScanning {
+                             glasses.stopScan()
+                         } else {
+@@ -48,6 +80,7 @@ private struct DeviceView: View {
+
+                     if !glasses.devices.isEmpty {
+                         Button {
++                            BFA7Diagnostics.shared.record("ui.device.toggle_scanner")
+                             withAnimation { scannerExpanded.toggle() }
+                         } label: {
+                             Label(scannerExpanded ? "Свернуть сканер" : "Показать сканер",
+@@ -75,6 +108,7 @@ private struct DeviceView: View {
+                                 Text("Services: \(device.advertisedServices)").font(.caption2).foregroundStyle(.secondary)
+                                 Text("Data: \(device.serviceData)").font(.caption2).foregroundStyle(.secondary)
+                                 Button("Подключиться и прочитать GATT") {
++                                    BFA7Diagnostics.shared.record("ui.device.connect")
+                                     glasses.connect(device)
+                                 }
+                             }
+@@ -86,6 +120,7 @@ private struct DeviceView: View {
+                 Section("Подключение") {
+                     statusRow("Состояние", glasses.connectionState)
+                     Button("Сбросить BLE-подключение") {
++                        BFA7Diagnostics.shared.record("ui.device.disconnect")
+                         glasses.resetConnection()
+                     }
+                     statusRow("GATT-сервисов", "\(glasses.serviceCount)")
+@@ -121,13 +156,16 @@ private struct DeviceView: View {
+                 Section("Button Experiment") {
+                     statusRow("Состояние", glasses.buttonExperimentState)
+                     Button("Start baseline") {
++                        BFA7Diagnostics.shared.record("ui.device.experiment.start")
+                         glasses.startButtonExperiment()
+                     }
+                     Button("Mark physical button") {
++                        BFA7Diagnostics.shared.record("ui.device.experiment.mark")
+                         glasses.markPhysicalButtonPress()
+                     }
+                     .disabled(glasses.buttonExperimentStartedAt == nil)
+                     Button("Copy experiment report") {
++                        BFA7Diagnostics.shared.record("ui.device.experiment.copy")
+                         UIPasteboard.general.string = glasses.finishButtonExperiment()
+                     }
+                     .disabled(glasses.buttonExperimentStartedAt == nil)
+@@ -135,10 +173,14 @@ private struct DeviceView: View {
+
+                 Section("Raw write") {
+                     Toggle("Enable HEX write", isOn: $rawWriteEnabled)
++                        .onChange(of: rawWriteEnabled) { _, _ in
++                            BFA7Diagnostics.shared.record("ui.setting.raw_write_enabled")
++                        }
+                     TextField("HEX bytes", text: $hexCommand)
+                         .textInputAutocapitalization(.characters)
+                         .font(.body.monospaced())
+                     Button("Write HEX") {
++                        BFA7Diagnostics.shared.record("ui.device.raw_write")
+                         glasses.writeHexCommand(hexCommand)
+                     }
+                     .disabled(!rawWriteEnabled || hexCommand.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+@@ -155,6 +197,7 @@ private struct DeviceView: View {
+                 Section("Сессия исследования") {
+                     if sessionStartedAt == nil {
+                         Button {
++                            BFA7Diagnostics.shared.record("ui.device.session.start")
+                             sessionStartedAt = Date()
+                             glasses.clearLog()
+                         } label: {
+@@ -162,6 +205,7 @@ private struct DeviceView: View {
+                         }
+                     } else {
+                         Button {
++                            BFA7Diagnostics.shared.record("ui.device.session.finish")
+                             let end = Date()
+                             if let start = sessionStartedAt {
+                                 sessions.save(BFA7Session(id: UUID(), startedAt: start, endedAt: end, eventCount: glasses.log.count))
+@@ -230,10 +274,12 @@ private struct CaptureView: View {
+                 Section("System Capture") {
+                     HStack {
+                         Button("Refresh devices") {
++                            BFA7Diagnostics.shared.record("ui.capture.refresh_devices")
+                             systemCapture.refresh()
+                         }
+                         Spacer()
+                         Button("Request access") {
++                            BFA7Diagnostics.shared.record("ui.capture.request_access")
+                             Task { await systemCapture.requestPermissionsAndRefresh() }
+                         }
+                     }
+@@ -243,6 +289,7 @@ private struct CaptureView: View {
+                         .foregroundStyle(.secondary)
+
+                     Button("Copy capture report") {
++                        BFA7Diagnostics.shared.record("ui.capture.copy_report")
+                         UIPasteboard.general.string = systemCapture.lastReport
+                     }
+
+@@ -263,6 +310,7 @@ private struct CaptureView: View {
+
+                     HStack {
+                         Button("Join BFA7 Wi-Fi") {
++                            BFA7Diagnostics.shared.record("ui.capture.join_wifi")
+                             Task { await wifiJoiner.joinAndRefresh(media: media) }
+                         }
+                         .disabled(wifiJoiner.isJoining || media.isBusy)
+@@ -277,6 +325,7 @@ private struct CaptureView: View {
+
+                     HStack {
+                         Button("Обновить список") {
++                            BFA7Diagnostics.shared.record("ui.capture.refresh_files")
+                             Task { await media.refreshFileList() }
+                         }
+                         Spacer()
+@@ -284,20 +333,24 @@ private struct CaptureView: View {
+                     }
+
+                     Button("Загрузить последний файл") {
++                        BFA7Diagnostics.shared.record("ui.capture.download_latest")
+                         Task { await media.downloadLatest() }
+                     }
+                     .disabled(media.isBusy)
+
+                     Button("Ручной placeholder") {
++                        BFA7Diagnostics.shared.record("ui.capture.placeholder")
+                         media.useLocalPlaceholder()
+                     }
+
+                     Button("Probe latest file URLs") {
++                        BFA7Diagnostics.shared.record("ui.capture.probe_latest_file_urls")
+                         Task { await media.probeLatestFileURLs() }
+                     }
+                     .disabled(media.isBusy)
+
+                     Button("Скопировать media report") {
++                        BFA7Diagnostics.shared.record("ui.capture.copy_media_report")
+                         UIPasteboard.general.string = media.lastTransferReport
+                     }
+
+@@ -315,6 +368,7 @@ private struct CaptureView: View {
+
+                     HStack {
+                         Button("Run probe") {
++                            BFA7Diagnostics.shared.record("ui.capture.run_probe")
+                             Task { await media.runWiFiProbe() }
+                         }
+                         .disabled(media.isBusy)
+@@ -322,6 +376,7 @@ private struct CaptureView: View {
+                         Spacer()
+
+                         Button("Copy probe report") {
++                            BFA7Diagnostics.shared.record("ui.capture.copy_probe_report")
+                             UIPasteboard.general.string = media.lastProbeReport
+                         }
+                     }
+@@ -333,6 +388,7 @@ private struct CaptureView: View {
+                         .font(.body.monospaced())
+
+                     Button("Run method probe") {
++                        BFA7Diagnostics.shared.record("ui.capture.run_method_probe")
+                         Task { await media.runMethodProbe() }
+                     }
+                     .disabled(media.isBusy)
+@@ -344,6 +400,7 @@ private struct CaptureView: View {
+                         .font(.body.monospaced())
+
+                     Button("Run latest template probe") {
++                        BFA7Diagnostics.shared.record("ui.capture.run_latest_template_probe")
+                         Task { await media.runLatestTemplateProbe() }
+                     }
+                     .disabled(media.isBusy)
+@@ -395,6 +452,7 @@ private struct CaptureView: View {
+                     }
+                     ForEach(media.files) { file in
+                         Button {
++                            BFA7Diagnostics.shared.record("ui.capture.download_file")
+                             Task { await media.download(file) }
+                         } label: {
+                             mediaRow(file)
+@@ -465,6 +523,7 @@ private struct AskView: View {
+                     TextField("Команда", text: $commands.commandText, axis: .vertical)
+                         .lineLimit(2...4)
+                     Button("Скачать с очков и подготовить") {
++                        BFA7Diagnostics.shared.record("ui.ask.download_and_prepare")
+                         Task {
+                             await media.downloadLatest()
+                             commands.preparePayload(media: media.latestDownloaded)
+@@ -473,15 +532,19 @@ private struct AskView: View {
+                     .disabled(media.isBusy)
+
+                     Button("Подготовить запрос") {
++                        BFA7Diagnostics.shared.record("ui.ask.prepare")
+                         commands.preparePayload(media: media.latestDownloaded)
+                     }
+                     Button("Free ChatGPT handoff") {
++                        BFA7Diagnostics.shared.record("ui.ask.free_chatgpt_handoff")
+                         Task { await commands.submitFree(media: media.latestDownloaded, voice: voice) }
+                     }
+                     Button("Скопировать prompt") {
++                        BFA7Diagnostics.shared.record("ui.ask.copy_prompt")
+                         commands.copyPrompt()
+                     }
+                     Button("Проверить, что API выключен") {
++                        BFA7Diagnostics.shared.record("ui.ask.check_api")
+                         Task { await commands.provePaidAPIIsDisabled() }
+                     }
+                 }
+@@ -493,22 +556,31 @@ private struct AskView: View {
+
+                     HStack {
+                         Button(voice.isRecording ? "Остановить запись" : "Push-to-talk") {
++                            BFA7Diagnostics.shared.record(voice.isRecording ? "ui.ask.record_stop" : "ui.ask.record_start")
+                             voice.isRecording ? voice.stopRecording() : voice.startRecording()
+                         }
+                         Spacer()
+-                        Button("Stop voice") { voice.stopSpeaking() }
++                        Button("Stop voice") {
++                            BFA7Diagnostics.shared.record("ui.ask.stop_voice")
++                            voice.stopSpeaking()
++                        }
+                     }
+
+                     HStack {
+                         Button("Выбрать звук BFA7") {
++                            BFA7Diagnostics.shared.record("ui.ask.select_audio")
+                             voice.prepareAudioSession()
+                             voice.preferBFA7InputIfAvailable()
+                         }
+                         Spacer()
+-                        Button("Проверить голос") { voice.speakRouteTest() }
++                        Button("Проверить голос") {
++                            BFA7Diagnostics.shared.record("ui.ask.test_voice")
++                            voice.speakRouteTest()
++                        }
+                     }
+
+                     Button("Распознать запись") {
++                        BFA7Diagnostics.shared.record("ui.ask.transcribe")
+                         Task {
+                             if let transcript = await speech.transcribe(url: voice.lastRecordingURL) {
+                                 commands.commandText = transcript
+@@ -518,6 +590,7 @@ private struct AskView: View {
+                     .disabled(voice.isRecording || voice.lastRecordingURL == nil)
+
+                     Button("Распознать и подготовить запрос") {
++                        BFA7Diagnostics.shared.record("ui.ask.transcribe_and_prepare")
+                         Task {
+                             if let transcript = await speech.transcribe(url: voice.lastRecordingURL) {
+                                 commands.commandText = transcript
+@@ -528,6 +601,7 @@ private struct AskView: View {
+                     .disabled(voice.isRecording || voice.lastRecordingURL == nil)
+
+                     Button("Скопировать аудио-отчёт") {
++                        BFA7Diagnostics.shared.record("ui.ask.copy_audio_report")
+                         voice.refreshRouteStatus()
+                         UIPasteboard.general.string = voice.audioRouteReport
+                     }
+@@ -565,6 +639,7 @@ private struct AskView: View {
+
+                     HStack {
+                         Button("Из записи") {
++                            BFA7Diagnostics.shared.record("ui.ask.use_recording")
+                             Task {
+                                 if let transcript = await speech.transcribe(url: voice.lastRecordingURL) {
+                                     russianAgent.useTranscript(transcript)
+@@ -576,12 +651,14 @@ private struct AskView: View {
+                         Spacer()
+
+                         Button("Спросить") {
++                            BFA7Diagnostics.shared.record("ui.ask.submit")
+                             Task { await russianAgent.ask(media: media.latestDownloaded, voice: voice) }
+                         }
+                         .disabled(russianAgent.isBusy || russianAgent.userText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                     }
+
+                     Button("Озвучить последний ответ") {
++                        BFA7Diagnostics.shared.record("ui.ask.speak_answer")
+                         russianAgent.speakLastResponse(voice: voice)
+                     }
+                     .disabled(russianAgent.lastResponse.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+@@ -598,6 +675,9 @@ private struct AskView: View {
+                             .textInputAutocapitalization(.never)
+                             .autocorrectionDisabled()
+                         Toggle("Прикреплять последнее фото", isOn: $russianAgent.attachLatestPhoto)
++                            .onChange(of: russianAgent.attachLatestPhoto) { _, _ in
++                                BFA7Diagnostics.shared.record("ui.setting.russian_agent.attach_latest_photo")
++                            }
+                         Text("Пустой endpoint = тестовый локальный ответ без интернета. Для LM Studio обычно подходит полный URL \u{201c}http://IP:1234/v1/chat/completions\u{201d}.")
+                             .font(.caption)
+                             .foregroundStyle(.secondary)
+@@ -628,6 +708,7 @@ private struct AskView: View {
+
+                     HStack {
+                         Button("Из записи") {
++                            BFA7Diagnostics.shared.record("ui.ask.use_recording")
+                             Task {
+                                 if let transcript = await speech.transcribe(url: voice.lastRecordingURL) {
+                                     xiaoAIRussianCommand = transcript
+@@ -639,12 +720,14 @@ private struct AskView: View {
+                         Spacer()
+
+                         Button("Скопировать для XiaoAI") {
++                            BFA7Diagnostics.shared.record("ui.ask.copy_xiaoai")
+                             UIPasteboard.general.string = xiaoAIPromptText
+                         }
+                         .disabled(xiaoAIRussianCommand.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                     }
+
+                     Button("Произнести для XiaoAI") {
++                        BFA7Diagnostics.shared.record("ui.ask.speak_xiaoai")
+                         voice.speakForNearbyAssistant(xiaoAISpokenPromptText)
+                     }
+                     .disabled(xiaoAIRussianCommand.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+@@ -664,12 +747,14 @@ private struct AskView: View {
+
+                     HStack {
+                         Button("Вставить") {
++                            BFA7Diagnostics.shared.record("ui.ask.paste_voice_text")
+                             voiceRelayText = UIPasteboard.general.string ?? ""
+                         }
+
+                         Spacer()
+
+                         Button("Очистить") {
++                            BFA7Diagnostics.shared.record("ui.ask.clear_voice_text")
+                             voiceRelayText = ""
+                         }
+                         .disabled(voiceRelayText.isEmpty)
+@@ -677,6 +762,7 @@ private struct AskView: View {
+
+                     HStack {
+                         Button("Выбрать BFA7") {
++                            BFA7Diagnostics.shared.record("ui.ask.relay_select_audio")
+                             voice.prepareAudioSession()
+                             voice.preferBFA7InputIfAvailable()
+                         }
+@@ -684,6 +770,7 @@ private struct AskView: View {
+                         Spacer()
+
+                         Button("Озвучить в очки") {
++                            BFA7Diagnostics.shared.record("ui.ask.relay_speak")
+                             voice.speak(voiceRelayText.trimmingCharacters(in: .whitespacesAndNewlines))
+                         }
+                         .disabled(voiceRelayText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+@@ -764,6 +851,7 @@ private struct DiagnosticsSection: View {
+             }
+
+             Button {
++                BFA7Diagnostics.shared.record("ui.device.copy_diagnostics")
+                 UIPasteboard.general.string = glasses.diagnosticReport
+                 glasses.noteCopiedReport()
+             } label: {
+@@ -771,6 +859,7 @@ private struct DiagnosticsSection: View {
+             }
+
+             Button {
++                BFA7Diagnostics.shared.record("ui.device.clear_log")
+                 glasses.clearLog()
+             } label: {
+                 Label("Очистить события", systemImage: "trash")
+@@ -842,21 +931,25 @@ private struct ImportLabSection: View {
+             }
+
+             Button("Start import experiment") {
++                BFA7Diagnostics.shared.record("ui.lab.start_import_experiment")
+                 glasses.startImportExperiment()
+             }
+
+             Button("Mark Xiaomi Import press") {
++                BFA7Diagnostics.shared.record("ui.lab.mark_xiaomi_import_press")
+                 glasses.markXiaomiImportPressed()
+             }
+             .disabled(glasses.importExperimentStartedAt == nil)
+
+             Button("Copy import experiment report") {
++                BFA7Diagnostics.shared.record("ui.lab.copy_import_experiment_report")
+                 UIPasteboard.general.string = glasses.finishImportExperiment()
+             }
+             .disabled(glasses.importExperimentStartedAt == nil)
+
+             HStack {
+                 Button("Copy import full HEX") {
++                    BFA7Diagnostics.shared.record("ui.lab.copy_import_full_hex")
+                     UIPasteboard.general.string = protocolLab.importFullHexReport(around: glasses.importExperimentMarkedAt)
+                 }
+                 .disabled(protocolLab.packets.isEmpty)
+@@ -864,22 +957,26 @@ private struct ImportLabSection: View {
+                 Spacer()
+
+                 Button("Copy replay candidates") {
++                    BFA7Diagnostics.shared.record("ui.lab.copy_replay_candidates")
+                     UIPasteboard.general.string = protocolLab.importReplayCandidateReport(around: glasses.importExperimentMarkedAt)
+                 }
+                 .disabled(protocolLab.packets.isEmpty)
+             }
+
+             Button("Copy paired import witness") {
++                BFA7Diagnostics.shared.record("ui.lab.copy_paired_import_witness")
+                 UIPasteboard.general.string = pairedImportWitnessText
+             }
+             .disabled(glasses.importExperimentStartedAt == nil)
+
+             Button("Copy Wi-Fi credential candidates") {
++                BFA7Diagnostics.shared.record("ui.lab.copy_wi_fi_credential_candidates")
+                 UIPasteboard.general.string = protocolLab.importWiFiCredentialCandidateReport(around: glasses.importExperimentMarkedAt)
+             }
+             .disabled(protocolLab.packets.isEmpty)
+
+             Button("Copy all large incoming frames") {
++                BFA7Diagnostics.shared.record("ui.lab.copy_all_large_incoming_frames")
+                 UIPasteboard.general.string = protocolLab.importLargeIncomingSessionReport(
+                     start: glasses.importExperimentStartedAt,
+                     mark: glasses.importExperimentMarkedAt
+@@ -888,12 +985,14 @@ private struct ImportLabSection: View {
+             .disabled(protocolLab.packets.isEmpty)
+
+             Button("Copy import JSON") {
++                BFA7Diagnostics.shared.record("ui.lab.copy_import_json")
+                 UIPasteboard.general.string = protocolLab.importJSONExport(around: glasses.importExperimentMarkedAt)
+             }
+             .disabled(protocolLab.packets.isEmpty)
+
+             HStack {
+                 Button("Run Wi-Fi probe") {
++                    BFA7Diagnostics.shared.record("ui.lab.run_wi_fi_probe")
+                     Task { await media.runWiFiProbe() }
+                 }
+                 .disabled(media.isBusy)
+@@ -901,6 +1000,7 @@ private struct ImportLabSection: View {
+                 Spacer()
+
+                 Button("Copy probe") {
++                    BFA7Diagnostics.shared.record("ui.lab.copy_probe")
+                     UIPasteboard.general.string = media.lastProbeReport
+                 }
+             }
+@@ -908,6 +1008,9 @@ private struct ImportLabSection: View {
+             Divider()
+
+             Toggle("Enable import trigger writes", isOn: $importTriggerEnabled)
++                .onChange(of: importTriggerEnabled) { _, _ in
++                    BFA7Diagnostics.shared.record("ui.setting.import_trigger_enabled")
++                }
+
+             TextField("Target characteristic", text: $importTriggerTarget)
+                 .textInputAutocapitalization(.characters)
+@@ -936,6 +1039,9 @@ private struct ImportLabSection: View {
+                     Spacer()
+
+                     Stepper("wifiType \(createWifiAPWifiType)", value: $createWifiAPWifiType, in: 0...4)
++                        .onChange(of: createWifiAPWifiType) { _, _ in
++                            BFA7Diagnostics.shared.record("ui.setting.create_wifi_apwifi_type")
++                        }
+                         .labelsHidden()
+                     Text("wifiType \(createWifiAPWifiType)")
+                         .foregroundStyle(.secondary)
+@@ -943,12 +1049,14 @@ private struct ImportLabSection: View {
+
+                 HStack {
+                     Button("Build CreateWifiAP") {
++                        BFA7Diagnostics.shared.record("ui.lab.build_createwifiap")
+                         importTriggerHex = createWifiAPCandidateHex
+                     }
+
+                     Spacer()
+
+                     Button("Build next seq") {
++                        BFA7Diagnostics.shared.record("ui.lab.build_next_seq")
+                         importTriggerHex = createWifiAPCandidateHex
+                         createWifiAPSeq = nextHexByte(after: createWifiAPSeq)
+                     }
+@@ -957,6 +1065,7 @@ private struct ImportLabSection: View {
+
+             HStack {
+                 Button("Write trigger") {
++                    BFA7Diagnostics.shared.record("ui.lab.write_trigger")
+                     _ = glasses.writeHexCommand(importTriggerHex, target: importTriggerTarget)
+                 }
+                 .disabled(!canWriteImportTrigger)
+@@ -964,6 +1073,7 @@ private struct ImportLabSection: View {
+                 Spacer()
+
+                 Button("Write + Wi-Fi probe") {
++                    BFA7Diagnostics.shared.record("ui.lab.write_wi_fi_probe")
+                     Task {
+                         if glasses.writeHexCommand(importTriggerHex, target: importTriggerTarget) {
+                             try? await Task.sleep(nanoseconds: 2_000_000_000)
+@@ -976,6 +1086,7 @@ private struct ImportLabSection: View {
+
+             HStack {
+                 Button("Write APK only") {
++                    BFA7Diagnostics.shared.record("ui.lab.write_apk_only")
+                     importTriggerHex = createWifiAPCandidateHex
+                     if glasses.writeHexCommand(importTriggerHex, target: importTriggerTarget) {
+                         createWifiAPSeq = nextHexByte(after: createWifiAPSeq)
+@@ -986,6 +1097,7 @@ private struct ImportLabSection: View {
+                 Spacer()
+
+                 Button("Write APK + probe") {
++                    BFA7Diagnostics.shared.record("ui.lab.write_apk_probe")
+                     Task {
+                         importTriggerHex = createWifiAPCandidateHex
+                         if glasses.writeHexCommand(importTriggerHex, target: importTriggerTarget) {
+@@ -1021,6 +1133,7 @@ private struct ImportLabSection: View {
+                     Spacer()
+
+                     Button("Next") {
++                        BFA7Diagnostics.shared.record("ui.lab.next")
+                         officialReplaySeq = nextHexByte(after: officialReplaySeq)
+                     }
+                 }
+@@ -1032,6 +1145,7 @@ private struct ImportLabSection: View {
+                     .font(.body.monospaced())
+
+                 Button("Write AES-CTR AP trigger") {
++                    BFA7Diagnostics.shared.record("ui.lab.write_aes_ctr_ap_trigger")
+                     guard let frame = officialAESCTRAPTriggerFrame else {
+                         officialReplayStatus = "AES-CTR AP trigger: нужен 16-byte appKey hex"
+                         return
+@@ -1041,17 +1155,20 @@ private struct ImportLabSection: View {
+                 .disabled(!importTriggerEnabled || media.isBusy)
+
+                 Button("Replay XOR AP trigger") {
++                    BFA7Diagnostics.shared.record("ui.lab.replay_xor_ap_trigger")
+                     runOfficialImportReplay(name: "iOS XOR AP trigger", frames: [officialXorAPTriggerFrame])
+                 }
+                 .disabled(!importTriggerEnabled || media.isBusy)
+
+                 Button("Replay iOS Import 244+5") {
++                    BFA7Diagnostics.shared.record("ui.lab.replay_ios_import_244_5")
+                     runOfficialImportReplay(name: "iOS 244+5", frames: officialImport244Plus5Frames)
+                 }
+                 .disabled(!importTriggerEnabled || media.isBusy)
+
+                 HStack {
+                     Button("Replay 244+5 + 61B") {
++                        BFA7Diagnostics.shared.record("ui.lab.replay_244_5_61b")
+                         runOfficialImportReplay(name: "iOS 244+5 + 61B", frames: officialImport244Plus5Frames + [officialImport61Frame])
+                     }
+                     .disabled(!importTriggerEnabled || media.isBusy)
+@@ -1059,6 +1176,7 @@ private struct ImportLabSection: View {
+                     Spacer()
+
+                     Button("Replay 244+5 + 71B") {
++                        BFA7Diagnostics.shared.record("ui.lab.replay_244_5_71b")
+                         runOfficialImportReplay(name: "iOS 244+5 + 71B", frames: officialImport244Plus5Frames + [officialImport71Frame])
+                     }
+                     .disabled(!importTriggerEnabled || media.isBusy)
+@@ -1087,14 +1205,19 @@ private struct ImportLabSection: View {
+                     .font(.body.monospaced())
+
+                 Button("Use discovered writable") {
++                    BFA7Diagnostics.shared.record("ui.lab.use_discovered_writable")
+                     autoScanTargetsText = glasses.writableCharacteristics.joined(separator: "\n")
+                 }
+                 .disabled(glasses.writableCharacteristics.isEmpty)
+
+                 Stepper("Delay \(Int(autoScanDelaySeconds))s", value: $autoScanDelaySeconds, in: 1...10, step: 1)
++                    .onChange(of: autoScanDelaySeconds) { _, _ in
++                        BFA7Diagnostics.shared.record("ui.setting.auto_scan_delay_seconds")
++                    }
+
+                 HStack {
+                     Button("Start auto scan") {
++                        BFA7Diagnostics.shared.record("ui.lab.start_auto_scan")
+                         startImportAutoScan()
+                     }
+                     .disabled(!importTriggerEnabled || importAutoScanTask != nil)
+@@ -1102,6 +1225,7 @@ private struct ImportLabSection: View {
+                     Spacer()
+
+                     Button("Stop scan") {
++                        BFA7Diagnostics.shared.record("ui.lab.stop_scan")
+                         stopImportAutoScan()
+                     }
+                     .disabled(importAutoScanTask == nil)
+@@ -1476,47 +1600,92 @@ private struct WearPacketLabSection: View {
+             .pickerStyle(.segmented)
+
+             Stepper("WearPacket.system field \(packetSystemField)", value: $packetSystemField, in: 1...32)
++                .onChange(of: packetSystemField) { _, _ in
++                    BFA7Diagnostics.shared.record("ui.setting.packet_system_field")
++                }
+             Stepper("WearSystem.wifiApRequest field \(systemWifiApRequestField)", value: $systemWifiApRequestField, in: 1...96)
++                .onChange(of: systemWifiApRequestField) { _, _ in
++                    BFA7Diagnostics.shared.record("ui.setting.system_wifi_ap_request_field")
++                }
+             Stepper("Request.frequency field \(requestFrequencyField)", value: $requestFrequencyField, in: 1...16)
++                .onChange(of: requestFrequencyField) { _, _ in
++                    BFA7Diagnostics.shared.record("ui.setting.request_frequency_field")
++                }
+             Stepper("frequency \(frequency)", value: $frequency, in: 0...8)
++                .onChange(of: frequency) { _, _ in
++                    BFA7Diagnostics.shared.record("ui.setting.frequency")
++                }
+
+             Toggle("Include WearPacket.type", isOn: $includePacketType)
++                .onChange(of: includePacketType) { _, _ in
++                    BFA7Diagnostics.shared.record("ui.setting.include_packet_type")
++                }
+             if includePacketType {
+                 Stepper("type \(packetType)", value: $packetType, in: 0...255)
++                    .onChange(of: packetType) { _, _ in
++                        BFA7Diagnostics.shared.record("ui.setting.packet_type")
++                    }
+             }
+
+             Toggle("Include WearPacket.id", isOn: $includePacketID)
++                .onChange(of: includePacketID) { _, _ in
++                    BFA7Diagnostics.shared.record("ui.setting.include_packet_id")
++                }
+             if includePacketID {
+                 Stepper("id \(packetID)", value: $packetID, in: 0...4096)
++                    .onChange(of: packetID) { _, _ in
++                        BFA7Diagnostics.shared.record("ui.setting.packet_id")
++                    }
+             }
+
+             if envelopeMode != 0 {
+                 Stepper("channel 0x\(String(format: "%02X", channel))", value: $channel, in: 0...255)
++                    .onChange(of: channel) { _, _ in
++                        BFA7Diagnostics.shared.record("ui.setting.channel")
++                    }
+                 Stepper("op 0x\(String(format: "%02X", opCode))", value: $opCode, in: 0...255)
++                    .onChange(of: opCode) { _, _ in
++                        BFA7Diagnostics.shared.record("ui.setting.op_code")
++                    }
+                 Toggle("Include ident", isOn: $includeIdent)
++                    .onChange(of: includeIdent) { _, _ in
++                        BFA7Diagnostics.shared.record("ui.setting.include_ident")
++                    }
+                 if includeIdent {
+                     Stepper("ident 0x\(String(format: "%02X", ident))", value: $ident, in: 0...255)
++                        .onChange(of: ident) { _, _ in
++                            BFA7Diagnostics.shared.record("ui.setting.ident")
++                        }
+                 }
+                 Toggle("Include packet length", isOn: $includeLength)
++                    .onChange(of: includeLength) { _, _ in
++                        BFA7Diagnostics.shared.record("ui.setting.include_length")
++                    }
+                 if envelopeMode == 2 {
+                     Stepper("A5 seq 0x\(String(format: "%02X", sequence))", value: $sequence, in: 0...255)
++                        .onChange(of: sequence) { _, _ in
++                            BFA7Diagnostics.shared.record("ui.setting.sequence")
++                        }
+                 }
+             }
+
+             HStack {
+                 Button("Build WiFiAP request") {
++                    BFA7Diagnostics.shared.record("ui.lab.build_wifiap_request")
+                     buildWearPacket()
+                 }
+
+                 Spacer()
+
+                 Button("Copy WearPacket report") {
++                    BFA7Diagnostics.shared.record("ui.lab.copy_wearpacket_report")
+                     UIPasteboard.general.string = report
+                 }
+             }
+
+             HStack {
+                 Button("Write candidate") {
++                    BFA7Diagnostics.shared.record("ui.lab.write_candidate")
+                     _ = glasses.writeHexCommand(commandHex, target: target)
+                 }
+                 .disabled(commandHex.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+@@ -1524,6 +1693,7 @@ private struct WearPacketLabSection: View {
+                 Spacer()
+
+                 Button("Write + Wi-Fi probe") {
++                    BFA7Diagnostics.shared.record("ui.lab.write_wi_fi_probe")
+                     Task {
+                         if glasses.writeHexCommand(commandHex, target: target) {
+                             try? await Task.sleep(nanoseconds: 5_000_000_000)
+@@ -1636,6 +1806,7 @@ private struct SVAuthLabSection: View {
+                 .font(.body.monospaced())
+
+             Button("Generate random") {
++                BFA7Diagnostics.shared.record("ui.lab.generate_random")
+                 random = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(10))
+             }
+
+@@ -1662,6 +1833,9 @@ private struct SVAuthLabSection: View {
+                 Spacer()
+
+                 Stepper("wifiType \(wifiType)", value: $wifiType, in: 0...4)
++                    .onChange(of: wifiType) { _, _ in
++                        BFA7Diagnostics.shared.record("ui.setting.wifi_type")
++                    }
+                     .labelsHidden()
+                 Text("wifiType \(wifiType)")
+                     .foregroundStyle(.secondary)
+@@ -1669,24 +1843,28 @@ private struct SVAuthLabSection: View {
+
+             HStack {
+                 Button("Build StartChannel") {
++                    BFA7Diagnostics.shared.record("ui.lab.build_startchannel")
+                     buildStartChannel()
+                 }
+
+                 Spacer()
+
+                 Button("Build ChannelVerify") {
++                    BFA7Diagnostics.shared.record("ui.lab.build_channelverify")
+                     buildChannelVerify()
+                 }
+             }
+
+             HStack {
+                 Button("Build encrypted Import") {
++                    BFA7Diagnostics.shared.record("ui.lab.build_encrypted_import")
+                     buildEncryptedImport()
+                 }
+             }
+
+             HStack {
+                 Button("Write SV command") {
++                    BFA7Diagnostics.shared.record("ui.lab.write_sv_command")
+                     _ = glasses.writeHexCommand(commandHex, target: target)
+                 }
+                 .disabled(commandHex.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+@@ -1694,6 +1872,7 @@ private struct SVAuthLabSection: View {
+                 Spacer()
+
+                 Button("Copy SV report") {
++                    BFA7Diagnostics.shared.record("ui.lab.copy_sv_report")
+                     UIPasteboard.general.string = report
+                 }
+             }
+@@ -1808,10 +1987,17 @@ private struct GATTSVHunterSection: View {
+             }
+
+             Stepper("Scan \(Int(scanSeconds))s", value: $scanSeconds, in: 4...20, step: 1)
++                .onChange(of: scanSeconds) { _, _ in
++                    BFA7Diagnostics.shared.record("ui.setting.scan_seconds")
++                }
+             Stepper("Per device \(Int(perDeviceSeconds))s", value: $perDeviceSeconds, in: 5...18, step: 1)
++                .onChange(of: perDeviceSeconds) { _, _ in
++                    BFA7Diagnostics.shared.record("ui.setting.per_device_seconds")
++                }
+
+             HStack {
+                 Button("Start hunter") {
++                    BFA7Diagnostics.shared.record("ui.lab.start_hunter")
+                     glasses.startGATTHunter(scanSeconds: scanSeconds, perDeviceSeconds: perDeviceSeconds)
+                 }
+                 .disabled(glasses.isGATTHunterRunning || glasses.state != .poweredOn)
+@@ -1819,12 +2005,14 @@ private struct GATTSVHunterSection: View {
+                 Spacer()
+
+                 Button("Stop hunter") {
++                    BFA7Diagnostics.shared.record("ui.lab.stop_hunter")
+                     glasses.stopGATTHunter()
+                 }
+                 .disabled(!glasses.isGATTHunterRunning)
+             }
+
+             Button("Copy hunter report") {
++                BFA7Diagnostics.shared.record("ui.lab.copy_hunter_report")
+                 UIPasteboard.general.string = glasses.gattHunterReport
+             }
+
+@@ -1856,6 +2044,9 @@ private struct ProtocolLabSection: View {
+                 .font(.body.monospaced())
+
+             Toggle("Only A5 A5 frames", isOn: $protocolLab.showOnlyA5Frames)
++                .onChange(of: protocolLab.showOnlyA5Frames) { _, _ in
++                    BFA7Diagnostics.shared.record("ui.setting.protocol_lab.show_only_a5_frames")
++                }
+
+             Text(protocolLab.packetStats)
+                 .font(.caption)
+@@ -1864,28 +2055,34 @@ private struct ProtocolLabSection: View {
+
+             HStack {
+                 Button("Copy JSON") {
++                    BFA7Diagnostics.shared.record("ui.lab.copy_json")
+                     UIPasteboard.general.string = protocolLab.jsonExport
+                 }
+                 Button("Copy CSV") {
++                    BFA7Diagnostics.shared.record("ui.lab.copy_csv")
+                     UIPasteboard.general.string = protocolLab.csvExport
+                 }
+                 Button("Clear") {
++                    BFA7Diagnostics.shared.record("ui.lab.clear")
+                     protocolLab.clear()
+                 }
+                 .disabled(protocolLab.packets.isEmpty)
+             }
+
+             Button("Copy focused report") {
++                BFA7Diagnostics.shared.record("ui.lab.copy_focused_report")
+                 UIPasteboard.general.string = protocolLab.focusedReport(around: glasses.buttonExperimentMarkedAt)
+             }
+             .disabled(protocolLab.filteredPackets.isEmpty)
+
+             Button("Copy button candidates") {
++                BFA7Diagnostics.shared.record("ui.lab.copy_button_candidates")
+                 UIPasteboard.general.string = protocolLab.buttonCandidateReport(around: glasses.buttonExperimentMarkedAt)
+             }
+             .disabled(protocolLab.filteredPackets.isEmpty)
+
+             Button("Copy capture burst report") {
++                BFA7Diagnostics.shared.record("ui.lab.copy_capture_burst_report")
+                 UIPasteboard.general.string = protocolLab.captureBurstReport(around: glasses.buttonExperimentMarkedAt)
+             }
+             .disabled(protocolLab.filteredPackets.isEmpty)
+@@ -1973,10 +2170,12 @@ private struct WiFiImportChecklistSection: View {
+
+             HStack {
+                 Button("Copy report") {
++                    BFA7Diagnostics.shared.record("ui.lab.copy_report")
+                     wifiLab.markUpdated()
+                     UIPasteboard.general.string = wifiLab.checklist.markdownReport
+                 }
+                 Button("Reset") {
++                    BFA7Diagnostics.shared.record("ui.lab.reset")
+                     wifiLab.reset()
+                 }
+             }
+diff --git a/BFA7Bridge/GlassesTransport.swift b/BFA7Bridge/GlassesTransport.swift
+index 35ba203..9808900 100644
+--- a/BFA7Bridge/GlassesTransport.swift
++++ b/BFA7Bridge/GlassesTransport.swift
+@@ -479,6 +479,7 @@ final class GlassesTransport: NSObject, ObservableObject {
+                 self.central.cancelPeripheralConnection(peripheral)
+                 self.resetGATTState(clearPeripheral: true)
+                 self.connectionState = "Таймаут подключения"
++                BFA7Diagnostics.shared.record("ble.connection", result: "timeout")
+                 self.appendLog("Таймаут подключения", kind: .error, detail: peripheral.name ?? peripheral.identifier.uuidString)
+             }
+         }
+@@ -683,6 +684,7 @@ extension GlassesTransport: CBCentralManagerDelegate {
+             }
+             cancelConnectionTimeout()
+             connectionState = "Подключено"
++            BFA7Diagnostics.shared.record("ble.connection", result: "connected")
+             appendLog("Подключено: \(peripheral.name ?? peripheral.identifier.uuidString)", kind: .connection)
+             peripheral.delegate = self
+             peripheral.discoverServices(nil)
+@@ -697,6 +699,7 @@ extension GlassesTransport: CBCentralManagerDelegate {
+             cancelConnectionTimeout()
+             resetGATTState(clearPeripheral: true)
+             connectionState = "Ошибка подключения"
++            BFA7Diagnostics.shared.record("ble.connection", result: "error")
+             appendLog("Ошибка подключения: \(message)", kind: .error)
+         }
+     }
+@@ -709,6 +712,7 @@ extension GlassesTransport: CBCentralManagerDelegate {
+             cancelConnectionTimeout()
+             resetGATTState(clearPeripheral: true)
+             connectionState = "Отключено"
++            BFA7Diagnostics.shared.record("ble.connection", result: "disconnected")
+             appendLog("Отключено: \(message)", kind: .connection)
+         }
+     }
+@@ -725,6 +729,7 @@ extension GlassesTransport: CBPeripheralDelegate {
+             }
+
+             serviceCount = services.count
++            BFA7Diagnostics.shared.record("ble.services", count: services.count)
+             svServiceState = services.contains { $0.uuid == svCommandService } ? "Найден" : "Нет в текущем GATT"
+             uartServiceState = services.contains { $0.uuid == uartService } ? "Найден" : "Нет в текущем GATT"
+             gattServices = services.map { BFA7GATTService(id: $0.uuid.uuidString, uuid: $0.uuid.uuidString, characteristics: []) }
+@@ -777,6 +782,10 @@ extension GlassesTransport: CBPeripheralDelegate {
+                 appendLog("Notify ERROR \(characteristic.uuid.uuidString): \(error.localizedDescription)", kind: .error)
+             } else {
+                 updateNotificationState(for: characteristic)
++                BFA7Diagnostics.shared.record(
++                    "ble.notify", result: characteristic.isNotifying ? "on" : "off",
++                    characteristic: characteristic.uuid.uuidString
++                )
+                 appendLog("Notify state \(characteristic.uuid.uuidString): \(characteristic.isNotifying ? "ON" : "OFF")", kind: .notification)
+             }
+         }
+@@ -788,6 +797,10 @@ extension GlassesTransport: CBPeripheralDelegate {
+         let data = characteristic.value
+
+         Task { @MainActor in
++            BFA7Diagnostics.shared.record(
++                "ble.value", result: error == nil ? "received" : "error",
++                count: data?.count, characteristic: characteristic.uuid.uuidString
++            )
+             if let error {
+                 appendLog("Value ERROR \(characteristic.uuid.uuidString): \(error.localizedDescription)", kind: .error)
+             } else if let data {
+diff --git a/BFA7Bridge/Info.plist b/BFA7Bridge/Info.plist
+index 0ebfd41..2602524 100644
+--- a/BFA7Bridge/Info.plist
++++ b/BFA7Bridge/Info.plist
+@@ -24,7 +24,7 @@
+ 	<true/>
+ 	<key>NSAppTransportSecurity</key>
+ 	<dict>
+-		<key>NSAllowsArbitraryLoadsInLocalNetworking</key>
++		<key>NSAllowsLocalNetworking</key>
+ 		<true/>
+ 	</dict>
+ 	<key>NSBluetoothAlwaysUsageDescription</key>
+@@ -32,12 +32,23 @@
+ 	<key>NSCameraUsageDescription</key>
+ 	<string>BFA7 Bridge использует камеру для работы с изображениями при взаимодействии с Xiaomi AI Glasses.</string>
+ 	<key>NSLocalNetworkUsageDescription</key>
+-	<string>BFA7 Bridge подключается к локальному Wi-Fi интерфейсу очков для загрузки фото и видео.</string>
++	<string>BFA7 Bridge подключается к очкам для загрузки снимков и к выбранному ПК для передачи диагностических событий.</string>
+ 	<key>NSMicrophoneUsageDescription</key>
+ 	<string>BFA7 Bridge использует микрофон для голосовых команд и взаимодействия с Xiaomi AI Glasses.</string>
+ 	<key>NSSpeechRecognitionUsageDescription</key>
+ 	<string>BFA7 Bridge использует распознавание речи iOS, чтобы превратить голосовую команду с очков в текст запроса.</string>
+ 	<key>UILaunchScreen</key>
+ 	<dict/>
++	<key>CFBundleURLTypes</key>
++	<array>
++		<dict>
++			<key>CFBundleURLName</key>
++			<string>ru.atma.app.BFA7Diagnostics</string>
++			<key>CFBundleURLSchemes</key>
++			<array>
++				<string>bfa7diag</string>
++			</array>
++		</dict>
++	</array>
+ </dict>
+ </plist>
+diff --git a/BFA7Bridge/MediaTransfer.swift b/BFA7Bridge/MediaTransfer.swift
+index 2f4c7c0..232a53c 100644
+--- a/BFA7Bridge/MediaTransfer.swift
++++ b/BFA7Bridge/MediaTransfer.swift
+@@ -117,6 +117,7 @@ final class MediaTransfer: ObservableObject {
+                 case (nil, nil): return lhs.filename > rhs.filename
+                 }
+             }
++            BFA7Diagnostics.shared.record("media.file_list", result: "success", count: files.count)
+             status = "Найдено файлов: \(files.count)"
+             lastTransferReport = Self.transferReport(
+                 title: "BFA7 File List",
+@@ -127,6 +128,7 @@ final class MediaTransfer: ObservableObject {
+                 error: nil
+             )
+         } catch {
++            BFA7Diagnostics.shared.record("media.file_list", result: "error", count: (error as NSError).code)
+             status = "Ошибка списка: \(error.localizedDescription)"
+             lastTransferReport = Self.transferReport(title: "BFA7 File List", url: url, response: nil, byteCount: 0, files: [], error: error)
+         }
+@@ -170,6 +172,7 @@ final class MediaTransfer: ObservableObject {
+                 }
+             }
+             files = parsed
++            BFA7Diagnostics.shared.record("media.file_list", result: "success", count: files.count)
+             status = "Найдено файлов: \(files.count)"
+             lastTransferReport = Self.transferReport(
+                 title: "BFA7 File List Quick Check",
+@@ -192,6 +195,7 @@ final class MediaTransfer: ObservableObject {
+             await refreshFileList()
+         }
+         guard let latest = files.first else {
++            BFA7Diagnostics.shared.record("media.download", result: "no_files")
+             status = "Нет файлов для загрузки"
+             return
+         }
+@@ -276,6 +280,7 @@ final class MediaTransfer: ObservableObject {
+                     localURL: destination
+                 )
+                 latestDownloaded = saved
++                BFA7Diagnostics.shared.record("media.download", result: "saved", count: responseData.count)
+                 status = "Загружено: \(saved.filename)"
+                 lastTransferReport = Self.transferReport(
+                     title: "BFA7 File Download",
+@@ -297,6 +302,7 @@ final class MediaTransfer: ObservableObject {
+         }
+
+         latestDownloaded = nil
++        BFA7Diagnostics.shared.record("media.download", result: "error", count: failureLines.count)
+         status = "Файл не скачан: все кандидаты вернули ошибку"
+         let reportURL = candidates.first ?? URL(string: baseURLText)!
+         lastTransferReport = Self.transferReport(
+diff --git a/BFA7Bridge/VoiceIO.swift b/BFA7Bridge/VoiceIO.swift
+index d0585c4..15f43ee 100644
+--- a/BFA7Bridge/VoiceIO.swift
++++ b/BFA7Bridge/VoiceIO.swift
+@@ -30,6 +30,8 @@ final class VoiceIO: NSObject, ObservableObject {
+
+     func refreshRouteStatus() {
+         let session = AVAudioSession.sharedInstance()
++        BFA7Diagnostics.shared.record("audio.input", result: diagnosticPort(session.currentRoute.inputs.first?.portType))
++        BFA7Diagnostics.shared.record("audio.output", result: diagnosticPort(session.currentRoute.outputs.first?.portType))
+         let inputs = session.availableInputs ?? []
+         let inputSummary = inputs.map { input in
+             "\(input.portName) [\(input.portType.rawValue)]"
+@@ -44,6 +46,18 @@ final class VoiceIO: NSObject, ObservableObject {
+         routeStatus = "inputs: \(currentInputs.isEmpty ? "none" : currentInputs); outputs: \(outputs.isEmpty ? "none" : outputs); available: \(inputSummary.isEmpty ? "none" : inputSummary)"
+     }
+
++    private func diagnosticPort(_ port: AVAudioSession.Port?) -> String {
++        switch port {
++        case .bluetoothHFP?: return "bluetooth_hfp"
++        case .bluetoothA2DP?: return "bluetooth_a2dp"
++        case .builtInMic?: return "iphone_mic"
++        case .builtInSpeaker?: return "iphone_speaker"
++        case .builtInReceiver?: return "iphone_receiver"
++        case nil: return "unavailable"
++        default: return "other"
++        }
++    }
++
+     func preferBFA7InputIfAvailable() {
+         let session = AVAudioSession.sharedInstance()
+         guard let input = session.availableInputs?.first(where: { port in
+@@ -99,6 +113,7 @@ final class VoiceIO: NSObject, ObservableObject {
+             Task { @MainActor in
+                 guard let self else { return }
+                 guard allowed else {
++                    BFA7Diagnostics.shared.record("audio.recording", result: "permission_denied")
+                     self.status = "Нет доступа к микрофону"
+                     return
+                 }
+@@ -128,6 +143,7 @@ final class VoiceIO: NSObject, ObservableObject {
+             peakPower: peakPower
+         )
+         status = "Запись сохранена"
++        BFA7Diagnostics.shared.record("audio.recording", result: "saved")
+         refreshRouteStatus()
+     }
+
+@@ -182,14 +198,22 @@ final class VoiceIO: NSObject, ObservableObject {
+             ]
+             let recorder = try AVAudioRecorder(url: url, settings: settings)
+             recorder.isMeteringEnabled = true
+-            recorder.record()
++            guard recorder.record() else {
++                BFA7Diagnostics.shared.record("audio.recording", result: "start_failed")
++                status = "Не удалось начать запись"
++                return
++            }
+             self.recorder = recorder
+             recordingStartedAt = Date()
+             lastRecordingURL = url
+             recordingStatus = "Recording active on current route"
+             isRecording = true
+             status = "Идёт запись"
++            BFA7Diagnostics.shared.record(
++                "audio.recording", result: diagnosticPort(AVAudioSession.sharedInstance().currentRoute.inputs.first?.portType)
++            )
+         } catch {
++            BFA7Diagnostics.shared.record("audio.recording", result: "error", count: (error as NSError).code)
+             status = "Ошибка записи: \(error.localizedDescription)"
+         }
+     }

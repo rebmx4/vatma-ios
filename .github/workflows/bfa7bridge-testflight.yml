@@ -1,9 +1,9 @@
 {
-  "name": "Xiaomi AI Glasses for ATMA TestFlight",
+  "name": "BFA7 Bridge diagnostics for ATMA TestFlight",
   "on": {
     "push": {
       "branches": [
-        "test/bfa7bridge-atma-20261128"
+        "test/bfa7bridge-atma-live-diagnostics-20261128"
       ]
     }
   },
@@ -37,6 +37,10 @@
         {
           "name": "Prepare and verify the iOS project",
           "run": "python3 -B prepare.py \"$RUNNER_TEMP/BFA7Bridge\"\nxcodebuild -version\napp=\"$RUNNER_TEMP/BFA7Bridge/BFA7Bridge\"\nplutil -lint \"$app/Info.plist\" \"$app/BFA7Bridge.entitlements\" \"$app/PrivacyInfo.xcprivacy\"\nxcodebuild -list -project \"$RUNNER_TEMP/BFA7Bridge/BFA7Bridge.xcodeproj\""
+        },
+        {
+          "name": "Test diagnostics delivery and recovery",
+          "run": "set -euo pipefail\napp=\"$RUNNER_TEMP/BFA7Bridge/BFA7Bridge\"\nexecutable=\"$RUNNER_TEMP/bfa7-diagnostics-test\"\nswiftc -swift-version 5 \"$app/BFA7DiagnosticsOutbox.swift\" \"$app/BFA7Diagnostics.swift\" diagnostics_delivery_test.swift -o \"$executable\"\nBFA7_SWIFT_TEST=\"$executable\" python3 -B test_diagnostics_receiver.py"
         },
         {
           "name": "Install the pinned signing tools",
