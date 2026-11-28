@@ -2,6 +2,7 @@ import argparse
 import hashlib
 import json
 import plistlib
+import struct
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -10,16 +11,12 @@ from subprocess import run
 SOURCE_REVISION = "58e322d7ae76c8a727aa58aedca8b59a17c60540"
 SOURCE_SHA256 = "ce9dc33682e7a900c9dc8c11bb15277b3531136b618746d7f5d657c037a4443e"
 SOURCE_URL = f"https://codeload.github.com/mraxeart-svg/BFA7Bridge/zip/{SOURCE_REVISION}"
-ICON_SHA256 = "94f571a98cdf62af01a2d70ce9db162797c14862425f5849a617c7b5bcf038e8"
-ICON_URL = (
-    "https://raw.githubusercontent.com/rebmx4/vatma-ios/3a128e4e0bbab8e7218f6bccb7699a15653f0e34/"
-    "BrowserResources/Assets.xcassets/AppIcon.appiconset/icon-ios-marketing-1024%401x.png"
-)
 BUNDLE_ID = "ru.atma.app"
 TEAM_ID = "GR3WB4Z646"
 DISPLAY_NAME = "Гагарка"
 HOTSPOT_ENTITLEMENT = "com.apple.developer.networking.HotspotConfiguration"
 PACKAGING_DIR = Path(__file__).resolve().parent
+APP_ICON = PACKAGING_DIR / "ios" / "AppIcon.png"
 GAGARKA_SOURCES = ("GagarkaConnection.swift", "GagarkaHome.swift")
 
 
@@ -38,6 +35,15 @@ def replace(project, old, new, count=1):
     if project.count(old) != count:
         raise ValueError(f"Unexpected Xcode project layout near {old!r}")
     return project.replace(old, new)
+
+
+def read_app_icon(path):
+    data = path.read_bytes()
+    png_header = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+    rgb_1024 = struct.pack(">IIBB", 1024, 1024, 8, 2)
+    if not data.startswith(png_header + rgb_1024):
+        raise ValueError(f"{path} must be a 1024 by 1024 RGB PNG")
+    return data
 
 
 def configure_project(project):
@@ -168,11 +174,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("output", type=Path)
     parser.add_argument("--source", type=Path)
-    parser.add_argument("--icon", type=Path)
+    parser.add_argument("--icon", type=Path, default=APP_ICON)
     args = parser.parse_args()
     prepare(
         verified_bytes(args.source, SOURCE_URL, SOURCE_SHA256),
-        verified_bytes(args.icon, ICON_URL, ICON_SHA256),
+        read_app_icon(args.icon),
         args.output,
     )
     print(f"Prepared {DISPLAY_NAME} for {BUNDLE_ID} from {SOURCE_REVISION}")

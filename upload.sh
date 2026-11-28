@@ -52,7 +52,7 @@ assert plistlib.loads(entitlement_path.read_bytes())[HOTSPOT_ENTITLEMENT] is Tru
 assert (bundle / "PrivacyInfo.xcprivacy").is_file()
 options = plistlib.loads(options_path.read_bytes())
 options.update(method="app-store-connect", destination="upload",
-               testFlightInternalTestingOnly=True, manageAppVersionAndBuildNumber=False)
+               testFlightInternalTestingOnly=False, manageAppVersionAndBuildNumber=False)
 options_path.write_bytes(plistlib.dumps(options))
 key_path.write_text(os.environ["APP_STORE_CONNECT_PRIVATE_KEY"].strip().replace("\\n", "\n") + "\n",
                     encoding="utf-8")

@@ -7,12 +7,11 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-import jwt
-
 from prepare import BUNDLE_ID
 
 APP_ID = "6774934498"
 API = "https://api.appstoreconnect.apple.com"
+EXTERNAL_TESTFLIGHT_GROUPS = ("Мой диск", "Test1")
 APPROVED_STATES = {
     "ACCEPTED", "AVAILABLE", "PENDING_APPLE_RELEASE", "PENDING_DEVELOPER_RELEASE",
     "PROCESSING_FOR_DISTRIBUTION", "PROCESSING_FOR_APP_STORE", "READY_FOR_DISTRIBUTION",
@@ -21,6 +20,8 @@ APPROVED_STATES = {
 
 
 def read(path, payload=None, **params):
+    import jwt
+
     if not path.startswith("/v1/"):
         raise ValueError("Expected an App Store Connect API resource")
     timestamp = int(time.time())
@@ -41,7 +42,7 @@ def read(path, payload=None, **params):
             headers["Content-Type"] = "application/json"
             body = json.dumps(payload).encode()
         with urlopen(Request(url, data=body, headers=headers), timeout=25) as response:
-            return json.load(response)
+            return None if response.status == 204 else json.load(response)
     except HTTPError as exc:
         method = "POST" if payload is not None else "GET"
         try:
@@ -58,28 +59,25 @@ def version_parts(value):
     return (parts + (0, 0, 0))[:3]
 
 
+def required_external_groups():
+    groups = read("/v1/betaGroups", **{
+        "filter[app]": APP_ID, "fields[betaGroups]": "name,isInternalGroup", "limit": 200,
+    })
+    targets = {}
+    for name in EXTERNAL_TESTFLIGHT_GROUPS:
+        matching = [group["id"] for group in groups["data"]
+                    if group["attributes"]["name"] == name and not group["attributes"]["isInternalGroup"]]
+        if len(matching) != 1:
+            raise RuntimeError(f"Expected exactly one external TestFlight group named {name!r} on app {APP_ID}")
+        targets[name] = matching[0]
+    return targets
+
+
 def preflight():
     app = read(f"/v1/apps/{APP_ID}", **{"fields[apps]": "bundleId"})["data"]["attributes"]
     if app["bundleId"] != BUNDLE_ID:
         raise RuntimeError("Target App Store Connect record has another bundle identifier")
-    groups = read("/v1/betaGroups", **{
-        "filter[app]": APP_ID, "fields[betaGroups]": "isInternalGroup,hasAccessToAllBuilds", "limit": 200,
-    })
-    if groups.get("links", {}).get("next"):
-        raise RuntimeError("Could not check every TestFlight group in one response")
-    automatic_testers = set()
-    for group in groups["data"]:
-        attrs = group["attributes"]
-        if attrs["isInternalGroup"] and attrs.get("hasAccessToAllBuilds"):
-            response = read(f"/v1/betaGroups/{group['id']}/betaTesters", limit=2, **{
-                "fields[betaTesters]": "state",
-            })
-            if response.get("links", {}).get("next"):
-                raise RuntimeError("An internal group automatically distributes builds to multiple testers")
-            automatic_testers.update(item["id"] for item in response["data"])
-    if len(automatic_testers) > 1:
-        raise RuntimeError("Automatic TestFlight distribution would reach multiple testers")
-    print(f"Automatic internal testers: {len(automatic_testers)}", file=sys.stderr)
+    print("TestFlight groups selected: " + ", ".join(required_external_groups()), flush=True)
     versions = read(f"/v1/apps/{APP_ID}/appStoreVersions", **{
         "filter[platform]": "IOS", "fields[appStoreVersions]": "versionString,appStoreState", "limit": 50,
     })["data"]
@@ -124,7 +122,7 @@ def enable_hotspot():
     print("Enabled Hotspot Configuration for the ATMA developer identifier.")
 
 
-def verify(version, number):
+def wait_for_build(version, number):
     for attempt in range(32):
         try:
             result = read("/v1/builds", **{
@@ -142,28 +140,68 @@ def verify(version, number):
                 if pre_release.get("platform") != "IOS" or pre_release.get("version") != version:
                     continue
                 attrs = build["attributes"]
+                if attrs.get("version") != str(number):
+                    continue
                 status = attrs["processingState"]
                 print(f"TestFlight {version} ({number}) {status}", flush=True)
                 if status in {"FAILED", "INVALID"}:
                     raise RuntimeError(f"Apple processing ended with {status}")
                 if status == "VALID":
-                    if attrs.get("buildAudienceType") != "INTERNAL_ONLY":
-                        raise RuntimeError("App Store Connect did not confirm an internal-only TestFlight build")
-                    try:
-                        beta = read(f"/v1/builds/{build['id']}/buildBetaDetail", **{
-                            "fields[buildBetaDetails]": "internalBuildState",
-                        })["data"]["attributes"]
-                    except (OSError, RuntimeError) as exc:
-                        print(f"Waiting for internal TestFlight state ({type(exc).__name__}).", flush=True)
-                    else:
-                        internal = beta["internalBuildState"]
-                        print(f"Internal TestFlight {internal}", flush=True)
-                        if internal == "IN_BETA_TESTING":
-                            print(f"Verified installable internal TestFlight build {build['id']}", flush=True)
-                            return
+                    if attrs.get("buildAudienceType") == "APP_STORE_ELIGIBLE":
+                        return build["id"]
+                    if attrs.get("buildAudienceType") == "INTERNAL_ONLY":
+                        raise RuntimeError("The uploaded build is restricted to internal TestFlight")
         if attempt < 31:
             time.sleep(25)
-    raise RuntimeError("Upload succeeded but internal TestFlight testing did not become available in time")
+    raise RuntimeError("Upload succeeded but Apple has not validated the build")
+
+
+def linked_groups(build_id):
+    result = read(f"/v1/builds/{build_id}", **{
+        "fields[builds]": "betaGroups", "include": "betaGroups",
+        "fields[betaGroups]": "name", "limit[betaGroups]": 50,
+    })
+    return {group["id"] for group in result.get("included", []) if group["type"] == "betaGroups"}
+
+
+def assign_external_groups(build_id, groups):
+    targets = set(groups.values())
+    requested = False
+    last_error = None
+    for attempt in range(6):
+        try:
+            missing = targets - linked_groups(build_id)
+            if not missing:
+                return
+            if not requested:
+                read(f"/v1/builds/{build_id}/relationships/betaGroups", payload={
+                    "data": [{"type": "betaGroups", "id": group_id} for group_id in sorted(missing)],
+                })
+                requested = True
+        except (OSError, RuntimeError) as exc:
+            last_error = exc
+        if attempt < 5:
+            time.sleep(8)
+    raise RuntimeError("App Store Connect did not confirm both TestFlight group assignments") from last_error
+
+
+def verify(version, number):
+    build_id = wait_for_build(version, number)
+    print(f"Verified processed TestFlight build {build_id}", flush=True)
+    groups = required_external_groups()
+    assign_external_groups(build_id, groups)
+    print("Verified TestFlight groups: " + ", ".join(groups), flush=True)
+
+    for attempt in range(6):
+        beta = read(f"/v1/builds/{build_id}/buildBetaDetail", **{
+            "fields[buildBetaDetails]": "internalBuildState,externalBuildState",
+        })["data"]["attributes"]
+        internal, external = beta["internalBuildState"], beta["externalBuildState"]
+        print(f"Internal TestFlight {internal}; external TestFlight {external}", flush=True)
+        if internal == external == "IN_BETA_TESTING":
+            return
+        if attempt < 5:
+            time.sleep(8)
 
 
 if __name__ == "__main__":

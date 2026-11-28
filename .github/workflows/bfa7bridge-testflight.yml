@@ -1,5 +1,5 @@
 {
-  "name": "Gagarka for internal ATMA TestFlight",
+  "name": "Gagarka for ATMA TestFlight groups",
   "on": {
     "push": {
       "branches": [
@@ -43,6 +43,10 @@
           "run": "set -euo pipefail\napp=\"$RUNNER_TEMP/BFA7Bridge/BFA7Bridge\"\nswiftc -swift-version 5 \"$app/GagarkaConnection.swift\" gagarka_connection_test.swift -o \"$RUNNER_TEMP/gagarka-connection-test\"\n\"$RUNNER_TEMP/gagarka-connection-test\"\nexecutable=\"$RUNNER_TEMP/bfa7-diagnostics-test\"\nswiftc -swift-version 5 \"$app/BFA7DiagnosticsOutbox.swift\" \"$app/BFA7Diagnostics.swift\" diagnostics_delivery_test.swift -o \"$executable\"\nBFA7_SWIFT_TEST=\"$executable\" python3 -B test_diagnostics_receiver.py"
         },
         {
+          "name": "Test automatic TestFlight group assignment",
+          "run": "python3 -B -m unittest -v test_store.py"
+        },
+        {
           "name": "Install the pinned signing tools",
           "run": "python3 -m venv \"$RUNNER_TEMP/bfa7-venv\"\n\"$RUNNER_TEMP/bfa7-venv/bin/pip\" install --disable-pip-version-check codemagic-cli-tools==0.70.0\nprintf \"%s\\n\" \"$RUNNER_TEMP/bfa7-venv/bin\" >> \"$GITHUB_PATH\""
         },
@@ -66,7 +70,7 @@
           "run": "bash upload.sh"
         },
         {
-          "name": "Verify that the internal TestFlight build is installable",
+          "name": "Add Мой диск and Test1 and verify their TestFlight status",
           "env": {
             "APP_STORE_CONNECT_KEY_IDENTIFIER": "${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}",
             "APP_STORE_CONNECT_ISSUER_ID": "${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}",
