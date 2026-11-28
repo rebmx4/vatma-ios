@@ -1,4 +1,8 @@
-.tab-counter{display:grid;place-items:center;min-width:24px;height:25px;padding:0 3px;border:2px solid currentColor;border-radius:5px;font-size:13px;font-weight:650;line-height:1}
+.tab-counter{
+ display:grid;place-items:center;box-sizing:border-box;width:28px;height:28px;
+ border:2px solid currentColor;border-radius:5px;
+ font-size:min(15px,calc(35px / var(--tab-counter-digits,1)));font-weight:650;line-height:1;font-variant-numeric:tabular-nums;
+}
 body[data-surface=blank]{background:#fff}
 body[data-surface=blank] :is(.home,.wallpaper){display:none}
 body[data-theme][data-surface=blank] .browser-bar{background:var(--appearance-chrome)}
@@ -158,12 +162,8 @@ body[data-theme=light] .tabs-overlay .sheet{
  align-items:center;gap:var(--chrome-control-gap);
 }
 .tabs-bulk{display:flex;justify-content:space-between;gap:6px}
-.tabs-bottom :is(button,.tabs-search),.tabs-bulk button{pointer-events:auto}
+.tabs-bottom button,.tabs-bulk button{pointer-events:auto}
 .tabs-bottom > .tabs-control{width:var(--tabs-toolbar-height);height:var(--tabs-toolbar-height);padding:0}
-.tabs-bottom .tabs-counter .tab-counter{
- min-width:32px;height:32px;padding-inline:3px;border-width:2.5px;border-radius:8px;
- font-size:calc(18px * var(--text-scale,1));font-weight:680;font-variant-numeric:tabular-nums;
-}
 .tabs-bottom .tabs-new{position:absolute;right:0;bottom:calc(100% + 9px);background:var(--tabs-add)}
 .tabs-bottom .tabs-home{grid-column:3;color:var(--app-on-accent,white);background:var(--tabs-accent-fill);box-shadow:0 5px 14px #0006}
 .tabs-groups{

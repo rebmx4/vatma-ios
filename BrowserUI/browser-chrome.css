@@ -112,11 +112,6 @@ body[data-theme][data-mode=home][data-surface=home]:not([data-desktop-search],.a
     height:26px;
   }
 
-  .browser-bar #tabs-button .tab-counter {
-    min-width:28px;
-    height:28px;
-    font-size:15px;
-  }
 }
 body[data-surface=home] .browser-bar .address-form { flex:1; min-width:0; margin:0; height:var(--desktop-address-height,44px) }
 body[data-surface=home] .address-entry { height:var(--desktop-address-height,44px) }

@@ -525,7 +525,7 @@ function consume(next) {
   if(panel==='files'&&$('download-transfers'))paintDownloadTransfers();
   if(previousMode!==next.mode||geometryChanged||languageChanged)renderApps();
   const count=next.tabs?.length||0,button=$('tabs-button');
-  if(button.dataset.count!==String(count)){button.dataset.count=String(count);button.innerHTML=count?`<span class="tab-counter">${count}</span>`:icon('plus');button.setAttribute('aria-label',count?`Открытые вкладки: ${count}`:'Новая вкладка');}
+  if(button.dataset.count!==String(count)){button.dataset.count=String(count);button.innerHTML=count?`<span class="tab-counter" style="--tab-counter-digits:${String(count).length}">${count}</span>`:icon('plus');button.setAttribute('aria-label',count?`Открытые вкладки: ${count}`:'Новая вкладка');}
   if(panel==='tabs')renderTabs();
   updateQuickAdd();
   if(next.capabilities?.messageBadges&&(changedTab||previousMode!==next.mode||previousLoading&&!next.loading))scheduleMessageBadgePoll();

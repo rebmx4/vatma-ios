@@ -7,6 +7,7 @@ function fixture(){
  let body,document;
  class Element extends EventTarget {
   constructor(tag){super();this.tagName=tag.toUpperCase();this.children=[];this.parentElement=null;this.dataset={};this.attributes={};this.className='';this.scrollTop=0;this.classList={contains:name=>this.className.split(/\s+/).includes(name),toggle:(name,on)=>{const names=new Set(this.className.split(/\s+/).filter(Boolean));if(on)names.add(name);else names.delete(name);this.className=[...names].join(' ');}};}
+  style={setProperty(){}};
   get isConnected(){return this===body||Boolean(this.parentElement?.isConnected);}
   append(...nodes){for(const node of nodes){node.remove();node.parentElement=this;this.children.push(node);}}
   insertBefore(node,before){node.remove();node.parentElement=this;const index=this.children.indexOf(before);if(index<0)this.children.push(node);else this.children.splice(index,0,node);return node;}
@@ -97,7 +98,8 @@ test('group changes, search, density and plus use the overview selection',async(
  const f=fixture();
  f.render({tabs:[...f.options.tabs,{id:'private',url:'https://isolated.example/',title:'Isolated',privateBrowsing:true}]});
  const footer=f.root.querySelector('.tabs-bottom');
- assert.deepEqual(footer.children.slice(0,3).map(node=>node.className),['tabs-search','tabs-control tabs-counter','tabs-control tabs-home']);
+ assert.deepEqual(footer.children.slice(0,3).map(node=>node.className),['tabs-groups','tabs-control tabs-counter','tabs-control tabs-home']);
+ assert.ok(f.root.querySelector('.tabs-top').querySelector('.tabs-search'),'Search belongs in the top toolbar');
  const counter=footer.querySelector('.tabs-counter');
  assert.equal(counter.children[0].textContent,'2');
  f.root.querySelector('#new-tab').dispatchEvent(new Event('click'));

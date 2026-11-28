@@ -108,7 +108,7 @@ function createOverview(root, options) {
   groups.append(button);
   deck.append(grid);
  }
- normal.append(groups, tools);
+ normal.append(search, tools);
  const bottom = element('footer', 'tabs-bottom');
  const counter = control(view, 'tabs-control tabs-counter', null, () => {
   const selectedGroup = view.tabs.filter(tab => tab.group === view.group);
@@ -130,7 +130,7 @@ function createOverview(root, options) {
   query.blur();
   view.options.onHome?.();
  });
- bottom.append(search, counter, home, add);
+ bottom.append(groups, counter, home, add);
  const bulk = element('footer', 'tabs-bulk');
  const all = control(view, 'tabs-control', null, () => {
   view.selected = new Set(view.selected.size === view.visible.length ? [] : view.visible.map(tab => tab.id));
@@ -315,7 +315,9 @@ function updateGroup(view) {
  const language = view.options.language || 'ru';
  const countLabel = language === 'ru' ? `${count} ${tabWord[russianPlural.select(count)]}` :
   label(view, new Intl.PluralRules(language).select(count) === 'one' ? '{count} вкладка' : '{count} вкладок', {count});
- setText(view.countNumber, String(count));
+ const countText=String(count);
+ setText(view.countNumber, countText);
+ view.countNumber.style.setProperty('--tab-counter-digits',countText.length);
  labeled(view.counter, countLabel);
  view.counter.disabled = count === 0;
  setText(switches[0].text, label(view, 'Вкладки'));
