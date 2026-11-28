@@ -16,6 +16,7 @@ import {createLocalization,LANGUAGE_NAMES} from './assets/i18n.js';
 import {renderLegalInfo} from './assets/legal-ui.js';
 import {createWebsiteIconLoader} from './assets/site-icons.js';
 import {SHORTCUT_ICON_CHOICES,normalizeShortcutIconStyle,shortcutIconArtwork} from './assets/shortcut-artwork.js';
+import {createShortcutPhotoEditor,shortcutPhotoSource} from './assets/shortcut-photo.js';
 import {messageProvider,messagesEnabled,enabledMessageProviders,shortcutMessageCount,badgeLabel} from './assets/message-badges.js';
 const localization=createLocalization();
 document.body.dataset.runtime=window.webkit?.messageHandlers?.atma?'ios':'preview';
@@ -49,6 +50,7 @@ const paths = {
   close: '<path d="m6 6 12 12M6 18 18 6"/>',
   edit: '<path d="m14 5 5 5M4 20l1.4-5.4L16 4a2.8 2.8 0 0 1 4 4L9.4 18.6 4 20Z"/>',
   phone: '<rect x="6.5" y="2" width="11" height="20" rx="2.5"/><path d="M10 5h4m-3 14h2"/>',
+  move: '<path d="M12 3v18M3 12h18M9 6l3-3 3 3m-6 12 3 3 3-3M6 9l-3 3 3 3m12-6 3 3-3 3"/>',
   computer: '<rect x="3" y="3" width="18" height="13" rx="2"/><path d="M8 21h8m-4-5v5"/>',
   tablet: '<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M11 19h2"/>',
   check: '<path d="m5 12 4.5 4.5L19 7"/>',
@@ -278,6 +280,8 @@ function brand(app, useStoredIcon = false) {
     </span>
   </span>`;
   if(app.type!=='system'){
+    const photo=app.iconStyle==='photo'&&shortcutPhotoSource(app.iconPhoto);
+    if(photo)return `<img class="shortcut-photo-icon" src="${escape(photo)}" alt="" draggable="false">`;
     const customArtwork=shortcutIconArtwork(app.iconStyle);
     if(customArtwork)return customArtwork;
     const artwork=bundledShortcutArtwork(app);
@@ -639,6 +643,7 @@ function animatePositions(container, previous) {
 }
 function createItem(app, parentId = null, index = 0, scope='public', quickAccess=false) {
   const item = document.createElement('div'); item.className = 'app-item'; item.dataset.app = app.id;
+  item.dataset.artwork = app.artworkId || app.id;
   item.dataset.scope=scope;
   if (parentId) item.dataset.folder = parentId;
   item.style.setProperty('--jiggle-delay', `${-(index % 7) * 63}ms`);
@@ -1002,6 +1007,7 @@ function showShortcutMenu(app,press) {
       if(result.error)throw new Error(localization.t(result.error));
       await updatePool(scope,result.items);
     }],
+    ['Переместить','move',()=>setEditing(true)],
     ['Переименовать','edit',entry=>openAppEditor(entry,scope,'name')],
     ['Сменить иконку','image',entry=>openAppEditor(entry,scope,'icon')],
     ['Удалить','trash',async entry=>{
@@ -1461,11 +1467,24 @@ async function renderFiles(preserveSearch=false){
       for(const file of visible){
         const button=document.createElement('button');button.className='file-row';button.dataset.file=file.id;
         button.innerHTML=`${fileSymbol(file)}<span class="file-details"><strong data-no-translate>${escape(file.name)}</strong><small>${new Date(file.modified).toLocaleDateString(localization.language)} · ${fileSize(file.size)}</small></span>${icon('right')}`;
-        button.addEventListener('click',()=>showFile(file.id));fileList.append(button);
+        button.addEventListener('click',async()=>{
+          button.disabled=true;
+          try {
+            if(document.body.dataset.runtime==='ios'&&await api('file/open',{fileId:file.id})===true)return;
+            if(panel==='files'&&$('file-list')===fileList)await showFile(file.id);
+          } catch(error) {
+            if(panel==='files'&&$('file-list')===fileList)reportError(error.message);
+          } finally {
+            button.disabled=false;
+          }
+        });
+        fileList.append(button);
         if(state?.downloadLabels){
           const controls=document.createElement('div');controls.className='transfer-actions saved-actions';
           const retry=state.downloadTasks?.find(task=>task.fileID===file.id&&task.retry);
           if(retry)addFileAction(controls,state.downloadLabels.retry,()=>transferAction('retry',retry.id));
+          if(document.body.dataset.runtime==='ios'&&state.downloadLabels.saveDestination)
+            addFileAction(controls,state.downloadLabels.saveDestination,()=>showFile(file.id));
           addFileAction(controls,state.downloadLabels.delete,async()=>{
             if(!window.confirm(state.downloadLabels.deleteQuestion+'\n'+file.name))return;
             await api('file/delete',{fileId:file.id});if(panel==='files'&&$('file-list')===fileList)await renderFiles(true);
@@ -1622,7 +1641,7 @@ function renderSettings() {
   const cookiesButton=settingButton('Куки и данные сайтов','globe',()=>setPanel('cookies'));cookiesButton.id='open-cookies-settings';card.append(cookiesButton);
   const downloadsButton=settingButton('Загрузки','image',()=>setPanel('files'));downloadsButton.id='open-downloads';card.append(downloadsButton);
   if(document.body.dataset.runtime==='ios'&&state?.mode==='browse'&&/^https?:\/\//i.test(state.url??'')){
-    card.append(settingButton('Скачать по этому адресу','download',async()=>{
+    card.append(settingButton(state?.canDownloadPDF?(state.downloadLabels?.downloadPDF||'Скачать PDF'):'Скачать по этому адресу','download',async()=>{
       try{await api('download-current');if(panel==='settings')await setPanel(null);}
       catch(error){reportError(error.message);}
     }));
@@ -1721,17 +1740,46 @@ function openAddShortcut() {
 function renderAppForm(app,field) {
   const editorPanel=panel,version=++appEditorVersion;
   const scope=editorScope,key=vaultKey;
-  const submitLabel=app?'Сохранить':scope==='private'?'Добавить на приватный стол':'Добавить на рабочий стол';
+  const submitLabel=app?(field==='icon'?'Установить':'Сохранить'):scope==='private'?'Добавить на приватный стол':'Добавить на рабочий стол';
   const selectedIcon=normalizeShortcutIconStyle(app?.iconStyle);
+  const initialPhoto=shortcutPhotoSource(app?.iconPhoto);
   const siteArtwork=brand({...app,id:app?.id||'site-preview',name:app?.name||'Сайт',iconStyle:'site'},true);
-  const iconChoices='<fieldset class="shortcut-icon-picker"><legend>Иконка ярлыка</legend><div class="shortcut-icon-options">'+SHORTCUT_ICON_CHOICES.map(choice=>'<label class="shortcut-icon-option"><input type="radio" name="iconStyle" value="'+choice.id+'" '+(selectedIcon===choice.id?'checked':'')+'><span class="shortcut-icon-art">'+(choice.id==='site'?siteArtwork:shortcutIconArtwork(choice.id))+'</span><span>'+choice.label+'</span></label>').join('')+'</div></fieldset>';
+  const options=[...SHORTCUT_ICON_CHOICES,{id:'photo',label:'Своё фото'}];
+  const optionMarkup=options.map(({id,label})=>{
+    const artwork=id==='site'?siteArtwork:id==='photo'?icon('image'):shortcutIconArtwork(id);
+    return `<label class="shortcut-icon-option" ${id==='photo'&&!initialPhoto?'hidden':''}>
+      <input type="radio" name="iconStyle" value="${id}" ${(id===selectedIcon||id==='site'&&selectedIcon==='photo'&&!initialPhoto)?'checked':''}>
+      <span class="shortcut-icon-art">${artwork}</span><span>${label}</span></label>`;
+  }).join('');
+  const iconChoices=`<fieldset class="shortcut-icon-picker"><legend>Иконка ярлыка</legend><div class="shortcut-icon-options">${optionMarkup}</div><div class="shortcut-photo-editor"></div></fieldset>`;
   const messageChoice=`<label class="message-choice" id="message-choice" hidden><input type="checkbox" name="messageNotifications" ${!app||messagesEnabled(app)?'checked':''}><span><strong>Счётчик сообщений</strong><small>Появится, пока ATMA открыт и сайт показывает число у сообщений. Текст переписки не передаётся.</small></span></label>`;
   $('sheet-content').innerHTML = `<form id="app-form"><label class="field">Название<input name="name" aria-label="Название приложения" maxlength="36" placeholder="Например, мой банк" value="${escape(app?.name || '')}" required></label><label class="field">Адрес сайта<input name="url" aria-label="Адрес приложения" placeholder="https://example.com" value="${escape(app?.url || '')}" required autocomplete="off"></label>${iconChoices}${messageChoice}<button class="primary-button" type="submit">${submitLabel}</button></form>`;
   const urlInput=$('app-form').elements.namedItem('url'),messageToggle=$('app-form').elements.namedItem('messageNotifications');
+  const gallery=$('app-form').querySelector('.shortcut-icon-picker');
+  const photoRadio=gallery.querySelector('[value=photo]');
+  const photoEditorRegion=gallery.querySelector('.shortcut-photo-editor');
+  const photoEditor=field==='name'?null:createShortcutPhotoEditor(photoEditorRegion,{
+    initialPhoto,translate:localization.t,onError:reportError,
+    onChange:()=>{
+      photoRadio.closest('label').hidden=false;
+      if(!photoRadio.checked){
+        photoRadio.checked=true;
+        photoRadio.dispatchEvent(new Event('change',{bubbles:true}));
+        photoEditorRegion.scrollIntoView({block:'nearest'});
+      }
+      reportError('');
+    }
+  });
+  const syncPhotoEditor=()=>{photoEditorRegion.classList.toggle('show-crop',photoRadio.checked);};
+  gallery.addEventListener('change',syncPhotoEditor);
+  syncPhotoEditor();
   const updateMessageChoice=()=>{const raw=urlInput.value.trim(),value=/^[a-z][\w+.-]*:/i.test(raw)?raw:`https://${raw}`;const supported=scope==='public'&&Boolean(messageProvider(value));$('message-choice').hidden=!supported;messageToggle.disabled=!supported;};
   urlInput.addEventListener('input',updateMessageChoice);updateMessageChoice();
   $('app-form').addEventListener('submit', async event => {
     event.preventDefault(); reportError(''); const form = new FormData(event.currentTarget); let url;
+    const iconStyle=normalizeShortcutIconStyle(form.get('iconStyle'));
+    const iconPhoto=field!=='name'&&iconStyle==='photo'?shortcutPhotoSource(photoEditor.photo()):'';
+    if(field!=='name'&&iconStyle==='photo'&&!iconPhoto)return reportError('Выберите изображение');
     if(app&&field){
       if(panel!==editorPanel||version!==appEditorVersion||scope==='private'&&(!vaultKey||vaultKey!==key))return;
       const found=findEntry(poolFor(scope),app.id);
@@ -1741,12 +1789,17 @@ function renderAppForm(app,field) {
       const button=event.currentTarget.querySelector('[type="submit"]');
       if(button.disabled)return;
       button.disabled=true;
-      const change=field==='name'?{name}:{iconStyle:normalizeShortcutIconStyle(form.get('iconStyle'))};
-      found.list[found.index]={...found.entry,...change};
+      const updated=field==='name'?{...found.entry,name}:{...found.entry,iconStyle,iconPhoto};
+      if(field==='icon'&&!iconPhoto)delete updated.iconPhoto;
+      found.list[found.index]=updated;
       try{
         await saveApps(scope,{layoutChanged:false});
         if(panel===editorPanel&&version===appEditorVersion)await setPanel(null);
-      }catch(error){reportError(error.message);}finally{button.disabled=false;}
+      }catch(error){
+        if(found.list[found.index]===updated)found.list[found.index]=found.entry;
+        renderApps();
+        reportError(error.message);
+      }finally{button.disabled=false;}
       return;
     }
     try { const raw = String(form.get('url')).trim(); url = new URL(/^[a-z][\w+.-]*:/i.test(raw) ? raw : `https://${raw}`); if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error(); }
@@ -1754,11 +1807,12 @@ function renderAppForm(app,field) {
     const name=String(form.get('name')).trim();if(!name)return reportError('Введите название приложения');
     const submit=event.currentTarget.querySelector?.('[type="submit"]');
     if(submit?.disabled)return;if(submit){submit.disabled=true;submit.textContent='Сохраняю…';}
-    const iconStyle=normalizeShortcutIconStyle(form.get('iconStyle')),sameURL=app?.url===url.href;
+    const sameURL=app?.url===url.href;
     const stockArtwork=sameURL&&bundledShortcutArtwork(app);
     const iconUrl=iconStyle==='site'&&!stockArtwork?await resolveShortcutIcon({url:url.href,iconUrl:sameURL?app.iconUrl:''}):sameURL?app.iconUrl||'':'';
     if(panel!==editorPanel||version!==appEditorVersion||scope==='private'&&(!vaultKey||vaultKey!==key))return;
     const entry = { ...app, iconUrl, iconStyle, id: app?.id || `custom-${crypto.randomUUID()}`, name, url: url.href, color: app?.color || '#337b96', custom: Boolean(app?.custom||!app||!sameURL), messageNotifications: scope==='public'&&Boolean(messageProvider(url.href)&&form.get('messageNotifications')) };
+    if(iconPhoto)entry.iconPhoto=iconPhoto;else delete entry.iconPhoto;
     delete entry.profileId;
     if (!entry.name) return;
     const pool=poolFor(scope);

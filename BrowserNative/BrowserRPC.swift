@@ -222,8 +222,15 @@ extension BrowserController: WKScriptMessageHandlerWithReply {
             guard panel == "files" else { throw BrowserFailure.invalid("Open Downloads first.") }
             try downloads.removeFile(try string("fileId", body)); reply(true, nil); return
         case "file": reply(try downloads.preview(id: string("fileId", body)), nil); return
-        case "file/export": try exportDownload(try string("fileId", body)); reply(true, nil); return
+        case "file/open":
+            guard panel == "files" else { throw BrowserFailure.invalid("Open Downloads first.") }
+            reply(try openDownload(try string("fileId", body)), nil)
+            return
+        case "file/export":
+            guard panel == "files" else { throw BrowserFailure.invalid("Open Downloads first.") }
+            try exportDownload(try string("fileId", body)); reply(true, nil); return
         case "file/photos":
+            guard panel == "files" else { throw BrowserFailure.invalid("Open Downloads first.") }
             let id = try string("fileId", body)
             Task {
                 do { try await saveDownloadToPhotos(id); reply(true, nil) }

@@ -53,7 +53,14 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate {
         let disposition = (navigationResponse.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition") ?? ""
         let shouldDownload = !navigationResponse.canShowMIMEType || disposition.lowercased().hasPrefix("attachment")
         if navigationResponse.isForMainFrame {
-            if shouldDownload, let url = navigationResponse.response.url { expectDownload(webView, url: url, knownNavigation: true) }
+            if shouldDownload, let url = navigationResponse.response.url {
+                expectDownload(webView, url: url, knownNavigation: true)
+            } else {
+                let mime = navigationResponse.response.mimeType?.lowercased()
+                inlinePDFURLs[ObjectIdentifier(webView)] = mime == "application/pdf" || mime == "application/x-pdf"
+                    ? navigationResponse.response.url : nil
+                inlineTextURLs[ObjectIdentifier(webView)] = Self.isDownloadableText(mime) ? navigationResponse.response.url : nil
+            }
         }
         decisionHandler(shouldDownload ? .download : .allow)
     }

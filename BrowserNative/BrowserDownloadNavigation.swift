@@ -4,34 +4,104 @@ import Photos
 import UniformTypeIdentifiers
 
 extension BrowserController {
+    static func isDownloadableText(_ mime: String?) -> Bool {
+        guard let mime, !["text/html", "application/xhtml+xml"].contains(mime) else { return false }
+        return mime.hasPrefix("text/") || UTType(mimeType: mime)?.conforms(to: .text) == true ||
+            ["application/msword", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"].contains(mime)
+    }
+
+    func configureDocumentDownload() {
+        documentDownload.isHidden = true
+        documentDownload.layer.cornerRadius = 25
+        documentDownload.layer.cornerCurve = .continuous
+        documentDownload.layer.borderColor = UIColor.white.withAlphaComponent(0.28).cgColor
+        documentDownload.layer.borderWidth = 0.6
+        documentDownload.clipsToBounds = true
+        documentDownloadButton.frame = CGRect(x: 0, y: 0, width: 50, height: 50)
+        documentDownloadButton.accessibilityIdentifier = "download-document"
+        documentDownloadButton.configuration = .plain()
+        documentDownloadButton.configuration?.image = UIImage(systemName: "arrow.down.to.line")
+        documentDownloadButton.configuration?.baseForegroundColor = .label
+        documentDownloadButton.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            Task {
+                do { try await self.downloadCurrentAddress() }
+                catch { self.showDownloadFeedback(error.localizedDescription) }
+            }
+        }, for: .touchUpInside)
+        documentDownload.contentView.addSubview(documentDownloadButton)
+    }
+
+    func refreshDocumentDownload() {
+        guard mode == "browse", panel == nil, addressEditingTabID == nil, !model.active.loading,
+              let page = currentRenderer, let url = page.url else {
+            documentDownload.isHidden = true
+            return
+        }
+        let pdf = pdfDownloadURL(for: page) != nil
+        documentDownload.isHidden = !pdf && inlineTextURLs[ObjectIdentifier(page)] != url
+        if !documentDownload.isHidden {
+            documentDownloadButton.accessibilityLabel = pdf ? (downloadLabels["downloadPDF"] ?? "Download PDF")
+                : (downloadLabels["save"] ?? "Download")
+        }
+    }
+
+    static func googleDocsPDFExport(_ url: URL) -> URL? {
+        guard url.scheme == "https", url.host == "docs.google.com", url.user == nil, url.password == nil,
+              (url.port == nil || url.port == 443),
+              var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        let path = parts.path.split(separator: "/").map(String.init)
+        guard path.first == "document" else { return nil }
+        let hasAccount = path.count >= 3 && path[1] == "u" && path[2].range(of: #"^[0-9]+$"#, options: .regularExpression) != nil
+        let marker = hasAccount ? 3 : 1
+        guard (path.count == marker + 2 || path.count == marker + 3),
+              path[marker] == "d",
+              path[marker + 1].range(of: #"^[A-Za-z0-9_-]+$"#, options: .regularExpression) != nil,
+              (path.count == marker + 2 || ["edit", "mobilebasic", "preview", "view", "export"].contains(path.last ?? "")) else { return nil }
+        parts.path = "/" + path.prefix(marker + 2).joined(separator: "/") + "/export"
+        parts.queryItems = (parts.queryItems ?? []).filter { ["resourcekey", "authuser"].contains($0.name) }
+            + [URLQueryItem(name: "format", value: "pdf")]
+        parts.fragment = nil
+        return parts.url
+    }
+
+    func pdfDownloadURL(for page: WKWebView) -> URL? {
+        guard let url = page.url, ["http", "https"].contains(url.scheme ?? "") else { return nil }
+        if inlinePDFURLs[ObjectIdentifier(page)] == url { return url }
+        return Self.googleDocsPDFExport(url)
+    }
+
     func downloadCurrentAddress() async throws {
         guard mode == "browse", let page = currentRenderer, let url = page.url,
               ["http", "https"].contains(url.scheme ?? "") else {
             throw BrowserFailure.invalid("Open a web address before downloading.")
         }
-        await downloads.start(url, in: page, tabID: model.activeTabId)
+        if let pdf = pdfDownloadURL(for: page) {
+            await downloads.start(pdf, in: page, tabID: model.activeTabId, requiresPDF: true)
+        } else {
+            await downloads.start(url, in: page, tabID: model.activeTabId)
+        }
     }
 
     func exportDownload(_ id: String) throws {
-        guard panel == "files", presentedViewController == nil else {
-            throw BrowserFailure.invalid("Open the Downloads panel before exporting a file.")
+        guard presentedViewController == nil else {
+            throw BrowserFailure.invalid("Close the active dialog before exporting a file.")
         }
         let file = try downloads.fileURL(id: id)
         present(UIDocumentPickerViewController(forExporting: [file], asCopy: true), animated: true)
     }
 
     func saveDownloadToPhotos(_ id: String) async throws {
-        guard panel == "files" else { throw BrowserFailure.invalid("Open Downloads first.") }
-        let permission = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
-        guard permission == .authorized || permission == .limited else {
-            throw BrowserFailure.invalid("Разрешите ATMA добавлять файлы в «Фото» в настройках iOS.")
-        }
         let file = try downloads.fileURL(id: id)
         let type = UTType(filenameExtension: file.pathExtension)
         let resource: PHAssetResourceType
         if type?.conforms(to: .image) == true { resource = .photo }
         else if type?.conforms(to: .movie) == true { resource = .video }
         else { throw BrowserFailure.invalid("Unsupported Photos format.") }
+        let permission = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        guard permission == .authorized || permission == .limited else {
+            throw BrowserFailure.invalid("Разрешите ATMA добавлять файлы в «Фото» в настройках iOS.")
+        }
         try await PHPhotoLibrary.shared().performChanges {
             PHAssetCreationRequest.forAsset().addResource(with: resource, fileURL: file, options: nil)
         }
@@ -69,6 +139,8 @@ extension BrowserController {
     func cleanupNavigation(for webView: WKWebView) {
         let key = ObjectIdentifier(webView)
         currentNavigations.removeValue(forKey: key)
+        inlinePDFURLs.removeValue(forKey: key)
+        inlineTextURLs.removeValue(forKey: key)
         downloadTransitions.removeValue(forKey: key)
     }
 }

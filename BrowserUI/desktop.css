@@ -159,31 +159,31 @@ body[data-wallpaper-tone=dark] :is(.desktop-pages, .drag-ghost) .app-name {
   display: block;
 }
 
-.app-item:is([data-app=vk], [data-app=dzen], [data-app=mail], [data-app=rutube]) .app-tile:has(.shortcut-brand-icon) .shortcut-brand-icon {
+.app-item:is([data-artwork=vk], [data-artwork=dzen], [data-artwork=mail], [data-artwork=rutube]) .app-tile:has(.shortcut-brand-icon) .shortcut-brand-icon {
   width: 100%;
   height: 100%;
 }
 
-.app-item[data-app=mail] .app-tile:has(.shortcut-brand-icon) {
+.app-item[data-artwork=mail] .app-tile:has(.shortcut-brand-icon) {
   background: #07f;
 }
 
-.app-item[data-app=mail] .app-tile:has(.shortcut-brand-icon) .shortcut-brand-icon {
+.app-item[data-artwork=mail] .app-tile:has(.shortcut-brand-icon) .shortcut-brand-icon {
   width: 70%;
   height: 70%;
 }
 
-.app-item[data-app=dzen] .app-tile:has(.shortcut-brand-icon) {
+.app-item[data-artwork=dzen] .app-tile:has(.shortcut-brand-icon) {
   background: #202022;
 }
 
-.app-item:is([data-app=vtb], [data-app=tbank]) .shortcut-brand-icon { width: 100%; height: 100%; }
+.app-item:is([data-artwork=vtb], [data-artwork=tbank]) .shortcut-brand-icon { width: 100%; height: 100%; }
 
-.app-item:is([data-app=vtb], [data-app=tbank]) .app-tile:has(.shortcut-brand-icon) {
+.app-item:is([data-artwork=vtb], [data-artwork=tbank]) .app-tile:has(.shortcut-brand-icon) {
   background: #f7f9ff;
 }
 
-body[data-theme=light] .app-item[data-app=youtube] .app-tile:has(.shortcut-brand-icon) {
+body[data-theme=light] .app-item[data-artwork=youtube] .app-tile:has(.shortcut-brand-icon) {
   background: #fff;
 }
 
@@ -664,3 +664,50 @@ body[data-desktop-search] .home :is(.desktop-pages, .desktop-controls) {
 .shortcut-popup-card button:last-child{color:#d94143}
 .shortcut-popup-card svg{width:19px;height:19px}
 #app-form [hidden]{display:none!important}
+
+.app-tile .shortcut-photo-icon {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+}
+.shortcut-photo-editor {
+  display: grid;
+  gap: 12px;
+  margin-top: 14px;
+}
+.shortcut-photo-select {
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 1px solid var(--appearance-line);
+  border-radius: 14px;
+  background: var(--appearance-control);
+  color: var(--ink);
+}
+.shortcut-photo-crop {
+  margin-inline: auto;
+  width: min(100%, 224px);
+}
+.shortcut-photo-editor:not(.show-crop) .shortcut-photo-crop { display: none; }
+.shortcut-photo-crop canvas {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 23%;
+  box-shadow: 0 0 0 1px var(--appearance-line);
+  touch-action: none;
+  cursor: grab;
+}
+.shortcut-photo-crop canvas:active { cursor: grabbing; }
+.shortcut-photo-crop label {
+  display: grid;
+  gap: 4px;
+  margin-top: 12px;
+  font-size: 13px;
+}
+.shortcut-photo-crop input[type=range] {
+  width: 100%;
+  min-height: 28px;
+  accent-color: var(--appearance-accent);
+}

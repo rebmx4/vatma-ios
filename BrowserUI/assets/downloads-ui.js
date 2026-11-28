@@ -1,20 +1,22 @@
 // Keep the action buttons in place while WebKit reports new byte counts.
 export function renderTransfers(root, tasks, labels, formatSize, perform, openTab) {
-  const visible = tasks.filter(task => task.status !== 'done');
+  const visible = tasks.filter(task => task.status !== 'done').reverse();
   root.hidden = visible.length === 0;
   const active = visible.filter(task => ['connecting','running','cancelling'].includes(task.status)).length;
   let heading = root.querySelector('h3');
   if (!heading) { heading = document.createElement('h3'); root.append(heading); }
   heading.textContent = active ? labels.count + ' · ' + active : labels.downloads;
   const rows = new Map([...root.querySelectorAll('[data-transfer]')].map(row => [row.dataset.transfer,row]));
+  let previous = heading;
   for (const task of visible) {
     let row = rows.get(task.id);
     if (!row) {
       row = document.createElement('article');
       row.dataset.transfer = task.id;
       row.innerHTML = '<strong data-no-translate></strong><small></small><progress></progress><div class="transfer-actions"></div>';
-      root.append(row);
     }
+    if (previous.nextElementSibling !== row) root.insertBefore(row, previous.nextElementSibling);
+    previous = row;
     rows.delete(task.id);
     const [name,detail,progress,actions] = row.children;
     name.textContent = task.name;

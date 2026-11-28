@@ -3,6 +3,27 @@ import XCTest
 
 final class BrowserDownloadTests: XCTestCase {
     @MainActor
+    func testGoogleDocsMobileViewExportsPDFInTheSameAccount() throws {
+        let view = try XCTUnwrap(URL(string: "https://docs.google.com/document/u/0/d/Document-ID/mobilebasic?resourcekey=key&tab=t.0#heading"))
+        let export = try XCTUnwrap(BrowserController.googleDocsPDFExport(view))
+        XCTAssertEqual(export.absoluteString, "https://docs.google.com/document/u/0/d/Document-ID/export?resourcekey=key&format=pdf")
+        let unrelated = try XCTUnwrap(URL(string: "https://docs.google.com.example.org/document/d/Document-ID/edit"))
+        XCTAssertNil(BrowserController.googleDocsPDFExport(unrelated))
+        let unpublishedExport = try XCTUnwrap(URL(string: "https://docs.google.com/document/d/e/Published-ID/pub"))
+        XCTAssertNil(BrowserController.googleDocsPDFExport(unpublishedExport))
+    }
+
+    @MainActor
+    func testInlineDocumentButtonRecognizesTextButExcludesWebPages() {
+        XCTAssertTrue(BrowserController.isDownloadableText("text/plain"))
+        XCTAssertTrue(BrowserController.isDownloadableText("text/csv"))
+        XCTAssertTrue(BrowserController.isDownloadableText("application/vnd.openxmlformats-officedocument.wordprocessingml.document"))
+        XCTAssertFalse(BrowserController.isDownloadableText("text/html"))
+        XCTAssertFalse(BrowserController.isDownloadableText("application/xhtml+xml"))
+        XCTAssertFalse(BrowserController.isDownloadableText("image/png"))
+    }
+
+    @MainActor
     private func pending(_ service: DownloadService) async throws -> DownloadService.Transfer {
         let deadline = Date().addingTimeInterval(12)
         while Date() < deadline {
@@ -119,8 +140,16 @@ final class BrowserDownloadTests: XCTestCase {
         XCTAssertNotEqual(saved, duplicate)
         XCTAssertEqual(try Data(contentsOf: saved), large)
         XCTAssertEqual(try Data(contentsOf: duplicate), Data([1, 2, 3]))
+        try FileManager.default.setAttributes([.creationDate: Date(timeIntervalSince1970: 1_700_000_000)], ofItemAtPath: saved.path)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_600_000_000)], ofItemAtPath: duplicate.path)
+        try FileManager.default.setAttributes([.creationDate: Date(timeIntervalSince1970: 1_750_000_000)], ofItemAtPath: duplicate.path)
         let rows = try XCTUnwrap(service.list()["files"] as? [[String: Any]])
+        let names = Set([saved.lastPathComponent, duplicate.lastPathComponent])
+        let copies = rows.filter { names.contains($0["name"] as? String ?? "") }
+        XCTAssertEqual(copies.compactMap { $0["name"] as? String }, [duplicate.lastPathComponent, saved.lastPathComponent])
         let id = try XCTUnwrap(rows.first { $0["name"] as? String == name }?["id"] as? String)
+        let duplicateID = try XCTUnwrap(copies.first?["id"] as? String)
+        XCTAssertEqual(try service.fileURL(id: duplicateID), duplicate)
         let preview = try service.preview(id: id)
         XCTAssertNil(preview["base64"])
         XCTAssertEqual(preview["canSaveToPhotos"] as? Bool, true)

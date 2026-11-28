@@ -13,7 +13,13 @@
     "connecting": "Подключение…",
     "deleteQuestion": "Удалить файл?",
     "unknown": "Размер неизвестен",
-    "openTab": "Открыть вкладку"
+    "openTab": "Открыть вкладку",
+    "saveDestination": "Куда сохранить",
+    "saveFiles": "Сохранить в «Файлы»",
+    "savePhotos": "Сохранить в «Фото»",
+    "savedPhotos": "Сохранено в «Фото»",
+    "downloadPDF": "Скачать PDF",
+    "pdfUnavailable": "PDF недоступен для скачивания"
   },
   "en": {
     "save": "Download",
@@ -29,7 +35,13 @@
     "connecting": "Connecting…",
     "deleteQuestion": "Delete file?",
     "unknown": "Size unknown",
-    "openTab": "Open tab"
+    "openTab": "Open tab",
+    "saveDestination": "Save a copy",
+    "saveFiles": "Save to Files",
+    "savePhotos": "Save to Photos",
+    "savedPhotos": "Saved to Photos",
+    "downloadPDF": "Download PDF",
+    "pdfUnavailable": "PDF cannot be downloaded"
   },
   "de": {
     "save": "Laden",
@@ -45,7 +57,13 @@
     "connecting": "Verbindung wird hergestellt…",
     "deleteQuestion": "Datei löschen?",
     "unknown": "Größe unbekannt",
-    "openTab": "Tab öffnen"
+    "openTab": "Tab öffnen",
+    "saveDestination": "Kopie sichern",
+    "saveFiles": "In Dateien sichern",
+    "savePhotos": "In Fotos sichern",
+    "savedPhotos": "In Fotos gesichert",
+    "downloadPDF": "PDF laden",
+    "pdfUnavailable": "PDF ist nicht zum Download verfügbar"
   },
   "es": {
     "save": "Descargar",
@@ -61,7 +79,13 @@
     "connecting": "Conectando…",
     "deleteQuestion": "¿Eliminar archivo?",
     "unknown": "Tamaño desconocido",
-    "openTab": "Abrir pestaña"
+    "openTab": "Abrir pestaña",
+    "saveDestination": "Guardar una copia",
+    "saveFiles": "Guardar en Archivos",
+    "savePhotos": "Guardar en Fotos",
+    "savedPhotos": "Guardado en Fotos",
+    "downloadPDF": "Descargar PDF",
+    "pdfUnavailable": "El PDF no está disponible para descargar"
   },
   "fr": {
     "save": "Télécharger",
@@ -77,7 +101,13 @@
     "connecting": "Connexion…",
     "deleteQuestion": "Supprimer le fichier ?",
     "unknown": "Taille inconnue",
-    "openTab": "Ouvrir l’onglet"
+    "openTab": "Ouvrir l’onglet",
+    "saveDestination": "Enregistrer une copie",
+    "saveFiles": "Enregistrer dans Fichiers",
+    "savePhotos": "Enregistrer dans Photos",
+    "savedPhotos": "Enregistré dans Photos",
+    "downloadPDF": "Télécharger le PDF",
+    "pdfUnavailable": "Le PDF ne peut pas être téléchargé"
   },
   "it": {
     "save": "Scarica",
@@ -93,7 +123,13 @@
     "connecting": "Connessione…",
     "deleteQuestion": "Eliminare il file?",
     "unknown": "Dimensione sconosciuta",
-    "openTab": "Apri scheda"
+    "openTab": "Apri scheda",
+    "saveDestination": "Salva una copia",
+    "saveFiles": "Salva su File",
+    "savePhotos": "Salva in Foto",
+    "savedPhotos": "Salvato in Foto",
+    "downloadPDF": "Scarica PDF",
+    "pdfUnavailable": "Il PDF non è disponibile per il download"
   },
   "pt-BR": {
     "save": "Baixar",
@@ -109,7 +145,13 @@
     "connecting": "Conectando…",
     "deleteQuestion": "Excluir arquivo?",
     "unknown": "Tamanho desconhecido",
-    "openTab": "Abrir aba"
+    "openTab": "Abrir aba",
+    "saveDestination": "Salvar uma cópia",
+    "saveFiles": "Salvar em Arquivos",
+    "savePhotos": "Salvar em Fotos",
+    "savedPhotos": "Salvo em Fotos",
+    "downloadPDF": "Baixar PDF",
+    "pdfUnavailable": "O PDF não está disponível para download"
   },
   "zh-Hans": {
     "save": "下载",
@@ -125,7 +167,13 @@
     "connecting": "正在连接…",
     "deleteQuestion": "删除文件？",
     "unknown": "大小未知",
-    "openTab": "打开标签页"
+    "openTab": "打开标签页",
+    "saveDestination": "保存副本",
+    "saveFiles": "存储到“文件”",
+    "savePhotos": "存储到“照片”",
+    "savedPhotos": "已存储到“照片”",
+    "downloadPDF": "下载 PDF",
+    "pdfUnavailable": "无法下载 PDF"
   },
   "ja": {
     "save": "ダウンロード",
@@ -141,7 +189,13 @@
     "connecting": "接続中…",
     "deleteQuestion": "ファイルを削除しますか？",
     "unknown": "サイズ不明",
-    "openTab": "タブを開く"
+    "openTab": "タブを開く",
+    "saveDestination": "コピーを保存",
+    "saveFiles": "ファイルに保存",
+    "savePhotos": "写真に保存",
+    "savedPhotos": "写真に保存しました",
+    "downloadPDF": "PDFをダウンロード",
+    "pdfUnavailable": "PDFをダウンロードできません"
   },
   "ko": {
     "save": "다운로드",
@@ -157,6 +211,12 @@
     "connecting": "연결 중…",
     "deleteQuestion": "파일을 삭제할까요?",
     "unknown": "크기 알 수 없음",
-    "openTab": "탭 열기"
+    "openTab": "탭 열기",
+    "saveDestination": "복사본 저장",
+    "saveFiles": "파일에 저장",
+    "savePhotos": "사진에 저장",
+    "savedPhotos": "사진에 저장됨",
+    "downloadPDF": "PDF 다운로드",
+    "pdfUnavailable": "PDF를 다운로드할 수 없습니다"
   }
 }

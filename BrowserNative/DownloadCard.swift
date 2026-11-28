@@ -1,4 +1,5 @@
 import UIKit
+import UniformTypeIdentifiers
 
 @MainActor
 final class DownloadCard: UIVisualEffectView {
@@ -14,6 +15,7 @@ final class DownloadCard: UIVisualEffectView {
     private let primary = UIButton(type: .system)
     private let secondary = UIButton(type: .system)
     private let listButton = UIButton(type: .system)
+    private let destinationButton = UIButton(type: .system)
     private var listAction: (() -> Void)?
     private var primaryAction: (() -> Void)?
     private var secondaryAction: (() -> Void)?
@@ -41,7 +43,12 @@ final class DownloadCard: UIVisualEffectView {
         listButton.accessibilityIdentifier = "download-list"
         listButton.addTarget(self, action: #selector(tapList), for: .touchUpInside)
         listButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-        let buttons = UIStackView(arrangedSubviews: [secondary, primary, listButton])
+        destinationButton.configuration = .plain()
+        destinationButton.configuration?.image = UIImage(systemName: "square.and.arrow.up")
+        destinationButton.accessibilityIdentifier = "download-save-destination"
+        destinationButton.showsMenuAsPrimaryAction = true
+        destinationButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        let buttons = UIStackView(arrangedSubviews: [secondary, primary, destinationButton, listButton])
         buttons.distribution = .fillProportionally
         buttons.spacing = 8
         let stack = UIStackView(arrangedSubviews: [title, detail, progress, buttons])
@@ -64,6 +71,7 @@ final class DownloadCard: UIVisualEffectView {
         primary.configuration?.baseBackgroundColor = color
         secondary.configuration?.baseForegroundColor = text
         listButton.configuration?.baseForegroundColor = text
+        destinationButton.configuration?.baseForegroundColor = text
     }
     @objc private func tapPrimary() { primaryAction?() }
     @objc private func tapSecondary() { secondaryAction?() }
@@ -77,11 +85,13 @@ final class DownloadCard: UIVisualEffectView {
         primaryAction = nil
         secondaryAction = nil
         listAction = nil
+        destinationButton.menu = nil
     }
 
     func show(key: String, title heading: String, detail subtitle: String,
               progress observed: Progress?, primary label: String, secondary other: String?,
               listLabel: String? = nil, listAction: (() -> Void)? = nil,
+              destinationLabel: String? = nil, destinations: [UIAction] = [],
               action: @escaping () -> Void, secondaryAction: @escaping () -> Void) {
         guard key != presentationKey else { return }
         presentationKey = key
@@ -96,6 +106,9 @@ final class DownloadCard: UIVisualEffectView {
         listButton.isHidden = listAction == nil
         listButton.accessibilityLabel = listLabel
         self.listAction = listAction
+        destinationButton.isHidden = destinations.isEmpty
+        destinationButton.accessibilityLabel = destinationLabel
+        destinationButton.menu = destinations.isEmpty ? nil : UIMenu(children: destinations)
         secondary.configuration?.title = other
         secondary.isHidden = other == nil
         primaryAction = action
@@ -110,8 +123,51 @@ extension BrowserController: UIDocumentInteractionControllerDelegate {
     func documentInteractionControllerDidEndPreview(_ controller: UIDocumentInteractionController) {
         if activeDownloadDocument === controller { activeDownloadDocument = nil }
     }
+
+    func openDownload(_ id: String) throws -> Bool {
+        guard presentedViewController == nil, activeDownloadDocument == nil else {
+            throw BrowserFailure.invalid("Close the active preview before opening another file.")
+        }
+        let file = try downloads.fileURL(id: id)
+        let document = UIDocumentInteractionController(url: file)
+        document.delegate = self
+        activeDownloadDocument = document
+        if document.presentPreview(animated: true) { return true }
+        activeDownloadDocument = nil
+        return false
+    }
+
     var downloadLabels: [String: String] {
         DownloadCard.translations[downloadLanguage] ?? DownloadCard.translations["en"] ?? [:]
+    }
+
+    private func downloadDestinations(fileID: String, name: String) -> [UIAction] {
+        let labels = downloadLabels
+        var actions = [UIAction(title: labels["saveFiles"] ?? "Save to Files", image: UIImage(systemName: "folder")) { [weak self] _ in
+            guard let self else { return }
+            do { try self.exportDownload(fileID) }
+            catch { self.showDownloadFeedback(error.localizedDescription) }
+        }]
+        let type = UTType(filenameExtension: (name as NSString).pathExtension)
+        if type?.conforms(to: .image) == true || type?.conforms(to: .movie) == true {
+            actions.append(UIAction(title: labels["savePhotos"] ?? "Save to Photos", image: UIImage(systemName: "photo")) { [weak self] _ in
+                guard let self else { return }
+                Task {
+                    do {
+                        try await self.saveDownloadToPhotos(fileID)
+                        self.showDownloadFeedback(labels["savedPhotos"] ?? "Saved to Photos")
+                    } catch { self.showDownloadFeedback(error.localizedDescription) }
+                }
+            })
+        }
+        return actions
+    }
+
+    func showDownloadFeedback(_ message: String) {
+        guard presentedViewController == nil else { return }
+        let alert = UIAlertController(title: message, message: nil, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default))
+        present(alert, animated: true)
     }
 
     func updateDownloadCard() {
@@ -138,23 +194,19 @@ extension BrowserController: UIDocumentInteractionControllerDelegate {
             let finished = task.status == "done"
             let ongoing = task.status == "running"
             let heading = ongoing ? "\(labels["count"] ?? "Downloads") · \(running.count)" : labels[task.status] ?? task.status
-            downloadCard.show(key: key, title: heading, detail: task.name,
+            let detail = task.error == "PDF недоступен для скачивания" ? labels["pdfUnavailable"] ?? task.name : task.name
+            downloadCard.show(key: key, title: heading, detail: detail,
                 progress: ongoing && task.total > 0 ? task.download?.progress : nil,
                 primary: finished ? (labels["show"] ?? "Open file") : "", secondary: ongoing ? labels["cancel"] : "×",
                 listLabel: labels["downloads"] ?? "Downloads", listAction: { [weak self] in
                     guard let self else { return }
                     self.ui.callAsyncJavaScript("await window.atmaShowDownload('')", arguments: [:], in: nil, in: .page, completionHandler: nil)
-                },
+                }, destinationLabel: labels["saveDestination"] ?? "Save a copy",
+                destinations: finished ? task.fileID.map { downloadDestinations(fileID: $0, name: task.name) } ?? [] : [],
                 action: { [weak self] in
-                    guard let self, let fileID = task.fileID, self.presentedViewController == nil else { return }
-                    self.downloads.dismissNotice()
-                    if let file = try? self.downloads.fileURL(id: fileID) {
-                        let document = UIDocumentInteractionController(url: file)
-                        document.delegate = self
-                        self.activeDownloadDocument = document
-                        if document.presentPreview(animated: true) { return }
-                        self.activeDownloadDocument = nil
-                    }
+                    guard let self, let fileID = task.fileID else { return }
+                    do { if try self.openDownload(fileID) { return } }
+                    catch { self.showDownloadFeedback(error.localizedDescription); return }
                     self.ui.callAsyncJavaScript("await window.atmaShowDownload(fileID)", arguments: ["fileID": fileID],
                                                 in: nil, in: .page, completionHandler: nil)
                 }, secondaryAction: { [weak self] in

@@ -11,6 +11,7 @@ final class DownloadService: NSObject, WKDownloadDelegate {
         let id = UUID().uuidString
         let tabID: String
         weak var page: WKWebView?
+        let requiresPDF: Bool
         var request: URLRequest?
         var download: WKDownload?
         var destination: ((URL?) -> Void)?
@@ -31,10 +32,11 @@ final class DownloadService: NSObject, WKDownloadDelegate {
             guard page != nil, let request, let scheme = request.url?.scheme?.lowercased() else { return false }
             return (request.httpMethod ?? "GET") == "GET" && ["http","https","blob","data"].contains(scheme)
         }
-        init(_ download: WKDownload, tabID: String, page: WKWebView) {
+        init(_ download: WKDownload, tabID: String, page: WKWebView, requiresPDF: Bool = false) {
             self.tabID = tabID
             self.download = download
             self.page = page
+            self.requiresPDF = requiresPDF
             let original = download.originalRequest
             request = (original?.httpMethod ?? "GET") == "GET" ? original : nil
             let url = download.originalRequest?.url
@@ -70,21 +72,25 @@ final class DownloadService: NSObject, WKDownloadDelegate {
 
     func list() throws -> [String: Any] {
         let root = try safeFolder()
-        let files = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey, .contentModificationDateKey], options: [.skipsHiddenFiles])
+        let files = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey, .creationDateKey, .contentModificationDateKey], options: [.skipsHiddenFiles])
         paths.removeAll()
-        let rows = try files.sorted { $0.lastPathComponent < $1.lastPathComponent }.compactMap { url -> [String: Any]? in
+        let entries = try files.compactMap { url -> (savedAt: Date, name: String, row: [String: Any])? in
             do {
                 guard let safe = try safeFile(url, root: root) else { return nil }
                 let id = Self.fileID(for: safe)
-                let row = try metadata(safe, id: id)
+                let file = try metadata(safe, id: id)
                 paths[id] = safe
-                return row
+                return (file.savedAt, safe.lastPathComponent, file.row)
             } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
                 // Files can rename or remove an item while the panel is refreshing.
                 return nil
             }
         }
-        return ["files": rows]
+        let recent = entries.sorted { first, second in
+            if first.savedAt != second.savedAt { return first.savedAt > second.savedAt }
+            return first.name < second.name
+        }
+        return ["files": recent.map { $0.row }]
     }
 
     func fileURL(id: String) throws -> URL {
@@ -97,7 +103,7 @@ final class DownloadService: NSObject, WKDownloadDelegate {
 
     func preview(id: String) throws -> [String: Any] {
         let url = try fileURL(id: id)
-        var result = try metadata(url, id: id)
+        var result = try metadata(url, id: id).row
         let size = result["size"] as? Int ?? 0
         let kind = result["kind"] as? String ?? "other"
         result["canSaveToPhotos"] = kind == "image" || kind == "video"
@@ -124,8 +130,9 @@ final class DownloadService: NSObject, WKDownloadDelegate {
         return url
     }
 
-    private func metadata(_ url: URL, id: String) throws -> [String: Any] {
-        let values = try url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+    private func metadata(_ url: URL, id: String) throws -> (savedAt: Date, row: [String: Any]) {
+        let values = try url.resourceValues(forKeys: [.fileSizeKey, .creationDateKey, .contentModificationDateKey])
+        let savedAt = values.creationDate ?? values.contentModificationDate ?? .distantPast
         let type = UTType(filenameExtension: url.pathExtension)
         let kind: String
         if type?.conforms(to: .text) == true || ["json", "md", "csv", "log"].contains(url.pathExtension.lowercased()) { kind = "text" }
@@ -134,24 +141,26 @@ final class DownloadService: NSObject, WKDownloadDelegate {
         else if type?.conforms(to: .movie) == true { kind = "video" }
         else if type?.conforms(to: .pdf) == true { kind = "pdf" }
         else { kind = "other" }
-        return ["id": id, "name": url.lastPathComponent, "size": values.fileSize ?? 0,
-                "modified": ISO8601DateFormatter().string(from: values.contentModificationDate ?? .distantPast),
+        return (savedAt, ["id": id, "name": url.lastPathComponent, "size": values.fileSize ?? 0,
+                "modified": ISO8601DateFormatter().string(from: savedAt),
                 "extension": url.pathExtension, "kind": kind,
-                "mime": type?.preferredMIMEType ?? "application/octet-stream"]
+                "mime": type?.preferredMIMEType ?? "application/octet-stream"])
     }
 
-    func attach(_ download: WKDownload, tabID: String, page: WKWebView) {
-        let task = Transfer(download, tabID: tabID, page: page)
+    func attach(_ download: WKDownload, tabID: String, page: WKWebView, requiresPDF: Bool = false) {
+        let task = Transfer(download, tabID: tabID, page: page, requiresPDF: requiresPDF)
         tasks.append(task)
         active[ObjectIdentifier(download)] = task
         download.delegate = self
         didChange?()
     }
 
-    func start(_ url: URL, in page: WKWebView, tabID: String) async {
+    func start(_ url: URL, in page: WKWebView, tabID: String, requiresPDF: Bool = false) async {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            page.startDownload(using: URLRequest(url: url)) { download in
-                self.attach(download, tabID: tabID, page: page)
+            var request = URLRequest(url: url)
+            if requiresPDF { request.setValue("application/pdf, application/octet-stream;q=0.9", forHTTPHeaderField: "Accept") }
+            page.startDownload(using: request) { download in
+                self.attach(download, tabID: tabID, page: page, requiresPDF: requiresPDF)
                 continuation.resume()
             }
         }
@@ -169,7 +178,17 @@ final class DownloadService: NSObject, WKDownloadDelegate {
             completionHandler(nil)
             return
         }
-        if (task.name as NSString).pathExtension.isEmpty, let mime = response.mimeType,
+        if task.requiresPDF {
+            if let mime = response.mimeType?.lowercased(),
+               !["application/pdf", "application/x-pdf", "application/octet-stream"].contains(mime) {
+                finish(task, status: "failed", error: "PDF недоступен для скачивания")
+                completionHandler(nil)
+                return
+            }
+            if (task.name as NSString).pathExtension.lowercased() != "pdf" {
+                task.name = DownloadFilename.make(task.name + ".pdf")
+            }
+        } else if (task.name as NSString).pathExtension.isEmpty, let mime = response.mimeType,
            mime != "application/octet-stream", let ext = UTType(mimeType: mime)?.preferredFilenameExtension {
             task.name += "." + ext
         }
@@ -210,7 +229,7 @@ final class DownloadService: NSObject, WKDownloadDelegate {
         }
         if task.status != "done" { tasks.removeAll { $0 === task } }
         if notice === task { notice = nil }
-        page.startDownload(using: request) { self.attach($0, tabID: task.tabID, page: page) }
+        page.startDownload(using: request) { self.attach($0, tabID: task.tabID, page: page, requiresPDF: task.requiresPDF) }
         didChange?()
     }
 
@@ -244,6 +263,14 @@ final class DownloadService: NSObject, WKDownloadDelegate {
         guard let task = active[ObjectIdentifier(download)], let temporary = task.temporary else { return }
         guard task.status != "cancelling" else { finish(task, status: "cancelled"); return }
         do {
+            if task.requiresPDF {
+                let handle = try FileHandle(forReadingFrom: temporary)
+                defer { try? handle.close() }
+                let header = try handle.read(upToCount: 1024) ?? Data()
+                guard header.range(of: Data("%PDF-".utf8)) != nil else {
+                    throw BrowserFailure.invalid("PDF недоступен для скачивания")
+                }
+            }
             let file = try publishFile(temporary, suggestedFilename: task.name)
             task.name = file.lastPathComponent
             task.fileID = Self.fileID(for: file)
@@ -256,6 +283,8 @@ final class DownloadService: NSObject, WKDownloadDelegate {
     @discardableResult
     func publishFile(_ temporary: URL, suggestedFilename: String) throws -> URL {
         let root = try safeFolder()
+        // The server's Last-Modified date can be much older than this download.
+        try? FileManager.default.setAttributes([.creationDate: Date()], ofItemAtPath: temporary.path)
         var name = DownloadFilename.make(suggestedFilename)
         while true {
             let target = root.appendingPathComponent(name)

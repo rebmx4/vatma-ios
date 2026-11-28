@@ -96,6 +96,10 @@ test('a late snapshot updates the card without a change to metadata',async()=>{
 test('group changes, search, density and plus use the overview selection',async()=>{
  const f=fixture();
  f.render({tabs:[...f.options.tabs,{id:'private',url:'https://isolated.example/',title:'Isolated',privateBrowsing:true}]});
+ const footer=f.root.querySelector('.tabs-bottom');
+ assert.deepEqual(footer.children.slice(0,3).map(node=>node.className),['tabs-search','tabs-control tabs-counter','tabs-control tabs-home']);
+ const counter=footer.querySelector('.tabs-counter');
+ assert.equal(counter.children[0].textContent,'2');
  f.root.querySelector('#new-tab').dispatchEvent(new Event('click'));
  const layout=f.root.querySelector('.tabs-layout');
  for(const columns of [3,5,2]){
@@ -106,10 +110,14 @@ test('group changes, search, density and plus use the overview selection',async(
  query.value='two.example';
  query.dispatchEvent(new Event('input'));
  assert.deepEqual(f.root.querySelectorAll('[data-tab-id]').map(card=>card.dataset.tabId),['two']);
+ assert.equal(counter.children[0].textContent,'2','Searching must not change the number of open tabs');
  f.root.querySelector('#tabs-group-private').dispatchEvent(new Event('click'));
  assert.equal(f.root.querySelectorAll('[data-tab-id]').length,0);
  f.root.querySelector('.tabs-search-clear').dispatchEvent(new Event('click'));
  assert.equal(f.root.querySelector('.tab-title').textContent,'Isolated');
+ assert.equal(counter.children[0].textContent,'1');
+ counter.dispatchEvent(new Event('click'));
+ assert.deepEqual(f.selected,['private']);
  f.root.querySelector('#new-tab').dispatchEvent(new Event('click'));
  assert.deepEqual(f.added,[false,true]);
 });

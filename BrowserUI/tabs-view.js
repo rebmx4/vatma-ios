@@ -75,7 +75,6 @@ function createOverview(root, options) {
  layout.innerHTML = glyph(view, 'grid');
  layout.append(layoutCount);
  tools.append(actions, layout);
- normal.append(search, tools);
  const selection = element('div', 'tabs-top-line tabs-selection-top');
  const selectionCount = element('h2', 'tabs-selection-count');
  selectionCount.setAttribute('aria-live', 'polite');
@@ -109,7 +108,19 @@ function createOverview(root, options) {
   groups.append(button);
   deck.append(grid);
  }
+ normal.append(groups, tools);
  const bottom = element('footer', 'tabs-bottom');
+ const counter = control(view, 'tabs-control tabs-counter', null, () => {
+  const selectedGroup = view.tabs.filter(tab => tab.group === view.group);
+  const active = selectedGroup.find(tab => tab.id === view.options.activeTabId) || selectedGroup[0];
+  if (active) {
+   query.blur();
+   view.options.onSelect(active.id);
+  }
+ });
+ const countNumber = element('span', 'tab-counter');
+ countNumber.setAttribute('aria-hidden', 'true');
+ counter.append(countNumber);
  const add = control(view, 'tabs-control tabs-new', 'plus', () => {
   query.blur();
   view.options.onNew(view.group === 1);
@@ -119,7 +130,7 @@ function createOverview(root, options) {
   query.blur();
   view.options.onHome?.();
  });
- bottom.append(add, groups, home);
+ bottom.append(search, counter, home, add);
  const bulk = element('footer', 'tabs-bulk');
  const all = control(view, 'tabs-control', null, () => {
   view.selected = new Set(view.selected.size === view.visible.length ? [] : view.visible.map(tab => tab.id));
@@ -137,7 +148,7 @@ function createOverview(root, options) {
  scrim.addEventListener('click', event => {if (event.target === scrim) dismissMenu(view);});
  shell.append(top, deck, bottom, bulk, scrim);
  Object.assign(view, {shell, top, normal, query, clear, actions, layoutButton:layout, layoutCount,
-  selection, selectionCount, cancel, deck, grids, switches, groups, bottom, add, home, bulk, all, closeSelected, scrim, menu});
+  selection, selectionCount, cancel, deck, grids, switches, groups, bottom, counter, countNumber, add, home, bulk, all, closeSelected, scrim, menu});
  query.addEventListener('input', () => filterTabs(view));
  shell.addEventListener('keydown', event => handleKeyboard(view, event));
  installDeckGestures(view);
@@ -300,11 +311,14 @@ function updateGroup(view) {
   view.empty = element('p', 'tabs-empty', label(view, empty));
   grid.append(view.empty);
  }
- const count = view.regularCount;
+ const count = current.length;
  const language = view.options.language || 'ru';
  const countLabel = language === 'ru' ? `${count} ${tabWord[russianPlural.select(count)]}` :
   label(view, new Intl.PluralRules(language).select(count) === 'one' ? '{count} вкладка' : '{count} вкладок', {count});
- setText(switches[0].text, countLabel);
+ setText(view.countNumber, String(count));
+ labeled(view.counter, countLabel);
+ view.counter.disabled = count === 0;
+ setText(switches[0].text, label(view, 'Вкладки'));
  setText(switches[1].text, label(view, 'Приватные'));
  switches.forEach(({button}, index) => {
   button.setAttribute('aria-selected', String(index === group));
@@ -567,7 +581,6 @@ export function renderTabsOverview(root, options) {
  if (view.signature === signature) return;
  view.signature = signature;
  view.tabs = options.tabs.map(tab => tabDetails(tab, view, devices));
- view.regularCount = view.tabs.filter(tab => tab.group === 0).length;
  const search = label(view, 'Поиск по вкладкам');
  view.query.placeholder = search;
  labeled(view.query, search);
