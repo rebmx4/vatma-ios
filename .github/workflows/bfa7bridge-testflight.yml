@@ -1,9 +1,9 @@
 {
-  "name": "BFA7 Bridge diagnostics for ATMA TestFlight",
+  "name": "Gagarka for internal ATMA TestFlight",
   "on": {
     "push": {
       "branches": [
-        "test/bfa7bridge-atma-remote-diagnostics-20261128"
+        "test/gagarka-atma-20261128"
       ]
     }
   },
@@ -39,8 +39,8 @@
           "run": "python3 -B prepare.py \"$RUNNER_TEMP/BFA7Bridge\"\nxcodebuild -version\napp=\"$RUNNER_TEMP/BFA7Bridge/BFA7Bridge\"\nplutil -lint \"$app/Info.plist\" \"$app/BFA7Bridge.entitlements\" \"$app/PrivacyInfo.xcprivacy\"\nxcodebuild -list -project \"$RUNNER_TEMP/BFA7Bridge/BFA7Bridge.xcodeproj\""
         },
         {
-          "name": "Test diagnostics delivery and recovery",
-          "run": "set -euo pipefail\napp=\"$RUNNER_TEMP/BFA7Bridge/BFA7Bridge\"\nexecutable=\"$RUNNER_TEMP/bfa7-diagnostics-test\"\nswiftc -swift-version 5 \"$app/BFA7DiagnosticsOutbox.swift\" \"$app/BFA7Diagnostics.swift\" diagnostics_delivery_test.swift -o \"$executable\"\nBFA7_SWIFT_TEST=\"$executable\" python3 -B test_diagnostics_receiver.py"
+          "name": "Test glasses discovery and diagnostics delivery",
+          "run": "set -euo pipefail\napp=\"$RUNNER_TEMP/BFA7Bridge/BFA7Bridge\"\nswiftc -swift-version 5 \"$app/GagarkaConnection.swift\" gagarka_connection_test.swift -o \"$RUNNER_TEMP/gagarka-connection-test\"\n\"$RUNNER_TEMP/gagarka-connection-test\"\nexecutable=\"$RUNNER_TEMP/bfa7-diagnostics-test\"\nswiftc -swift-version 5 \"$app/BFA7DiagnosticsOutbox.swift\" \"$app/BFA7Diagnostics.swift\" diagnostics_delivery_test.swift -o \"$executable\"\nBFA7_SWIFT_TEST=\"$executable\" python3 -B test_diagnostics_receiver.py"
         },
         {
           "name": "Install the pinned signing tools",
@@ -66,7 +66,7 @@
           "run": "bash upload.sh"
         },
         {
-          "name": "Verify Apple processing and external eligibility",
+          "name": "Verify that the internal TestFlight build is installable",
           "env": {
             "APP_STORE_CONNECT_KEY_IDENTIFIER": "${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}",
             "APP_STORE_CONNECT_ISSUER_ID": "${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}",

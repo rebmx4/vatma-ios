@@ -46,12 +46,13 @@ assert info["CFBundleIdentifier"] == BUNDLE_ID
 assert info["CFBundleDisplayName"] == DISPLAY_NAME
 assert info["CFBundleShortVersionString"] == os.environ["APP_VERSION"]
 assert info["CFBundleVersion"] == os.environ["BUILD_NUMBER"]
+assert info["ITSAppUsesNonExemptEncryption"] is False
 assert int(info["DTSDKName"].removeprefix("iphoneos").split(".")[0]) >= 26
 assert plistlib.loads(entitlement_path.read_bytes())[HOTSPOT_ENTITLEMENT] is True
 assert (bundle / "PrivacyInfo.xcprivacy").is_file()
 options = plistlib.loads(options_path.read_bytes())
 options.update(method="app-store-connect", destination="upload",
-               testFlightInternalTestingOnly=False, manageAppVersionAndBuildNumber=False)
+               testFlightInternalTestingOnly=True, manageAppVersionAndBuildNumber=False)
 options_path.write_bytes(plistlib.dumps(options))
 key_path.write_text(os.environ["APP_STORE_CONNECT_PRIVATE_KEY"].strip().replace("\\n", "\n") + "\n",
                     encoding="utf-8")

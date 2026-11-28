@@ -147,13 +147,23 @@ def verify(version, number):
                 if status in {"FAILED", "INVALID"}:
                     raise RuntimeError(f"Apple processing ended with {status}")
                 if status == "VALID":
-                    if attrs.get("buildAudienceType") != "APP_STORE_ELIGIBLE":
-                        raise RuntimeError("App Store Connect did not confirm eligibility for external TestFlight")
-                    print(f"Verified external-eligible TestFlight build {build['id']}", flush=True)
-                    return
+                    if attrs.get("buildAudienceType") != "INTERNAL_ONLY":
+                        raise RuntimeError("App Store Connect did not confirm an internal-only TestFlight build")
+                    try:
+                        beta = read(f"/v1/builds/{build['id']}/buildBetaDetail", **{
+                            "fields[buildBetaDetails]": "internalBuildState",
+                        })["data"]["attributes"]
+                    except (OSError, RuntimeError) as exc:
+                        print(f"Waiting for internal TestFlight state ({type(exc).__name__}).", flush=True)
+                    else:
+                        internal = beta["internalBuildState"]
+                        print(f"Internal TestFlight {internal}", flush=True)
+                        if internal == "IN_BETA_TESTING":
+                            print(f"Verified installable internal TestFlight build {build['id']}", flush=True)
+                            return
         if attempt < 31:
             time.sleep(25)
-    raise RuntimeError("Upload succeeded but Apple processing did not become visible in time")
+    raise RuntimeError("Upload succeeded but internal TestFlight testing did not become available in time")
 
 
 if __name__ == "__main__":

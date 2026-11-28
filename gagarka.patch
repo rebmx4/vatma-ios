@@ -1,0 +1,574 @@
+diff --git a/BFA7Bridge/BFA7LabModels.swift b/BFA7Bridge/BFA7LabModels.swift
+index 6984a0ffea2d1599b54ac302c45aea0510d9a633..5b325023519e64df81bb08d73e0a2b48db8727f7 100644
+--- a/BFA7Bridge/BFA7LabModels.swift
++++ b/BFA7Bridge/BFA7LabModels.swift
+@@ -14,6 +14,12 @@ struct BFA7Device: Identifiable, Hashable {
+     let serviceData: String
+     let profileHint: String
+     let advertisedServices: String
++    let isGlassesCandidate: Bool
++    let isConnectable: Bool?
++
++    var displayName: String {
++        isGlassesCandidate && !GagarkaGlasses.matchesName(name) ? "Xiaomi AI Glasses" : name
++    }
+ }
+ 
+ struct BFA7GATTCharacteristic: Identifiable, Hashable {
+diff --git a/BFA7Bridge/ContentView.swift b/BFA7Bridge/ContentView.swift
+index cfcee6243403aab1e9801196d6a99d688a202f87..a1f7faf3cd4e687146a031a641cca6b8e0fb6884 100644
+--- a/BFA7Bridge/ContentView.swift
++++ b/BFA7Bridge/ContentView.swift
+@@ -4,22 +4,24 @@ import UIKit
+ struct ContentView: View {
+     @Environment(\.scenePhase) private var scenePhase
+     @State private var tab = "device"
++    @State private var showBluetoothDetails = false
+ 
+     var body: some View {
+         TabView(selection: $tab) {
+-            DeviceView()
+-                .tabItem { Label("Device", systemImage: "eyeglasses") }
++            GagarkaHome { showBluetoothDetails = true }
++                .tabItem { Label("Очки", systemImage: "eyeglasses") }
+                 .tag("device")
+             CaptureView()
+-                .tabItem { Label("Capture", systemImage: "photo.on.rectangle") }
++                .tabItem { Label("Медиа", systemImage: "photo.on.rectangle") }
+                 .tag("capture")
+             AskView()
+-                .tabItem { Label("Ask", systemImage: "mic.badge.plus") }
++                .tabItem { Label("Голос", systemImage: "mic.badge.plus") }
+                 .tag("ask")
+             LabView()
+-                .tabItem { Label("Lab", systemImage: "waveform.path.ecg.rectangle") }
++                .tabItem { Label("Лаборатория", systemImage: "waveform.path.ecg.rectangle") }
+                 .tag("lab")
+         }
++        .sheet(isPresented: $showBluetoothDetails) { DeviceView() }
+         .onChange(of: tab) { _, tab in BFA7Diagnostics.shared.record("ui.tab", result: tab) }
+         .onChange(of: scenePhase) { _, phase in
+             switch phase {
+@@ -33,9 +35,9 @@ struct ContentView: View {
+ }
+ 
+ private struct DeviceView: View {
++    @Environment(\.dismiss) private var dismiss
+     @EnvironmentObject private var glasses: GlassesTransport
+     @EnvironmentObject private var sessions: BFA7SessionStore
+-    @EnvironmentObject private var diagnostics: BFA7Diagnostics
+     @State private var scannerExpanded = true
+     @State private var gattExpanded = false
+     @State private var capabilitiesExpanded = false
+@@ -46,20 +48,6 @@ private struct DeviceView: View {
+     var body: some View {
+         NavigationStack {
+             List {
+-                Section {
+-                    Button {
+-                        diagnostics.record("ui.device.open_diagnostics")
+-                        diagnostics.showsSettings = true
+-                    } label: {
+-                        Label("Онлайн-диагностика", systemImage: "waveform.path")
+-                    }
+-                    if diagnostics.receiver != nil {
+-                        Text(diagnostics.status)
+-                            .font(.caption)
+-                            .foregroundStyle(.secondary)
+-                    }
+-                }
+-
+                 Section("Bluetooth") {
+                     HStack {
+                         Text("Состояние")
+@@ -111,6 +99,7 @@ private struct DeviceView: View {
+                                     BFA7Diagnostics.shared.record("ui.device.connect")
+                                     glasses.connect(device)
+                                 }
++                                .disabled(device.isConnectable == false)
+                             }
+                             .padding(.vertical, 4)
+                         }
+@@ -232,7 +221,13 @@ private struct DeviceView: View {
+ 
+                 DiagnosticsSection()
+             }
+-            .navigationTitle("BFA7 Bridge")
++            .navigationTitle("Подробности Bluetooth")
++            .navigationBarTitleDisplayMode(.inline)
++            .toolbar {
++                ToolbarItem(placement: .confirmationAction) {
++                    Button("Готово") { dismiss() }
++                }
++            }
+             .onChange(of: glasses.devices.count) { count in
+                 if count > 0 {
+                     withAnimation { scannerExpanded = false }
+@@ -460,7 +455,7 @@ private struct CaptureView: View {
+                     }
+                 }
+             }
+-            .navigationTitle("Capture")
++            .navigationTitle("Медиа")
+             .onAppear {
+                 systemCapture.refresh()
+             }
+@@ -809,7 +804,7 @@ private struct AskView: View {
+                     }
+                 }
+             }
+-            .navigationTitle("Ask")
++            .navigationTitle("Голос")
+         }
+     }
+ 
+@@ -891,7 +886,7 @@ private struct LabView: View {
+                 ProtocolLabSection()
+                 WiFiImportChecklistSection()
+             }
+-            .navigationTitle("Lab")
++            .navigationTitle("Лаборатория")
+         }
+     }
+ }
+diff --git a/BFA7Bridge/GlassesTransport.swift b/BFA7Bridge/GlassesTransport.swift
+index 98089001323d66ddac2f5c57347b02e7d0f7227c..bbd51e9c1647a04c377fd28caa7beef20cca01f9 100644
+--- a/BFA7Bridge/GlassesTransport.swift
++++ b/BFA7Bridge/GlassesTransport.swift
+@@ -8,7 +8,8 @@ final class GlassesTransport: NSObject, ObservableObject {
+     @Published private(set) var devices: [BFA7Device] = []
+     @Published private(set) var isScanning = false
+     @Published private(set) var log: [String] = []
+-    @Published private(set) var connectionState = "Не подключено"
++    @Published private(set) var linkState = GlassesLinkState.idle
++    var connectionState: String { linkState.title }
+     @Published private(set) var serviceCount = 0
+     @Published private(set) var svServiceState = "Не проверено"
+     @Published private(set) var uartServiceState = "Не проверено"
+@@ -46,6 +47,7 @@ final class GlassesTransport: NSObject, ObservableObject {
+     private var writableCharacteristicKeys: Set<String> = []
+     private var writableCharacteristicRefs: [CBCharacteristic] = []
+     private var connectionTimeoutTask: Task<Void, Never>?
++    private var scanWindowTask: Task<Void, Never>?
+     private var gattHunterTask: Task<Void, Never>?
+     private let miBeaconService = CBUUID(string: "FE95")
+     private let svCommandService = CBUUID(string: "AD3072F9-DCCB-4A10-989F-CA7EE37AB757")
+@@ -56,39 +58,54 @@ final class GlassesTransport: NSObject, ObservableObject {
+         central = CBCentralManager(delegate: self, queue: .main)
+     }
+ 
+-    func startScan() {
+-        if let currentPeripheral {
+-            central.cancelPeripheralConnection(currentPeripheral)
+-        }
+-        cancelConnectionTimeout()
++    func startScan(limit: Duration? = nil) {
+         guard state == .poweredOn else {
+             appendLog("Bluetooth недоступен: \(stateDescription)", kind: .error)
+             return
+         }
++        if let currentPeripheral {
++            central.cancelPeripheralConnection(currentPeripheral)
++        }
++        cancelConnectionTimeout()
++        stopScan()
+ 
+         devices.removeAll()
+         peripherals.removeAll()
+         resetGATTState(clearPeripheral: true)
++        linkState = .idle
+         isScanning = true
+ 
+         appendLog("Сканирование BFA7", kind: .discovery)
+         central.scanForPeripherals(
+             withServices: nil,
+-            options: [CBCentralManagerScanOptionAllowDuplicatesKey: false]
++            options: [CBCentralManagerScanOptionAllowDuplicatesKey: limit != nil]
+         )
++        if let limit {
++            scanWindowTask = Task { [weak self] in
++                do { try await Task.sleep(for: limit) } catch { return }
++                self?.stopScan()
++            }
++        }
+     }
+ 
+     func stopScan() {
+-        central.stopScan()
++        scanWindowTask?.cancel()
++        scanWindowTask = nil
++        guard isScanning else { return }
++        if state == .poweredOn { central.stopScan() }
+         isScanning = false
+         appendLog("Сканирование остановлено", kind: .discovery)
+     }
+ 
+     func connect(_ device: BFA7Device) {
++        guard state == .poweredOn, device.isConnectable != false else { return }
+         guard let peripheral = peripherals[device.id] else {
+             appendLog("BFA7: периферия не найдена в кеше", kind: .error)
+             return
+         }
++        if currentPeripheral?.identifier == device.id, linkState == .connecting || linkState == .connected {
++            return
++        }
+ 
+         stopScan()
+         cancelConnectionTimeout()
+@@ -97,7 +114,7 @@ final class GlassesTransport: NSObject, ObservableObject {
+         }
+         resetGATTState(clearPeripheral: false)
+         currentPeripheral = peripheral
+-        connectionState = "Подключение..."
++        linkState = .connecting
+         appendLog("Подключение к \(device.name)", kind: .connection)
+         peripheral.delegate = self
+         central.connect(peripheral, options: nil)
+@@ -108,12 +125,12 @@ final class GlassesTransport: NSObject, ObservableObject {
+         cancelConnectionTimeout()
+         guard let currentPeripheral else {
+             resetGATTState(clearPeripheral: true)
+-            connectionState = "Не подключено"
++            linkState = .idle
+             return
+         }
+         central.cancelPeripheralConnection(currentPeripheral)
+         resetGATTState(clearPeripheral: true)
+-        connectionState = "Отключено"
++        linkState = .disconnected
+         appendLog("Отключение вручную", kind: .connection)
+     }
+ 
+@@ -123,7 +140,7 @@ final class GlassesTransport: NSObject, ObservableObject {
+             central.cancelPeripheralConnection(currentPeripheral)
+         }
+         resetGATTState(clearPeripheral: true)
+-        connectionState = "Сброшено"
++        linkState = .reset
+         appendLog("BLE-подключение сброшено", kind: .connection)
+     }
+ 
+@@ -473,12 +490,12 @@ final class GlassesTransport: NSObject, ObservableObject {
+     private func armConnectionTimeout(for peripheral: CBPeripheral, seconds: TimeInterval) {
+         let peripheralID = peripheral.identifier
+         connectionTimeoutTask = Task { [weak self] in
+-            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
++            do { try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) } catch { return }
+             await MainActor.run {
+-                guard let self, self.currentPeripheral?.identifier == peripheralID, self.connectionState == "Подключение..." else { return }
++                guard let self, self.currentPeripheral?.identifier == peripheralID, self.linkState == .connecting else { return }
+                 self.central.cancelPeripheralConnection(peripheral)
+                 self.resetGATTState(clearPeripheral: true)
+-                self.connectionState = "Таймаут подключения"
++                self.linkState = .timedOut
+                 BFA7Diagnostics.shared.record("ble.connection", result: "timeout")
+                 self.appendLog("Таймаут подключения", kind: .error, detail: peripheral.name ?? peripheral.identifier.uuidString)
+             }
+@@ -612,6 +629,14 @@ final class GlassesTransport: NSObject, ObservableObject {
+ extension GlassesTransport: CBCentralManagerDelegate {
+     func centralManagerDidUpdateState(_ central: CBCentralManager) {
+         state = central.state
++        if state != .poweredOn {
++            stopScan()
++            cancelConnectionTimeout()
++            devices.removeAll()
++            peripherals.removeAll()
++            resetGATTState(clearPeripheral: true)
++            linkState = .idle
++        }
+         appendLog("Bluetooth: \(stateDescription)", kind: .connection)
+     }
+ 
+@@ -619,8 +644,11 @@ extension GlassesTransport: CBCentralManagerDelegate {
+                         didDiscover peripheral: CBPeripheral,
+                         advertisementData: [String : Any],
+                         rssi RSSI: NSNumber) {
++        guard isScanning else { return }
++        let previousIndex = devices.firstIndex { $0.id == peripheral.identifier }
++        let previous = previousIndex.map { devices[$0] }
+         let advertisedName = (advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? peripheral.name
+-        let name = advertisedName ?? "BLE device / неизвестное имя"
++        let name = advertisedName ?? previous?.name ?? "BLE device / неизвестное имя"
+         let nameLooksLikeBFA7 = advertisedName.map {
+             $0.localizedCaseInsensitiveContains("BFA7")
+                 || $0.localizedCaseInsensitiveContains("Xiaomi AI Glasses")
+@@ -634,8 +662,12 @@ extension GlassesTransport: CBCentralManagerDelegate {
+         let hasSV = advertisedUUIDs.contains(svCommandService)
+         let fe95Data = serviceData.first(where: { $0.key == miBeaconService })?.value
+         let svData = serviceData.first(where: { $0.key == svCommandService })?.value
++        let isGlassesCandidate = GagarkaGlasses.matchesAdvertisement(name: advertisedName, miBeacon: fe95Data)
++            || previous?.isGlassesCandidate == true
++        let connectable = (advertisementData[CBAdvertisementDataIsConnectable] as? NSNumber)?.boolValue
++            ?? previous?.isConnectable
+ 
+-        let looksLikeBFA7 = hasFE95 || hasSV || nameLooksLikeBFA7
++        let looksLikeBFA7 = hasFE95 || hasSV || nameLooksLikeBFA7 || isGlassesCandidate
+ 
+         guard looksLikeBFA7 else { return }
+ 
+@@ -656,14 +688,20 @@ extension GlassesTransport: CBCentralManagerDelegate {
+             id: peripheral.identifier,
+             name: name,
+             rssi: RSSI.intValue,
+-            serviceData: dataSummary.isEmpty ? "—" : dataSummary,
+-            profileHint: profileHint.isEmpty ? "unknown" : profileHint,
+-            advertisedServices: serviceSummary.isEmpty ? "—" : serviceSummary
++            serviceData: dataSummary.isEmpty ? previous?.serviceData ?? "—" : dataSummary,
++            profileHint: profileHint.isEmpty ? previous?.profileHint ?? "unknown" : profileHint,
++            advertisedServices: serviceSummary.isEmpty ? previous?.advertisedServices ?? "—" : serviceSummary,
++            isGlassesCandidate: isGlassesCandidate,
++            isConnectable: connectable
+         )
+         peripherals[peripheral.identifier] = peripheral
+ 
+-        if let index = devices.firstIndex(where: { $0.id == device.id }) {
+-            devices[index] = device
++        if let previousIndex, let previous {
++            if previous.name != device.name || previous.profileHint != device.profileHint
++                || previous.isConnectable != device.isConnectable || previous.isGlassesCandidate != isGlassesCandidate
++                || abs(previous.rssi - device.rssi) >= 10 {
++                devices[previousIndex] = device
++            }
+         } else {
+             devices.append(device)
+             appendLog(
+@@ -672,6 +710,10 @@ extension GlassesTransport: CBCentralManagerDelegate {
+                 detail: device.serviceData
+             )
+         }
++        if isGlassesCandidate, previous?.isGlassesCandidate != true || previous?.isConnectable != connectable {
++            let result = connectable.map { $0 ? "connectable" : "not_connectable" } ?? "unknown"
++            BFA7Diagnostics.shared.record("ble.advertisement", result: result)
++        }
+     }
+ 
+     nonisolated func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+@@ -683,7 +725,7 @@ extension GlassesTransport: CBCentralManagerDelegate {
+                 return
+             }
+             cancelConnectionTimeout()
+-            connectionState = "Подключено"
++            linkState = .connected
+             BFA7Diagnostics.shared.record("ble.connection", result: "connected")
+             appendLog("Подключено: \(peripheral.name ?? peripheral.identifier.uuidString)", kind: .connection)
+             peripheral.delegate = self
+@@ -698,7 +740,7 @@ extension GlassesTransport: CBCentralManagerDelegate {
+             guard currentPeripheral?.identifier == peripheralID else { return }
+             cancelConnectionTimeout()
+             resetGATTState(clearPeripheral: true)
+-            connectionState = "Ошибка подключения"
++            linkState = .failed
+             BFA7Diagnostics.shared.record("ble.connection", result: "error")
+             appendLog("Ошибка подключения: \(message)", kind: .error)
+         }
+@@ -711,7 +753,7 @@ extension GlassesTransport: CBCentralManagerDelegate {
+             guard currentPeripheral?.identifier == peripheralID else { return }
+             cancelConnectionTimeout()
+             resetGATTState(clearPeripheral: true)
+-            connectionState = "Отключено"
++            linkState = .disconnected
+             BFA7Diagnostics.shared.record("ble.connection", result: "disconnected")
+             appendLog("Отключено: \(message)", kind: .connection)
+         }
+diff --git a/BFA7Bridge/VoiceIO.swift b/BFA7Bridge/VoiceIO.swift
+index 15f43eed21f2637ddce5b7170b22b9c24b5547ef..6e6ec714f33e13899665c6c6257ab9186ca3ef1d 100644
+--- a/BFA7Bridge/VoiceIO.swift
++++ b/BFA7Bridge/VoiceIO.swift
+@@ -8,11 +8,28 @@ final class VoiceIO: NSObject, ObservableObject {
+     @Published private(set) var routeStatus = "Audio route not checked"
+     @Published private(set) var recordingStatus = "Recording not tested"
+     @Published private(set) var isRecording = false
++    @Published private(set) var isStartingRecording = false
+     @Published private(set) var lastRecordingURL: URL?
++    @Published private(set) var lastGlassesRecordingURL: URL?
++    @Published private(set) var glassesMicrophoneState = GlassesMicrophoneState.unchecked
+ 
+     private let synthesizer = AVSpeechSynthesizer()
+     private var recorder: AVAudioRecorder?
+     private var recordingStartedAt: Date?
++    private var recordingRequiresGlasses = false
++    private var routeObserver: AnyCancellable?
++
++    override init() {
++        super.init()
++        routeObserver = NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)
++            .receive(on: RunLoop.main)
++            .sink { [weak self] _ in self?.audioRouteChanged() }
++    }
++
++    func checkGlassesMicrophone() {
++        guard !isRecording, !isStartingRecording else { return }
++        prepareAudioSession()
++    }
+ 
+     func prepareAudioSession() {
+         do {
+@@ -25,13 +42,24 @@ final class VoiceIO: NSObject, ObservableObject {
+         } catch {
+             status = "Ошибка аудио: \(error.localizedDescription)"
+             refreshRouteStatus()
++            glassesMicrophoneState = .error
+         }
+     }
+ 
+     func refreshRouteStatus() {
+         let session = AVAudioSession.sharedInstance()
+-        BFA7Diagnostics.shared.record("audio.input", result: diagnosticPort(session.currentRoute.inputs.first?.portType))
++        let activeInput = session.currentRoute.inputs.first
++        BFA7Diagnostics.shared.record("audio.input", result: diagnosticPort(activeInput?.portType))
+         BFA7Diagnostics.shared.record("audio.output", result: diagnosticPort(session.currentRoute.outputs.first?.portType))
++        if let activeInput {
++            if isGlassesMicrophone(activeInput) {
++                glassesMicrophoneState = .active
++            } else {
++                glassesMicrophoneState = activeInput.portType == .builtInMic ? .phone : .other
++            }
++        } else {
++            glassesMicrophoneState = .unavailable
++        }
+         let inputs = session.availableInputs ?? []
+         let inputSummary = inputs.map { input in
+             "\(input.portName) [\(input.portType.rawValue)]"
+@@ -46,6 +74,19 @@ final class VoiceIO: NSObject, ObservableObject {
+         routeStatus = "inputs: \(currentInputs.isEmpty ? "none" : currentInputs); outputs: \(outputs.isEmpty ? "none" : outputs); available: \(inputSummary.isEmpty ? "none" : inputSummary)"
+     }
+ 
++    private func audioRouteChanged() {
++        guard glassesMicrophoneState != .unchecked else { return }
++        refreshRouteStatus()
++        if recordingRequiresGlasses, glassesMicrophoneState != .active {
++            stopRecording()
++            status = "Микрофон очков отключился. Запись остановлена."
++        }
++    }
++
++    private func isGlassesMicrophone(_ input: AVAudioSessionPortDescription) -> Bool {
++        input.portType == .bluetoothHFP && GagarkaGlasses.matchesName(input.portName)
++    }
++
+     private func diagnosticPort(_ port: AVAudioSession.Port?) -> String {
+         switch port {
+         case .bluetoothHFP?: return "bluetooth_hfp"
+@@ -60,10 +101,14 @@ final class VoiceIO: NSObject, ObservableObject {
+ 
+     func preferBFA7InputIfAvailable() {
+         let session = AVAudioSession.sharedInstance()
+-        guard let input = session.availableInputs?.first(where: { port in
++        let availableInputs = session.availableInputs ?? []
++        let glassesInput = availableInputs.first(where: isGlassesMicrophone)
++        // Keep the manual Voice tab compatible with older aliases and audio routes.
++        let legacyInput = availableInputs.first { port in
+             let name = port.portName.lowercased()
+             return name.contains("bfa7") || name.contains("xiaomi") || name.contains("ai glasses")
+-        }) else {
++        }
++        guard let input = glassesInput ?? legacyInput else {
+             refreshRouteStatus()
+             return
+         }
+@@ -105,19 +150,25 @@ final class VoiceIO: NSObject, ObservableObject {
+         ]).joined(separator: "\n")
+     }
+ 
+-    func startRecording() {
+-        guard !isRecording else { return }
+-        prepareAudioSession()
+-
++    func startRecording(requiresGlassesMicrophone: Bool = false) {
++        guard !isRecording, !isStartingRecording else { return }
++        isStartingRecording = true
+         AVAudioSession.sharedInstance().requestRecordPermission { [weak self] allowed in
+             Task { @MainActor in
+                 guard let self else { return }
++                defer { self.isStartingRecording = false }
+                 guard allowed else {
+                     BFA7Diagnostics.shared.record("audio.recording", result: "permission_denied")
+                     self.status = "Нет доступа к микрофону"
+                     return
+                 }
+-                self.beginRecording()
++                self.prepareAudioSession()
++                guard !requiresGlassesMicrophone || self.glassesMicrophoneState == .active else {
++                    BFA7Diagnostics.shared.record("audio.recording", result: "glasses_input_unavailable")
++                    self.status = "Запись не началась. Выбери микрофон очков и повтори проверку."
++                    return
++                }
++                self.beginRecording(requiresGlassesMicrophone: requiresGlassesMicrophone)
+             }
+         }
+     }
+@@ -130,20 +181,25 @@ final class VoiceIO: NSObject, ObservableObject {
+         let peakPower = recorder?.peakPower(forChannel: 0)
+         let url = recorder?.url
+         let startedAt = recordingStartedAt
++        let usedGlasses = recordingRequiresGlasses
+ 
+         recorder?.stop()
+         self.recorder = nil
+         recordingStartedAt = nil
++        recordingRequiresGlasses = false
+         isRecording = false
+ 
+-        updateRecordingStatus(
++        let saved = updateRecordingStatus(
+             url: url,
+             startedAt: startedAt,
+             averagePower: averagePower,
+             peakPower: peakPower
+         )
+-        status = "Запись сохранена"
+-        BFA7Diagnostics.shared.record("audio.recording", result: "saved")
++        if usedGlasses, saved {
++            lastGlassesRecordingURL = url
++        }
++        status = saved ? "Запись сохранена" : "Не удалось сохранить запись"
++        BFA7Diagnostics.shared.record("audio.recording", result: saved ? "saved" : "save_failed")
+         refreshRouteStatus()
+     }
+ 
+@@ -186,10 +242,14 @@ final class VoiceIO: NSObject, ObservableObject {
+         status = "Озвучивание остановлено"
+     }
+ 
+-    private func beginRecording() {
++    private func beginRecording(requiresGlassesMicrophone: Bool) {
+         do {
+             let directory = try recordingDirectory()
+-            let url = directory.appendingPathComponent("push-to-talk-\(Int(Date().timeIntervalSince1970)).m4a")
++            let name = "push-to-talk-\(Int(Date().timeIntervalSince1970))"
++            var url = directory.appendingPathComponent("\(name).m4a")
++            if FileManager.default.fileExists(atPath: url.path) {
++                url = directory.appendingPathComponent("\(name)-\(UUID().uuidString).m4a")
++            }
+             let settings: [String: Any] = [
+                 AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
+                 AVSampleRateKey: 44_100,
+@@ -205,6 +265,7 @@ final class VoiceIO: NSObject, ObservableObject {
+             }
+             self.recorder = recorder
+             recordingStartedAt = Date()
++            recordingRequiresGlasses = requiresGlassesMicrophone
+             lastRecordingURL = url
+             recordingStatus = "Recording active on current route"
+             isRecording = true
+@@ -218,10 +279,10 @@ final class VoiceIO: NSObject, ObservableObject {
+         }
+     }
+ 
+-    private func updateRecordingStatus(url: URL?, startedAt: Date?, averagePower: Float?, peakPower: Float?) {
++    private func updateRecordingStatus(url: URL?, startedAt: Date?, averagePower: Float?, peakPower: Float?) -> Bool {
+         guard let url else {
+             recordingStatus = "No recording URL"
+-            return
++            return false
+         }
+ 
+         let duration = startedAt.map { Date().timeIntervalSince($0) } ?? 0
+@@ -230,6 +291,7 @@ final class VoiceIO: NSObject, ObservableObject {
+         let average = averagePower.map { String(format: "%.1f dB", $0) } ?? "n/a"
+         let peak = peakPower.map { String(format: "%.1f dB", $0) } ?? "n/a"
+         recordingStatus = "file=\(url.lastPathComponent), duration=\(String(format: "%.2fs", duration)), size=\(size)B, avg=\(average), peak=\(peak)"
++        return size > 0
+     }
+ 
+     private func recordingDirectory() throws -> URL {

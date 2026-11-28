@@ -17,8 +17,10 @@ ICON_URL = (
 )
 BUNDLE_ID = "ru.atma.app"
 TEAM_ID = "GR3WB4Z646"
-DISPLAY_NAME = "АТМА - браузер"
+DISPLAY_NAME = "Гагарка"
 HOTSPOT_ENTITLEMENT = "com.apple.developer.networking.HotspotConfiguration"
+PACKAGING_DIR = Path(__file__).resolve().parent
+GAGARKA_SOURCES = ("GagarkaConnection.swift", "GagarkaHome.swift")
 
 
 def verified_bytes(path, url, expected_hash):
@@ -51,13 +53,19 @@ def configure_project(project):
     project = replace(project, "\t\t\t\tCODE_SIGNING_ALLOWED = NO;\n", "", 4)
     project = replace(project, "\t\t\t\tCODE_SIGNING_REQUIRED = NO;\n", "", 4)
 
-    for index, (name, file_type) in enumerate(
-        (("Assets.xcassets", "folder.assetcatalog"), ("PrivacyInfo.xcprivacy", "text.xml"))
-    ):
+    resources = [
+        ("Assets.xcassets", "folder.assetcatalog", "Resources"),
+        ("PrivacyInfo.xcprivacy", "text.xml", "Resources"),
+    ]
+    return add_project_files(project, resources, start=0)
+
+
+def add_project_files(project, files, start):
+    for index, (name, file_type, phase) in enumerate(files, start=start):
         build_id = f"AA00000000000000000000B{index * 2 + 1}"
         reference_id = f"AA00000000000000000000B{index * 2 + 2}"
         build_line = (
-            f"\t\t{build_id} /* {name} in Resources */ = {{isa = PBXBuildFile; "
+            f"\t\t{build_id} /* {name} in {phase} */ = {{isa = PBXBuildFile; "
             f"fileRef = {reference_id} /* {name} */; }};\n"
         )
         ref_line = (
@@ -69,16 +77,16 @@ def configure_project(project):
             project = replace(project, end, line + end)
         group_anchor = "\t\t\t\tAA0000000000000000000024 /* Info.plist */,"
         project = replace(project, group_anchor, f"\t\t\t\t{reference_id} /* {name} */,\n{group_anchor}")
-        resource_start, resource_end = (
-            project.index("/* Begin PBXResourcesBuildPhase section */"),
-            project.index("/* End PBXResourcesBuildPhase section */"),
+        phase_start, phase_end = (
+            project.index(f"/* Begin PBX{phase}BuildPhase section */"),
+            project.index(f"/* End PBX{phase}BuildPhase section */"),
         )
-        resource_phase = replace(
-            project[resource_start:resource_end],
+        build_phase = replace(
+            project[phase_start:phase_end],
             "\t\t\tfiles = (\n",
-            f"\t\t\tfiles = (\n\t\t\t\t{build_id} /* {name} in Resources */,\n",
+            f"\t\t\tfiles = (\n\t\t\t\t{build_id} /* {name} in {phase} */,\n",
         )
-        project = project[:resource_start] + resource_phase + project[resource_end:]
+        project = project[:phase_start] + build_phase + project[phase_end:]
     return project
 
 
@@ -136,8 +144,24 @@ def prepare(source_bytes, icon, output):
         scheme_path.write_bytes(scheme)
         (output / project_path).write_text(project, encoding="utf-8", newline="\n")
 
-    patch = Path(__file__).with_name("diagnostics.patch")
-    run(["git", "apply", "--whitespace=error", str(patch)], cwd=output, check=True)
+    for name in ("diagnostics.patch", "gagarka.patch"):
+        patch = (PACKAGING_DIR / name).read_bytes().replace(b"\r\n", b"\n")
+        run(["git", "-c", "core.autocrlf=false", "apply", "--whitespace=error", "-"],
+            input=patch, cwd=output, check=True)
+    plist_path = resources / "Info.plist"
+    plist = plistlib.loads(plist_path.read_bytes())
+    plist.update(CFBundleName=DISPLAY_NAME, ITSAppUsesNonExemptEncryption=False)
+    for key in plist:
+        if key.endswith("UsageDescription") and isinstance(plist[key], str):
+            plist[key] = plist[key].replace("BFA7 Bridge", DISPLAY_NAME)
+    plist_path.write_bytes(plistlib.dumps(plist))
+
+    project_file = output / project_path
+    sources = [(name, "sourcecode.swift", "Sources") for name in GAGARKA_SOURCES]
+    project = add_project_files(project_file.read_text(encoding="utf-8"), sources, start=2)
+    project_file.write_text(project, encoding="utf-8", newline="\n")
+    for name in GAGARKA_SOURCES:
+        (resources / name).write_bytes((PACKAGING_DIR / "ios" / name).read_bytes())
 
 
 if __name__ == "__main__":
@@ -151,4 +175,4 @@ if __name__ == "__main__":
         verified_bytes(args.icon, ICON_URL, ICON_SHA256),
         args.output,
     )
-    print(f"Prepared BFA7Bridge for {BUNDLE_ID} from {SOURCE_REVISION}")
+    print(f"Prepared {DISPLAY_NAME} for {BUNDLE_ID} from {SOURCE_REVISION}")

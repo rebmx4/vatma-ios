@@ -1,0 +1,165 @@
+import CoreBluetooth
+import SwiftUI
+import UIKit
+
+struct GagarkaHome: View {
+    @Environment(\.openURL) private var openURL
+    @EnvironmentObject private var glasses: GlassesTransport
+    @EnvironmentObject private var voice: VoiceIO
+    @EnvironmentObject private var diagnostics: BFA7Diagnostics
+    @State private var hasSearched = false
+
+    let showBluetoothDetails: () -> Void
+
+    private var candidates: [BFA7Device] {
+        glasses.devices.filter(\.isGlassesCandidate)
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("Подключение очков") {
+                    connection
+                }
+                Section("Микрофон") {
+                    microphone
+                }
+                Section {
+                    Button {
+                        diagnostics.record("ui.device.open_diagnostics")
+                        diagnostics.showsSettings = true
+                    } label: {
+                        Label("Онлайн-диагностика", systemImage: "waveform.path")
+                    }
+                    if diagnostics.receiver != nil {
+                        Text(diagnostics.status)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    Button(action: showBluetoothDetails) {
+                        Label("Подробности Bluetooth", systemImage: "info.circle")
+                    }
+                }
+            }
+            .navigationTitle("Гагарка")
+        }
+    }
+
+    @ViewBuilder private var connection: some View {
+        switch glasses.state {
+        case .poweredOn:
+            if glasses.linkState == .connected {
+                Label("Связь с очками установлена", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                Button("Отключить «Гагарку» от очков") {
+                    diagnostics.record("ui.device.disconnect")
+                    glasses.disconnect()
+                }
+            } else if glasses.linkState == .connecting {
+                ProgressView("Подключаюсь к очкам…")
+                Button("Отменить подключение") { glasses.disconnect() }
+            } else {
+                if glasses.isScanning {
+                    ProgressView("Ищу очки рядом…")
+                }
+                if glasses.linkState.shouldRetry {
+                    Text("Очки не ответили. Выключи Bluetooth на другом телефоне и повтори поиск.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                } else if hasSearched, !glasses.isScanning, candidates.isEmpty {
+                    Text("Очки не обнаружены. Поднеси их к iPhone и повтори поиск.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                Button {
+                    diagnostics.record(glasses.isScanning ? "ui.device.scan_stop" : "ui.device.scan_start")
+                    if glasses.isScanning {
+                        glasses.stopScan()
+                    } else {
+                        hasSearched = true
+                        glasses.startScan(limit: .seconds(15))
+                    }
+                } label: {
+                    Label(glasses.isScanning ? "Остановить поиск" : "Найти очки",
+                          systemImage: glasses.isScanning ? "stop.circle" : "magnifyingglass")
+                }
+                ForEach(candidates) { device in
+                    if device.isConnectable == false {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(device.displayName)
+                            Text("Сигнал виден. Очки сейчас не принимают BLE-соединение.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    } else {
+                        Button {
+                            diagnostics.record("ui.device.connect")
+                            glasses.connect(device)
+                        } label: {
+                            Label("Подключить \(device.displayName)", systemImage: "eyeglasses")
+                        }
+                    }
+                }
+            }
+        case .unauthorized:
+            Text("Разреши «Гагарке» доступ к Bluetooth в настройках iPhone.")
+                .foregroundStyle(.secondary)
+            Button("Открыть настройки приложения") {
+                if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+            }
+        case .poweredOff:
+            Text("Включи Bluetooth в настройках iPhone.")
+                .foregroundStyle(.secondary)
+        default:
+            Text("Bluetooth пока недоступен.")
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder private var microphone: some View {
+        let microphone = voice.glassesMicrophoneState
+        Label(microphone.title, systemImage: microphone == .active ? "checkmark.circle.fill" : "mic")
+            .foregroundStyle(microphone == .active ? .green : Color.primary)
+        if microphone != .active {
+            Text("Для звука выбери Xiaomi AI Glasses в «Настройки → Bluetooth» и вернись сюда.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+        Button {
+            diagnostics.record("ui.ask.check_route")
+            voice.checkGlassesMicrophone()
+        } label: {
+            Label("Проверить микрофон", systemImage: "waveform")
+        }
+        .disabled(voice.isRecording || voice.isStartingRecording)
+
+        if voice.isStartingRecording {
+            ProgressView("Запускаю запись…")
+        } else if voice.isRecording {
+            Button {
+                diagnostics.record("ui.ask.stop_recording")
+                voice.stopRecording()
+            } label: {
+                Label("Остановить запись", systemImage: "stop.circle.fill")
+            }
+            .tint(.red)
+        } else if microphone == .active {
+            Button {
+                diagnostics.record("ui.ask.start_recording")
+                voice.startRecording(requiresGlassesMicrophone: true)
+            } label: {
+                Label("Записать пробу", systemImage: "record.circle")
+            }
+        }
+        if voice.status != "Ожидание", voice.status != "Аудио готово" {
+            Text(voice.status)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+        if let recording = voice.lastGlassesRecordingURL, !voice.isRecording {
+            ShareLink(item: recording) {
+                Label("Поделиться пробной записью", systemImage: "square.and.arrow.up")
+            }
+        }
+    }
+}
