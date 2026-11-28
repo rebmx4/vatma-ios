@@ -1,0 +1,76 @@
+{
+  "name": "Xiaomi AI Glasses for ATMA TestFlight",
+  "on": {
+    "push": {
+      "branches": [
+        "test/bfa7bridge-atma-20261128"
+      ]
+    }
+  },
+  "permissions": {
+    "contents": "read"
+  },
+  "concurrency": {
+    "group": "atma-testflight-6774934498",
+    "cancel-in-progress": false
+  },
+  "jobs": {
+    "ios": {
+      "if": "github.repository == 'rebmx4/vatma-ios'",
+      "runs-on": "macos-26",
+      "timeout-minutes": 38,
+      "steps": [
+        {
+          "name": "Check out the TestFlight build scripts",
+          "uses": "actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683",
+          "with": {
+            "persist-credentials": false
+          }
+        },
+        {
+          "name": "Set up Python",
+          "uses": "actions/setup-python@ece7cb06caefa5fff74198d8649806c61a1",
+          "with": {
+            "python-version": "3.12"
+          }
+        },
+        {
+          "name": "Prepare and verify the iOS project",
+          "run": "python3 -B prepare.py \"$RUNNER_TEMP/BFA7Bridge\"\nxcodebuild -version\napp=\"$RUNNER_TEMP/BFA7Bridge/BFA7Bridge\"\nplutil -lint \"$app/Info.plist\" \"$app/BFA7Bridge.entitlements\" \"$app/PrivacyInfo.xcprivacy\"\nxcodebuild -list -project \"$RUNNER_TEMP/BFA7Bridge/BFA7Bridge.xcodeproj\""
+        },
+        {
+          "name": "Install the pinned signing tools",
+          "run": "python3 -m venv \"$RUNNER_TEMP/bfa7-venv\"\n\"$RUNNER_TEMP/bfa7-venv/bin/pip\" install --disable-pip-version-check codemagic-cli-tools==0.70.0\nprintf \"%s\\n\" \"$RUNNER_TEMP/bfa7-venv/bin\" >> \"$GITHUB_PATH\""
+        },
+        {
+          "name": "Check the app record and select the next build number",
+          "env": {
+            "APP_STORE_CONNECT_KEY_IDENTIFIER": "${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}",
+            "APP_STORE_CONNECT_ISSUER_ID": "${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}",
+            "APP_STORE_CONNECT_PRIVATE_KEY": "${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}"
+          },
+          "run": "python3 -B store.py preflight \"$RUNNER_TEMP/bfa7-testflight-version\""
+        },
+        {
+          "name": "Sign, validate and upload for internal TestFlight",
+          "env": {
+            "APP_STORE_CONNECT_KEY_IDENTIFIER": "${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}",
+            "APP_STORE_CONNECT_ISSUER_ID": "${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}",
+            "APP_STORE_CONNECT_PRIVATE_KEY": "${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}",
+            "CERT_KEY_B64": "${{ secrets.CERT_KEY_B64 }}"
+          },
+          "run": "bash upload.sh"
+        },
+        {
+          "name": "Verify Apple processing and internal audience",
+          "env": {
+            "APP_STORE_CONNECT_KEY_IDENTIFIER": "${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}",
+            "APP_STORE_CONNECT_ISSUER_ID": "${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}",
+            "APP_STORE_CONNECT_PRIVATE_KEY": "${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}"
+          },
+          "run": "python3 -B store.py verify \"$RUNNER_TEMP/bfa7-testflight-version\""
+        }
+      ]
+    }
+  }
+}
