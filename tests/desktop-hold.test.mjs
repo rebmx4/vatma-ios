@@ -8,7 +8,7 @@ function tileFixture({editing=true,app={id:'custom-image',name:'Saved website',t
  class Element{constructor(){this.dataset={};this.events=new Map();this.children=[];this.style={setProperty(){}};this.classList={toggle(){}};}setAttribute(){}addEventListener(name,handler){this.events.set(name,handler);}append(...children){this.children.push(...children);}}
  const opened=[];
  const page={Element,document:{events:new Map(),addEventListener(name,handler){this.events.set(name,handler);},createElement:()=>new Element(),body:{setPointerCapture(){}}},gesture:null,editing,suppressClickUntil:0,DESKTOP_HOLD_MS:Number(source.match(/DESKTOP_HOLD_MS\s*=\s*(\d+)/)[1]),
-  $:()=>({scrollLeft:0}),isFolder:()=>false,usesTranslatedShortcutLabel:()=>false,appLabel:app=>app.name,brand:()=>'',paintShortcutIcon(){},icon:()=>'',setTimeout:()=>1,navigator:{},shortcutMessageCount:()=>0,messageCounts:{},
+  $:()=>({scrollLeft:0,toggleAttribute(){}}),isFolder:()=>false,usesTranslatedShortcutLabel:()=>false,appLabel:app=>app.name,brand:()=>'',paintShortcutIcon(){},icon:()=>'',setTimeout:()=>1,navigator:{},shortcutMessageCount:()=>0,messageCounts:{},
   poolFor:()=>[app],findEntry:(apps,id)=>({entry:apps.find(app=>app.id===id)}),activate:app=>opened.push(app.id),
   clearTimeout(){},clearHover(){},removeEntry(){},updatePool(){},freezeSlots(){},gridMetrics:()=>({columns:4}),reducedMotion:{matches:true}};
  vm.createContext(page);
@@ -48,6 +48,24 @@ test('holding, cancelling, or moving away does not launch a shortcut',async()=>{
  f.page.suppressClickUntil=0;
  press();await f.page.endGesture(f.event('.app-tile'),true);
  press();await f.page.endGesture({...f.event(),clientX:40});
+ assert.deepEqual(f.opened,[]);
+});
+test('folder icon holds menu for a second and begin editing at one and a half seconds even if timers are late',async()=>{
+ const f=tileFixture({editing:false,app:{id:'custom-image',url:'https://example.com',name:'Saved website'}});
+ const shown=[];
+ f.page.showShortcutMenu=(app,press)=>shown.push([app.id,press.parentId]);
+ f.page.closeShortcutMenu=()=>shown.push('closed');
+ f.page.setEditing=value=>{f.page.editing=value;};
+ const down={...f.event('.app-tile'),pointerType:'touch',timeStamp:100};
+ f.page.beginGesture(down,{id:'custom-image',url:'https://example.com'},'folder');
+ await f.page.endGesture({...down,clientX:29,timeStamp:1100});
+ assert.deepEqual(shown,[['custom-image','folder']]);
+ assert.equal(f.page.editing,false);
+ f.page.beginGesture(down,{id:'custom-image',url:'https://example.com'},'folder');
+ f.page.showHeldShortcutMenu(f.page.gesture);
+ await f.page.endGesture({...down,clientX:29,timeStamp:1600});
+ assert.deepEqual(shown,[['custom-image','folder'],['custom-image','folder'],'closed']);
+ assert.equal(f.page.editing,true);
  assert.deepEqual(f.opened,[]);
 });
 test('a completed drop removes the dragged artwork before rendering its new slot',async()=>{

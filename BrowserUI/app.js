@@ -117,6 +117,7 @@ let pendingPanelRequest=null;
 const DESKTOP_HOLD_MS = 1000;
 const ICON_EDIT_HOLD_MS = 1500;
 let openFolderId = null, gesture = null, suppressClickUntil = 0;
+let folderAnimation=null, editorFolder=null;
 let desktopPage=0, publicPages=1;
 let renderedDesktopViewport;
 const ALIGNMENT_SNAPSHOT_KEY='atma-preview-alignment-origin';
@@ -957,23 +958,31 @@ $('apps').addEventListener('pointerup',event=>{
 });
 function beginGesture(event, app, parentId,scope='public') {
   if (event.button !== 0 || gesture) return;
-  const current = gesture = { id: app.id, parentId, scope, pointerId: event.pointerId, pointerType:event.pointerType, x:event.clientX, y:event.clientY, wasEditing:editing, active:false, scrollStart:$('apps').scrollLeft, onTile:Boolean(event.target.closest('.app-tile')), fromDock:Boolean(event.target.closest('.desktop-dock')) };
+  const viewport=$(parentId?'folder-pages':'apps');
+  const current = gesture = { id: app.id, parentId, scope, pointerId: event.pointerId, pointerType:event.pointerType, x:event.clientX, y:event.clientY, wasEditing:editing, active:false, viewport, scrollStart:viewport.scrollLeft, onTile:Boolean(event.target.closest('.app-tile')), fromDock:Boolean(event.target.closest('.desktop-dock')) };
+  current.startedAt=event.timeStamp;
+  current.holdSlop=event.pointerType==='touch'?13:7;
   if (editing) { event.preventDefault(); capturePointer(current); setDesktopGrab(current,true); }
   if(!editing&&app.url&&app.type!=='system'&&!isFolder(app)){
-    current.menuStartedAt=event.timeStamp;
-    current.menuTimer=setTimeout(()=>{
-      if(gesture!==current||current.swipe)return;
-      current.held=true;current.menuShown=true;capturePointer(current);
-      showShortcutMenu(app,current);
-    },DESKTOP_HOLD_MS);
+    current.canShowMenu=true;
+    current.menuTimer=setTimeout(()=>showHeldShortcutMenu(current),DESKTOP_HOLD_MS);
   }
-  current.hold = setTimeout(() => {
-    if (gesture !== current) return;
-    if(current.menuShown){closeShortcutMenu();current.menuShown=false;}
-    current.held = true; capturePointer(current); setEditing(true);
-    setDesktopGrab(current,true);
-    navigator.vibrate?.(12);
-  }, editing?DESKTOP_HOLD_MS:ICON_EDIT_HOLD_MS);
+  current.hold = setTimeout(()=>startHeldEditing(current),editing?DESKTOP_HOLD_MS:ICON_EDIT_HOLD_MS);
+}
+function showHeldShortcutMenu(current) {
+  if(gesture!==current||current.swipe||current.active||current.menuShown)return;
+  const entry=findEntry(poolFor(current.scope),current.id)?.entry;
+  if(!entry)return;
+  if(!current.wasEditing&&editing)setEditing(false);
+  current.held=true;current.menuShown=true;capturePointer(current);
+  showShortcutMenu(entry,current);
+}
+function startHeldEditing(current) {
+  if(gesture!==current||current.swipe||current.active||current.editHoldStarted)return;
+  if(current.menuShown){closeShortcutMenu();current.menuShown=false;}
+  current.held=true;current.editHoldStarted=true;capturePointer(current);setEditing(true);
+  setDesktopGrab(current,true);
+  navigator.vibrate?.(12);
 }
 function capturePointer(current) { try { document.body.setPointerCapture(current.pointerId); } catch {} }
 function setDesktopGrab(current,grabbed) {
@@ -1099,13 +1108,16 @@ document.addEventListener('pointermove', event => {
   if(event.pointerId===current.pageSwipe?.pointerId){swipeDesktopDragPage(current,event);return;}
   if(event.pointerId!==current.pointerId)return;
   const distance = Math.hypot(event.clientX-current.x, event.clientY-current.y);
-  if(current.swipe){event.preventDefault();$('apps').scrollLeft=current.scrollStart-(event.clientX-current.x);return;}
-  if (!current.active && distance > 7) {
+  if(current.swipe){event.preventDefault();current.viewport.scrollLeft=current.scrollStart-(event.clientX-current.x);return;}
+  if (!current.active && distance > current.holdSlop) {
     if (!editing) {
       clearTimeout(current.hold);clearTimeout(current.menuTimer);
       if(current.menuShown){closeShortcutMenu();gesture=null;suppressReleaseClick=true;return;}
-      if(!panel&&!current.fromDock&&Math.abs(event.clientX-current.x)>Math.abs(event.clientY-current.y)){current.swipe=true;capturePointer(current);event.preventDefault();}
-      else gesture=null;
+      const canSwipe=panel==='folder'?Boolean(current.parentId):!panel&&!current.fromDock;
+      if(canSwipe&&Math.abs(event.clientX-current.x)>Math.abs(event.clientY-current.y)){
+        current.swipe=true;capturePointer(current);event.preventDefault();
+        if(current.parentId)current.viewport.setAttribute('data-icon-swipe','');
+      }else gesture=null;
       return;
     }
     if(!startDesktopDrag(current))return;
@@ -1223,20 +1235,14 @@ async function endGesture(event, cancelled = false) {
   }
   if(event.pointerId!==current.pointerId)return;
   clearTimeout(current.menuTimer);
-  const heldFor=event.timeStamp-current.menuStartedAt;
-  if(!cancelled&&!current.active&&!current.swipe&&!current.menuShown&&heldFor>=DESKTOP_HOLD_MS&&heldFor<ICON_EDIT_HOLD_MS&&Math.hypot(event.clientX-current.x,event.clientY-current.y)<=7){
-    // WebKit can deliver finger-up after a busy frame has already run the edit timer.
-    const entry=findEntry(poolFor(current.scope),current.id)?.entry;
-    if(entry){
-      if(editing)setEditing(false);
-      current.held=true;current.menuShown=true;
-      showShortcutMenu(entry,current);
-    }
+  const heldFor=event.timeStamp-current.startedAt;
+  if(!cancelled&&!current.active&&!current.swipe&&Math.hypot(event.clientX-current.x,event.clientY-current.y)<=current.holdSlop){
+    // Use the actual touch duration when WebKit delivers a delayed timer or pointer-up.
+    if(heldFor>=(current.wasEditing?DESKTOP_HOLD_MS:ICON_EDIT_HOLD_MS))startHeldEditing(current);
+    else if(current.canShowMenu&&heldFor>=DESKTOP_HOLD_MS)showHeldShortcutMenu(current);
   }
-  if(current.menuShown){
-    if(cancelled)closeShortcutMenu();
-    suppressReleaseClick=true;
-  }
+  if(current.menuShown&&cancelled)closeShortcutMenu();
+  if(current.held)suppressReleaseClick=true;
   clearTimeout(current.hold);clearTimeout(current.pageTimer);clearTimeout(current.pageSettleTimer);
   setDesktopGrab(current,false);
   if(!cancelled&&Number.isInteger(current.destinationPage)){
@@ -1252,7 +1258,19 @@ async function endGesture(event, cancelled = false) {
   const joined=from&&combine&&current.folderDropTile?{id:targetId,rect:current.folderDropTile.querySelector('.app-tile').getBoundingClientRect()}:null;
   clearHover();
   try { document.body.releasePointerCapture(current.pointerId); } catch {}
-  if(current.swipe){gesture=null;suppressClickUntil=Date.now()+350;showDesktopPage(Math.round($('apps').scrollLeft/$('apps').clientWidth));return;}
+  if(current.swipe){
+    gesture=null;suppressClickUntil=Date.now()+350;
+    const {viewport}=current,width=viewport.clientWidth;
+    const start=Math.round(current.scrollStart/width);
+    const target=Math.round(viewport.scrollLeft/width);
+    if(current.parentId){
+      const distance=event.clientX-current.x;
+      const page=cancelled?start:target===start&&Math.abs(distance)>=35?start-Math.sign(distance):target;
+      viewport.removeAttribute('data-icon-swipe');
+      viewport.scrollTo({left:page*width,behavior:reducedMotion.matches?'instant':'smooth'});
+    }else showDesktopPage(target);
+    return;
+  }
   if (current.active) {
     let result={changed:false};
     if(!cancelled) {
@@ -1281,7 +1299,7 @@ async function endGesture(event, cancelled = false) {
   } else {
     gesture=null;
     const shortTap = current.onTile && Date.now() >= suppressClickUntil
-      && Math.hypot(event.clientX-current.x, event.clientY-current.y)<=7;
+      && Math.hypot(event.clientX-current.x, event.clientY-current.y)<=current.holdSlop;
     if (current.held || current.wasEditing) suppressClickUntil=Date.now()+350;
     if (!cancelled && !current.held && (current.wasEditing || shortTap)) {
       const app=findEntry(poolFor(current.scope),current.id)?.entry;
@@ -1313,12 +1331,16 @@ function animateFolder(opening) {
   if (!origin || reducedMotion.matches) return Promise.resolve();
   const collapsed={ transform:`translate(${origin.x+origin.width/2-rect.x-rect.width/2}px,${origin.y+origin.height/2-rect.y-rect.height/2}px) scale(.16)`,opacity:.05 };
   const expanded={ transform:'translate(0,0) scale(1)',opacity:1 };
-  return sheet.animate(opening?[collapsed,expanded]:[expanded,collapsed],{duration:opening?360:230,easing:'cubic-bezier(.2,.8,.2,1)'}).finished.catch(()=>{});
+  folderAnimation?.cancel();
+  const animation=folderAnimation=sheet.animate(opening?[collapsed,expanded]:[expanded,collapsed],{duration:opening?360:230,easing:'cubic-bezier(.2,.8,.2,1)'});
+  return animation.finished.catch(()=>{}).finally(()=>{if(folderAnimation===animation)folderAnimation=null;});
 }
 function syncFolderEditing() {
   if(panel!=='folder'||!$('folder-name'))return;
-  $('folder-name').readOnly=!editing;
-  $('folder-done').textContent=editing?'Готово':'Изменить';
+  const button=$('folder-action'),label=localization.t(editing?'Готово':'Добавить ярлык');
+  button.setAttribute('aria-label',label);
+  button.title=label;
+  button.innerHTML=icon(editing?'check':'plus');
   $('sheet-content').querySelector('.folder-hint').textContent=editing
     ?'Чтобы вынести приложение, перетащите его за край папки'
     :'Удерживайте иконку, чтобы переместить её';
@@ -1329,7 +1351,7 @@ function renderFolder() {
   const previous=positions($('sheet-content'));
   const page = Math.round((document.querySelector('.folder-pages')?.scrollLeft||0)/(document.querySelector('.folder-pages')?.clientWidth||1));
   $('sheet-title').textContent=folder.name;
-  $('sheet-content').innerHTML=`<div class="folder-heading"><input id="folder-name" aria-label="Название папки" maxlength="32" value="${escape(folder.name)}"><button id="folder-done"></button></div><div class="folder-card"><div class="folder-pages" id="folder-pages"></div><div class="folder-dots" id="folder-dots"></div></div><p class="folder-hint"></p>`;
+  $('sheet-content').innerHTML=`<div class="folder-heading"><input id="folder-name" aria-label="Название папки" maxlength="32" enterkeyhint="done" value="${escape(folder.name)}"><button id="folder-action" type="button"></button></div><div class="folder-card"><div class="folder-pages" id="folder-pages"></div><div class="folder-dots" id="folder-dots"></div></div><p class="folder-hint"></p>`;
   syncFolderEditing();
   for(let start=0;start<folder.children.length;start+=FOLDER_PAGE_SIZE){
     const grid=document.createElement('div'); grid.className='folder-page';
@@ -1340,9 +1362,28 @@ function renderFolder() {
   }
   const updateDots=()=>{const index=Math.round($('folder-pages').scrollLeft/$('folder-pages').clientWidth);[...$('folder-dots').children].forEach((dot,i)=>dot.classList.toggle('active',i===index));};
   $('folder-pages').scrollLeft=page*$('folder-pages').clientWidth; updateDots(); $('folder-pages').addEventListener('scroll',updateDots);
-  $('folder-done').addEventListener('click',()=>setEditing(!editing));
-  $('folder-name').addEventListener('change',event=>{folder.name=event.target.value.trim()||localization.t('Папка');saveApps(folderScope,{layoutChanged:false});});
-  $('folder-name').addEventListener('keydown',event=>{if(event.key==='Enter')event.currentTarget.blur();});
+  $('folder-action').addEventListener('click',()=>editing?setEditing(false):openAddShortcut());
+  const name=$('folder-name'),scope=folderScope;
+  name.addEventListener('focus',()=>name.select());
+  name.addEventListener('change',async()=>{
+    const current=findEntry(poolFor(scope),folder.id)?.entry;
+    if(!isFolder(current))return;
+    const oldName=current.name,nextName=name.value.trim()||oldName;
+    name.value=nextName;
+    if(nextName===oldName)return;
+    current.name=nextName;
+    try{
+      await saveApps(scope,{render:false,layoutChanged:false});
+      renderApps();
+    }catch(error){
+      if(current.name===nextName)current.name=oldName;
+      if(name.value===nextName)name.value=oldName;
+      reportError(error.message);
+    }
+  });
+  name.addEventListener('keydown',event=>{
+    if(event.key==='Enter'&&!event.isComposing){event.preventDefault();name.blur();}
+  });
   animatePositions($('sheet-content'),previous);
 }
 async function launch(url,scope='public',options={}) {
@@ -1357,6 +1398,15 @@ async function launchShortcut(app,scope='public') {
   try { await action('shortcut/open',{url:app.url,shortcutId:`${scope}:${app.id}`});$('address').blur(); } catch {}
 }
 async function setPanel(name, options = {}) {
+  let returnPage;
+  if((panel==='edit'||panel==='add')&&name!==panel){
+    if(!name&&options.restoreFolder!==false&&editorFolder&&isFolder(findEntry(poolFor(editorFolder.scope),editorFolder.id)?.entry)){
+      ({id:openFolderId,scope:folderScope,page:returnPage}=editorFolder);
+      name='folder';
+    }
+    editorFolder=null;
+  }
+  if(panel==='folder'&&name!=='folder')$('folder-name')?.blur();
   if(panel==='folder'&&!name&&options.dragOut&&!reducedMotion.matches){
     const overlay=$('overlay'),closing=animateFolder(false);
     panel=null;openFolderId=null;
@@ -1367,12 +1417,19 @@ async function setPanel(name, options = {}) {
     try { await action('panel', { panel:null }); } catch {}
     return;
   }
-  if (panel==='folder' && name!=='folder' && !options.immediate && !options.dragOut) await animateFolder(false);
+  if (panel==='folder' && name!=='folder') {
+    if(options.immediate||options.dragOut)folderAnimation?.cancel();
+    else await animateFolder(false);
+  }
   if(options.dragOut)openFolderId=null;
   if(panel==='pin'&&name!=='pin'){pinEpoch++;pinDigits='';firstPin=null;pinBusy=false;if(!options.keepVaultAction){pendingVaultMove=null;pendingVaultAdd=false;pendingVaultSite=null;}}
   const request={};
   pendingPanelRequest=request;
   panel = name; renderPanel();
+  if(returnPage!==undefined){
+    const pages=$('folder-pages');
+    if(pages)pages.scrollLeft=returnPage*pages.clientWidth;
+  }
   options.onRendered?.();
   try { await action('panel', { panel: name }); } catch {}
   finally {
@@ -1406,7 +1463,7 @@ function renderPanel() {
   if(panel==='desktop-menu')$('sheet-title').textContent='Меню браузера';
   if(panel==='media')$('sheet-title').textContent='Медиаплеер';
   if(panel==='pin')renderPIN();
-  else if (panel === 'folder') { renderFolder(); if(!wasFolder) requestAnimationFrame(()=>animateFolder(true)); }
+  else if (panel === 'folder') { renderFolder(); if(!wasFolder) requestAnimationFrame(()=>{if(panel==='folder')animateFolder(true);}); }
   else if (panel === 'settings') renderSettings();
   else if (panel === 'desktop-menu') renderDesktopMenu();
   else if(panel==='privacy'||panel==='support')renderLegalInfo($('sheet-content'),{kind:panel,language:localization.language,onOpen:async url=>{try{await action('tabs/new');await action('open',{url,webApp:false});}catch{reportError('Не удалось открыть страницу');}}});
@@ -1732,17 +1789,24 @@ $('wallpaper-file').addEventListener('change', async event => {
   } catch { reportError('Не удалось сохранить обои'); }
 });
 function openAddShortcut() {
-  editorScope=shortcutDestination();
+  if(panel==='folder'){
+    const target=findEntry(poolFor(folderScope),openFolderId)?.entry;
+    if(!isFolder(target))return;
+    if(target.children.length>=MAX_FOLDER_SHORTCUTS)return reportError('В папке уже 45 ярлыков');
+    editorFolder=folderEditorDestination();
+  }else editorFolder=null;
+  editorScope=editorFolder?.scope||shortcutDestination();
   if(editorScope==='private'&&!vaultKey){
     pendingVaultAdd=true;
     return requestVault();
   }
-  return setPanel('add');
+  return setPanel('add',{immediate:Boolean(editorFolder)});
 }
 function renderAppForm(app,field) {
   const editorPanel=panel,version=++appEditorVersion;
   const scope=editorScope,key=vaultKey;
-  const submitLabel=app?(field==='icon'?'Установить':'Сохранить'):scope==='private'?'Добавить на приватный стол':'Добавить на рабочий стол';
+  const destination=editorFolder;
+  const submitLabel=app?(field==='icon'?'Установить':'Сохранить'):destination?'Добавить ярлык':scope==='private'?'Добавить на приватный стол':'Добавить на рабочий стол';
   const selectedIcon=normalizeShortcutIconStyle(app?.iconStyle);
   const initialPhoto=shortcutPhotoSource(app?.iconPhoto);
   const siteArtwork=brand({...app,id:app?.id||'site-preview',name:app?.name||'Сайт',iconStyle:'site'},true);
@@ -1818,6 +1882,13 @@ function renderAppForm(app,field) {
         const found=findEntry(pool,app.id);
         if(found)found.list.splice(found.index,1,{...entry,slots:app.slots});
         await saveApps(scope,{layoutChanged:false});
+      }else if(destination){
+        const target=findEntry(pool,destination.id)?.entry;
+        if(!isFolder(target)||target.children.length>=MAX_FOLDER_SHORTCUTS)throw new Error(localization.t('Не удалось добавить ярлык в папку'));
+        target.children.push(entry);
+        try{await saveApps(scope,{layoutChanged:false});}
+        catch(error){target.children=target.children.filter(child=>child.id!==entry.id);renderApps();throw error;}
+        destination.page=Math.floor((target.children.length-1)/FOLDER_PAGE_SIZE);
       }else await updatePool(scope,[...pool,entry]);
       if(panel===editorPanel&&version===appEditorVersion)await setPanel(null);
     }catch(error){reportError(error.message);}finally{if(submit){submit.disabled=false;submit.textContent=submitLabel;}}
@@ -1844,7 +1915,7 @@ function renderAppForm(app,field) {
         if(!vaultKey||vaultKey!==key)return;
         await updatePool('public',[...apps,detachFromLayout(app)]);
         await updatePool('private',removeEntry(vaultApps,app.id));
-        await setPanel(null);
+        await setPanel(null,{restoreFolder:false});
         showDesktopPage(0);
       }else{
         pendingVaultMove=app.id;
@@ -1857,10 +1928,16 @@ function renderAppForm(app,field) {
   moveButton.addEventListener('pointercancel',()=>{pressedMove=false;});
   $('sheet-content').append(moveButton);
 }
+function folderEditorDestination(){
+  if(panel!=='folder')return null;
+  const pages=$('folder-pages');
+  return {id:openFolderId,scope:folderScope,page:Math.round((pages?.scrollLeft||0)/(pages?.clientWidth||1))};
+}
 async function openAppEditor(app,scope='public',field) {
   editorScope=scope;
+  editorFolder=folderEditorDestination();
   // Focus the rename field during the user's tap so iOS can present the keyboard.
-  await setPanel('edit',{onRendered:()=>{
+  await setPanel('edit',{immediate:Boolean(editorFolder),onRendered:()=>{
     if(scope!=='private'||vaultKey)renderAppForm(app,field);
   }});
 }

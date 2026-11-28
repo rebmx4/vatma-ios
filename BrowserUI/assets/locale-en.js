@@ -79,6 +79,8 @@ export default {
  'Код нельзя восстановить. Код закрывает страницу с ярлыками. Входы на сайты остаются в браузере.':'The code cannot be recovered. It locks the page of shortcuts. Website sessions remain in the browser.',
  'Закрытая страница заблокирована':'Private page locked','Не удалось сохранить закрытую страницу':'Could not save private page','Заблокировать закрытую страницу':'Lock private page',
  'Название папки':'Folder name','Папка':'Folder','Чтобы вынести приложение, перетащите его за край папки':'Drag an app outside the folder to move it out',
+  "Добавить ярлык": "Add shortcut",
+  "Не удалось добавить ярлык в папку": "Couldn't add the shortcut to the folder",
  'Удерживайте иконку, чтобы переместить её':'Touch and hold an icon to move it','Вернуть на обычную страницу':'Move to public page','Перенести на закрытую страницу':'Move to private page',
  'Страницы рабочего стола':'Home pages','Выбрать страницу':'Choose page','Выбрать устройство':'Choose device','Предыдущая модель':'Previous model','Следующая модель':'Next model',
  'Закреплённые сайты':'Pinned sites','Быстрый доступ':'Quick access','Закрыть поиск':'Close search','Развернуть':'Show more','Свернуть':'Show less',

@@ -151,6 +151,8 @@ export default {
   "Не удалось сохранить закрытую страницу": "Private Seite konnte nicht gespeichert werden",
   "Заблокировать закрытую страницу": "Private Seite sperren",
   "Название папки": "Ordnername",
+  "Добавить ярлык": "Verknüpfung hinzufügen",
+  "Не удалось добавить ярлык в папку": "Die Verknüpfung konnte nicht zum Ordner hinzugefügt werden",
   "Папка": "Ordner",
   "Чтобы вынести приложение, перетащите его за край папки": "Ziehe eine App über den Ordnerrand hinaus, um sie herauszunehmen",
   "Удерживайте иконку, чтобы переместить её": "Halte ein Symbol gedrückt, um es zu verschieben",

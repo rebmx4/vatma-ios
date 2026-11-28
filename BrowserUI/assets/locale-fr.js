@@ -151,6 +151,8 @@ export default {
   "Не удалось сохранить закрытую страницу": "Impossible d’enregistrer la page privée",
   "Заблокировать закрытую страницу": "Verrouiller la page privée",
   "Название папки": "Nom du dossier",
+  "Добавить ярлык": "Ajouter un raccourci",
+  "Не удалось добавить ярлык в папку": "Impossible d’ajouter le raccourci au dossier",
   "Папка": "Dossier",
   "Чтобы вынести приложение, перетащите его за край папки": "Pour sortir une application, faites-la glisser hors du dossier",
   "Удерживайте иконку, чтобы переместить её": "Maintenez une icône enfoncée pour la déplacer",

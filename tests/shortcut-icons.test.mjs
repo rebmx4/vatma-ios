@@ -13,6 +13,7 @@ function setup(){
  const element=id=>{if(!elements.has(id))elements.set(id,{innerHTML:'',hidden:false,disabled:false,value:'',append(){},addEventListener(type,handler){this[type]=handler;},querySelector:element,classList:{toggle(){}},elements:{namedItem:name=>element(name)}});return elements.get(id);};
  const context={...shortcutArtwork,...messageBadges,bundledShortcutArtwork,appEditorVersion:0,panel:'edit',URL,crypto:{randomUUID:()=> 'icon-test'},Date,FormData:class{constructor(form){this.values=form;}get(key){return this.values[key];}},$ :element,escape:String,state:{mode:'browse',profileId:'iphone-13-pro-max'},editorScope:'public',vaultKey:null,pinSiteBusy:false,apps,updateQuickAdd(){},normalizedSiteUrl: url=>new URL(url).href,savedSite:()=>false,freezeSlots:value=>value,poolFor:()=>apps,findEntry:(pool,id)=>{const index=pool.findIndex(app=>app.id===id);return index<0?null:{list:pool,index,entry:pool[index]};},resolveShortcutIcon:async site=>{effects.push(['icon',site.url]);return 'data:image/png;base64,site-icon';},api:async()=>({url:'https://example.com/account',profileId:'iphone-13-pro-max',title:'Example',iconUrl:''}),saveApps:async()=>effects.push(['save',context.apps[0]?.iconUrl]),settingButton:()=>({addEventListener(){}}),setPanel:async name=>effects.push(['panel',name]),reportError:message=>effects.push(['error',message])};
  const vaultApps=[];
+ context.editorFolder=null;
  context.shortcutPhotoSource=shortcutPhotoSource;
  context.localization={t:value=>value};
  context.icon=()=>'<svg></svg>';

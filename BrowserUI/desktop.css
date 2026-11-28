@@ -502,6 +502,24 @@ body[data-wallpaper=solid] .desktop-controls {
 .drag-ghost .app-tile { box-shadow: none; }
 .folder-drag-exit { pointer-events: none; }
 .folder-drag-exit .scrim { opacity: 0; transition: opacity 220ms ease-out; }
+.folder-page .app-item { -webkit-touch-callout: none; touch-action: none; }
+.folder-pages[data-icon-swipe] { scroll-snap-type: none; }
+.folder-heading #folder-name { -webkit-user-select: text; user-select: text; }
+.folder-heading #folder-action {
+  display: grid;
+  place-items: center;
+  flex: 0 0 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--appearance-control);
+  color: var(--ink);
+}
+.folder-heading #folder-action svg { width: 19px; height: 19px; }
+.folder-overlay:has(#folder-name:focus) .sheet {
+  max-height: calc(100% - 16px);
+  overflow: auto;
+}
 
 .desktop-dock::before {
   content: '';

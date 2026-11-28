@@ -145,6 +145,10 @@ body[data-theme] .overlay[data-panel=private-device] .sheet { max-width:400px; m
 body[data-theme] .overlay:not(.pin-overlay):not(.folder-overlay):not(.tabs-overlay) .scrim {
   background:#0004; -webkit-backdrop-filter:blur(8px); backdrop-filter:blur(8px);
 }
+body[data-theme] .overlay:is([data-panel=edit],[data-panel=add]) .sheet {
+  animation: none;
+  background: color-mix(in srgb, var(--chrome-sheet) 70%, var(--chrome-base));
+}
 body[data-theme] .overlay[data-panel=private-device] .sheet { width:calc(100% - 24px) }
 body[data-theme] .overlay[data-panel=private-device] .sheet-header h1 { font-size:calc(17px * var(--text-scale,1)) }
 body[data-theme] .overlay[data-panel=desktop-menu] .sheet {

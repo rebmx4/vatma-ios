@@ -151,6 +151,8 @@ export default {
   "Не удалось сохранить закрытую страницу": "Não foi possível salvar a página privada",
   "Заблокировать закрытую страницу": "Bloquear página privada",
   "Название папки": "Nome da pasta",
+  "Добавить ярлык": "Adicionar atalho",
+  "Не удалось добавить ярлык в папку": "Não foi possível adicionar o atalho à pasta",
   "Папка": "Pasta",
   "Чтобы вынести приложение, перетащите его за край папки": "Arraste um aplicativo para fora da pasta para removê-lo dela",
   "Удерживайте иконку, чтобы переместить её": "Toque e segure um ícone para movê-lo",
