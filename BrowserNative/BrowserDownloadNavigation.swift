@@ -10,18 +10,11 @@ extension BrowserController {
             ["application/msword", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"].contains(mime)
     }
 
-    func configureDocumentDownload() {
-        documentDownload.isHidden = true
-        documentDownload.layer.cornerRadius = 25
-        documentDownload.layer.cornerCurve = .continuous
-        documentDownload.layer.borderColor = UIColor.white.withAlphaComponent(0.28).cgColor
-        documentDownload.layer.borderWidth = 0.6
-        documentDownload.clipsToBounds = true
-        documentDownloadButton.frame = CGRect(x: 0, y: 0, width: 50, height: 50)
+    func configureDocumentControls(in viewport: UIView) {
+        configureDocumentButton(documentDownloadButton, in: documentDownload, size: 50, symbol: "arrow.down.to.line")
+        configureDocumentButton(documentCloseButton, in: documentClose, size: 44, symbol: "xmark")
         documentDownloadButton.accessibilityIdentifier = "download-document"
-        documentDownloadButton.configuration = .plain()
-        documentDownloadButton.configuration?.image = UIImage(systemName: "arrow.down.to.line")
-        documentDownloadButton.configuration?.baseForegroundColor = .label
+        documentCloseButton.accessibilityIdentifier = "close-document"
         documentDownloadButton.addAction(UIAction { [weak self] _ in
             guard let self else { return }
             Task {
@@ -29,21 +22,80 @@ extension BrowserController {
                 catch { self.showDownloadFeedback(error.localizedDescription) }
             }
         }, for: .touchUpInside)
-        documentDownload.contentView.addSubview(documentDownloadButton)
+        documentCloseButton.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            do { try self.dismissInlineDocument() }
+            catch { self.showDownloadFeedback(error.localizedDescription) }
+        }, for: .touchUpInside)
+        viewport.addSubview(documentDownload)
+        viewport.addSubview(documentClose)
     }
 
-    func refreshDocumentDownload() {
-        guard mode == "browse", panel == nil, addressEditingTabID == nil, !model.active.loading,
+    func layoutDocumentControls(in frame: CGRect) {
+        // The download control stays aligned with Home in regular and saved-site chrome.
+        let sideInset: CGFloat = frame.width >= 700 ? 35 : 17
+        let homeX = webApp ? frame.width - 33.5 : frame.midX + (min(580, frame.width - 2 * sideInset) - 12) / 12
+        documentDownload.frame = CGRect(x: homeX - 25, y: frame.maxY - currentFooterHeight - 58, width: 50, height: 50)
+        documentClose.frame = CGRect(x: frame.maxX - 56, y: frame.minY + 10, width: 44, height: 44)
+    }
+
+    private func configureDocumentButton(_ button: UIButton, in control: UIVisualEffectView, size: CGFloat, symbol: String) {
+        control.isHidden = true
+        control.layer.cornerRadius = size / 2
+        control.layer.cornerCurve = .continuous
+        control.layer.borderColor = UIColor.white.withAlphaComponent(0.28).cgColor
+        control.layer.borderWidth = 0.6
+        control.clipsToBounds = true
+        button.frame = CGRect(x: 0, y: 0, width: size, height: size)
+        button.configuration = .plain()
+        button.configuration?.image = UIImage(systemName: symbol)
+        button.configuration?.baseForegroundColor = .label
+        control.contentView.addSubview(button)
+    }
+
+    func refreshDocumentControls() {
+        guard mode == "browse", panel == nil, addressEditingTabID == nil,
               let page = currentRenderer, let url = page.url else {
             documentDownload.isHidden = true
+            documentClose.isHidden = true
             return
         }
+        let text = Self.sameDocument(inlineTextURLs[ObjectIdentifier(page)], url)
         let pdf = pdfDownloadURL(for: page) != nil
-        documentDownload.isHidden = !pdf && inlineTextURLs[ObjectIdentifier(page)] != url
+        documentDownload.isHidden = model.active.loading || !(pdf || text)
+        documentClose.isHidden = !isInlineDocument(page, url: url)
+        documentCloseButton.accessibilityLabel = downloadLabels["closeDocument"] ?? "Close document"
         if !documentDownload.isHidden {
             documentDownloadButton.accessibilityLabel = pdf ? (downloadLabels["downloadPDF"] ?? "Download PDF")
                 : (downloadLabels["save"] ?? "Download")
         }
+    }
+
+    private static func sameDocument(_ first: URL?, _ second: URL) -> Bool {
+        guard let first else { return false }
+        if first == second { return true }
+        var left = URLComponents(url: first, resolvingAgainstBaseURL: false)
+        var right = URLComponents(url: second, resolvingAgainstBaseURL: false)
+        left?.fragment = nil
+        right?.fragment = nil
+        return left != nil && left == right
+    }
+
+    private func isInlineDocument(_ page: WKWebView, url: URL) -> Bool {
+        let key = ObjectIdentifier(page)
+        return Self.sameDocument(inlinePDFURLs[key], url) || Self.sameDocument(inlineTextURLs[key], url)
+            || (["http", "https"].contains(url.scheme ?? "") && url.pathExtension.lowercased() == "pdf")
+    }
+
+    func dismissInlineDocument() throws {
+        guard mode == "browse", panel == nil, let page = currentRenderer, let url = page.url,
+              isInlineDocument(page, url: url) else { return }
+        // A site may first open an about:blank popup or add fragment-only history entries.
+        let previous = page.backForwardList.backList.last {
+            ["http", "https"].contains($0.url.scheme ?? "") && !Self.sameDocument($0.url, url)
+        }
+        if let previous, page.go(to: previous) != nil { return }
+        try closeTabs([model.activeTabId], showDesktopWithoutOpener: true)
     }
 
     static func googleDocsPDFExport(_ url: URL) -> URL? {
@@ -67,7 +119,7 @@ extension BrowserController {
 
     func pdfDownloadURL(for page: WKWebView) -> URL? {
         guard let url = page.url, ["http", "https"].contains(url.scheme ?? "") else { return nil }
-        if inlinePDFURLs[ObjectIdentifier(page)] == url { return url }
+        if Self.sameDocument(inlinePDFURLs[ObjectIdentifier(page)], url) { return url }
         return Self.googleDocsPDFExport(url)
     }
 

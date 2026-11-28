@@ -91,6 +91,7 @@ final class BrowserRenderingFixtureServer {
             let status = self.resources[path] == nil ? "404 Not Found" : "200 OK"
             let mime: String
             switch URL(fileURLWithPath: path).pathExtension {
+            case "pdf": mime = "application/pdf"
             case "png": mime = "image/png"
             case "json": mime = "application/manifest+json"
             case "css": mime = "text/css; charset=utf-8"

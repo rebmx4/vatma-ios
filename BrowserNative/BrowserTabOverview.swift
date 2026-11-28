@@ -15,10 +15,10 @@ extension BrowserController {
         try closeTabs([id])
     }
 
-    func closeTabs(_ ids: Set<String>) throws {
+    func closeTabs(_ ids: Set<String>, showDesktopWithoutOpener: Bool = false) throws {
         let activeID = model.activeTabId
         let replacementIndex = model.tabs.prefix(model.activeIndex).filter { !ids.contains($0.id) }.count
-        let opener = windowOpeners[activeID]
+        let opener = windowOpeners[activeID].flatMap { id in model.tabs.first { $0.id == id && !ids.contains(id) } }
         let keepOverview = panel == "tabs"
         windowOpeners = windowOpeners.filter { !ids.contains($0.key) && !ids.contains($0.value) }
         for id in ids {
@@ -35,9 +35,17 @@ extension BrowserController {
             mode = "home"
             if !keepOverview { panel = nil }
         } else if ids.contains(activeID) {
-            let destination = opener.flatMap { candidate in model.tabs.first { $0.id == candidate }?.id }
-                ?? model.tabs[min(replacementIndex, model.tabs.count - 1)].id
-            try selectTab(destination, keepOverview: keepOverview)
+            let destination = opener ?? model.tabs[min(replacementIndex, model.tabs.count - 1)]
+            if !showDesktopWithoutOpener || opener != nil {
+                try selectTab(destination.id, keepOverview: keepOverview)
+                return
+            }
+            model.activeTabId = destination.id
+        }
+        if showDesktopWithoutOpener && ids.contains(activeID) {
+            returnHome()
+            ui.callAsyncJavaScript("window.atmaShowDesktop?.(tabId);", arguments: ["tabId": model.activeTabId],
+                                   in: nil, in: .page, completionHandler: nil)
             return
         }
         changed()

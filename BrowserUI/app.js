@@ -2140,7 +2140,14 @@ document.addEventListener('pointerup',event=>{
   if(tap&&event.pointerId===tap.id&&tap.wasEditing&&!tap.held&&editing&&!panel&&!gesture&&emptyHomeTarget(event.target)&&Math.hypot(event.clientX-tap.x,event.clientY-tap.y)<=7)setEditing(false);
 });
 document.addEventListener('pointercancel',cancelEmptyHomeHold);
-$('go-home').addEventListener('click', async () => { try {lockVault();desktopPage=0;await action('home');chooseDesktopSurface(state.activeTabId);$('address').value='';renderApps();showDesktopPage(0);} catch {} });
+function showDesktopAfterNavigation(tabId){
+  desktopPage=0;
+  chooseDesktopSurface(tabId);
+  $('address').value='';
+  renderApps();
+  showDesktopPage(0);
+}
+$('go-home').addEventListener('click', async () => { try {lockVault();await action('home');showDesktopAfterNavigation(state.activeTabId);} catch {} });
 let privateDeviceTouchOpened=false;
 const openPrivateDeviceChooser=()=>{$('incognito-address').blur();setPanel('private-device');};
 $('incognito-device').addEventListener('pointerdown',event=>{
@@ -2192,6 +2199,7 @@ document.addEventListener('keydown', event => {
   if(event.key==='Escape'){if(panel)setPanel(null);else if(editing)setEditing(false);}
 });
 window.addEventListener('message', event => { if (event.source === parent && event.data?.type === 'atma-state' && event.data.state.id === context) consume(event.data.state); });
+window.atmaShowDesktop=tabId=>{lockVault();showDesktopAfterNavigation(tabId);};
 window.addEventListener('atma-native-state',event=>{if(window.webkit?.messageHandlers?.atma)consume(event.detail);});
 window.addEventListener('languagechange',()=>{
   if(localization.updateSystem(state?.preferredLanguages||navigator.languages)){

@@ -23,6 +23,8 @@ final class BrowserController: UIViewController {
     let downloadCard = DownloadCard(material: .systemThickMaterial)
     let documentDownload = UIVisualEffectView(effect: UIBlurEffect(style: .systemThickMaterial))
     let documentDownloadButton = UIButton(type: .system)
+    let documentClose = UIVisualEffectView(effect: UIBlurEffect(style: .systemThickMaterial))
+    let documentCloseButton = UIButton(type: .system)
     var activeDownloadDocument: UIDocumentInteractionController?
     var downloadLanguage = Locale.preferredLanguages.first?.components(separatedBy: "-").first ?? "en"
     private var downloadCardBottom: NSLayoutConstraint!
@@ -119,8 +121,7 @@ final class BrowserController: UIViewController {
         ui.scrollView.isScrollEnabled = false
         ui.scrollView.contentInsetAdjustmentBehavior = .never
         browserViewport.addSubview(ui)
-        configureDocumentDownload()
-        browserViewport.addSubview(documentDownload)
+        configureDocumentControls(in: browserViewport)
         downloadCard.translatesAutoresizingMaskIntoConstraints = false
         browserViewport.addSubview(downloadCard)
         downloadCardBottom = downloadCard.bottomAnchor.constraint(equalTo: browserViewport.bottomAnchor, constant: -12)
@@ -190,10 +191,7 @@ final class BrowserController: UIViewController {
         }
         let cardOffset = browsing ? currentFooterHeight + 6 : max(12, view.safeAreaInsets.bottom + 8)
         if downloadCardBottom.constant != -cardOffset { downloadCardBottom.constant = -cardOffset }
-        // The download control shares the Home button's column in regular and saved-site chrome.
-        let sideInset: CGFloat = frame.width >= 700 ? 35 : 17
-        let homeX = webApp ? frame.width - 33.5 : frame.midX + (min(580, frame.width - 2 * sideInset) - 12) / 12
-        documentDownload.frame = CGRect(x: homeX - 25, y: frame.maxY - currentFooterHeight - 58, width: 50, height: 50)
+        layoutDocumentControls(in: frame)
         browserViewport.bringSubviewToFront(downloadCard)
         updateDownloadCard()
         if LocalUIServer.diagnosticsEnabled {
@@ -373,7 +371,7 @@ final class BrowserController: UIViewController {
 
     func publish() {
         guard ui != nil, ui.url?.host == "127.0.0.1", ui.url?.port == Int(server.port) else { return }
-        refreshDocumentDownload()
+        refreshDocumentControls()
         let snapshot = state()
         if LocalUIServer.diagnosticsEnabled {
             ui.accessibilityValue = "seq=\(stateSequence); mode=\(mode); panel=\(panel ?? "none"); action=\(lastUIAction)"

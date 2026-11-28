@@ -1,7 +1,94 @@
 import XCTest
+import UIKit
 @testable import ATMA
 
 final class BrowserDownloadTests: XCTestCase {
+    @MainActor
+    func testInlinePDFCloseReturnsToTheWebsiteAndItsOpener() async throws {
+        let fixture = try BrowserControllerFixture()
+        defer { fixture.close() }
+        _ = try await fixture.start()
+        let controller = fixture.controller
+        let server = try documentServer()
+        defer { server.stop() }
+        let root = try await server.start()
+        _ = try await fixture.rpc("shortcut/open", body: [
+            "url": root.appendingPathComponent("a").absoluteString, "shortcutId": "document-source"
+        ])
+        let page = try XCTUnwrap(controller.currentRenderer)
+        let tabID = controller.model.activeTabId
+        try await fixture.wait("document.title === 'Page-a'", in: page)
+        XCTAssertTrue(controller.documentClose.isHidden)
+
+        _ = try await fixture.script("document.getElementById('document').click(); return true;", in: page)
+        try await waitForInlinePDF(controller)
+        XCTAssertEqual(controller.documentCloseButton.accessibilityIdentifier, "close-document")
+        controller.documentCloseButton.sendActions(for: .touchUpInside)
+        try await fixture.wait("location.pathname === '/a' && document.title === 'Page-a'", in: page)
+        XCTAssertTrue(controller.currentRenderer === page)
+
+        let url = root.appendingPathComponent("inline.pdf")
+        let popup = try controller.createSiteWindow(from: page, configuration: page.configuration, url: url)
+        popup.load(URLRequest(url: url))
+        try await waitForInlinePDF(controller)
+        XCTAssertNotEqual(controller.model.activeTabId, tabID)
+        controller.documentCloseButton.sendActions(for: .touchUpInside)
+        XCTAssertEqual(controller.model.activeTabId, tabID)
+        XCTAssertTrue(controller.currentRenderer === page)
+        XCTAssertEqual(controller.model.tabs.map(\.id), [tabID])
+    }
+
+    @MainActor
+    func testInlinePDFCloseWithoutHistoryShowsDesktopAndShortcutCanReopen() async throws {
+        let fixture = try BrowserControllerFixture()
+        defer { fixture.close() }
+        _ = try await fixture.start()
+        let controller = fixture.controller
+        let server = try documentServer()
+        defer { server.stop() }
+        let root = try await server.start()
+        let request = ["url": root.appendingPathComponent("inline.pdf").absoluteString, "shortcutId": "document"]
+        _ = try await fixture.rpc("shortcut/open", body: request)
+        try await waitForInlinePDF(controller)
+        let documentTab = controller.model.activeTabId
+        XCTAssertFalse(controller.currentRenderer?.canGoBack ?? true)
+        controller.documentCloseButton.sendActions(for: .touchUpInside)
+        try await fixture.wait("document.body.dataset.surface === 'home'", in: controller.ui)
+        XCTAssertFalse(controller.model.tabs.contains { $0.id == documentTab })
+        XCTAssertTrue(controller.documentClose.isHidden)
+
+        _ = try await fixture.rpc("shortcut/open", body: request)
+        try await waitForInlinePDF(controller)
+        XCTAssertNotEqual(controller.model.activeTabId, documentTab)
+        XCTAssertEqual(controller.model.active.shortcutId, "document")
+    }
+
+    @MainActor
+    private func documentServer() throws -> BrowserRenderingFixtureServer {
+        let bounds = CGRect(x: 0, y: 0, width: 200, height: 200)
+        let pdf = UIGraphicsPDFRenderer(bounds: bounds).pdfData { context in
+            context.beginPage()
+            context.cgContext.fill(CGRect(x: 20, y: 20, width: 40, height: 40))
+        }
+        return try BrowserRenderingFixtureServer(resources: [
+            "/a": Data("""
+                <!doctype html><title>Page-a</title>
+                <a id="document" href="/inline.pdf">PDF</a>
+                """.utf8),
+            "/inline.pdf": pdf
+        ])
+    }
+
+    @MainActor
+    private func waitForInlinePDF(_ controller: BrowserController) async throws {
+        for _ in 0..<150 {
+            if !controller.documentClose.isHidden, !controller.documentDownload.isHidden,
+               controller.currentRenderer?.url?.pathExtension == "pdf" { return }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        throw BrowserFailure.invalid("Timed out waiting for the inline PDF controls.")
+    }
+
     @MainActor
     func testGoogleDocsMobileViewExportsPDFInTheSameAccount() throws {
         let view = try XCTUnwrap(URL(string: "https://docs.google.com/document/u/0/d/Document-ID/mobilebasic?resourcekey=key&tab=t.0#heading"))
