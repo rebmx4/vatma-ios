@@ -1,0 +1,46 @@
+{
+  "name": "Attach external TestFlight groups to build 17",
+  "on": {
+    "push": {
+      "branches": [
+        "test/bfa7bridge-atma-groups-20261128"
+      ]
+    }
+  },
+  "permissions": {
+    "contents": "read"
+  },
+  "concurrency": {
+    "group": "atma-testflight-6774934498",
+    "cancel-in-progress": false
+  },
+  "jobs": {
+    "groups": {
+      "if": "github.repository == 'rebmx4/vatma-ios'",
+      "runs-on": "ubuntu-latest",
+      "timeout-minutes": 6,
+      "steps": [
+        {
+          "name": "Check out the verified release scripts",
+          "uses": "actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683",
+          "with": {
+            "persist-credentials": false
+          }
+        },
+        {
+          "name": "Install App Store Connect request dependency",
+          "run": "python3 -m venv \"$RUNNER_TEMP/asc\"\n\"$RUNNER_TEMP/asc/bin/pip\" install -q --disable-pip-version-check 'PyJWT[crypto]==2.10.1'"
+        },
+        {
+          "name": "Connect the two specified beta groups",
+          "env": {
+            "APP_STORE_CONNECT_KEY_IDENTIFIER": "${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}",
+            "APP_STORE_CONNECT_ISSUER_ID": "${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}",
+            "APP_STORE_CONNECT_PRIVATE_KEY": "${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}"
+          },
+          "run": "\"$RUNNER_TEMP/asc/bin/python\" -B stage_external_groups.py"
+        }
+      ]
+    }
+  }
+}

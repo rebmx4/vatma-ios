@@ -41,7 +41,7 @@ def read(path, payload=None, **params):
             headers["Content-Type"] = "application/json"
             body = json.dumps(payload).encode()
         with urlopen(Request(url, data=body, headers=headers), timeout=25) as response:
-            return json.load(response)
+            return None if response.status == 204 else json.load(response)
     except HTTPError as exc:
         method = "POST" if payload is not None else "GET"
         try:
