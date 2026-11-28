@@ -1,4 +1,4 @@
-﻿export const ICON_CHOICES=Object.freeze([
+export const ICON_CHOICES=Object.freeze([
   {id:'default',label:'Основная'},
   ...Array.from({length:10},(_,index)=>({id:`a1-${String(index+1).padStart(2,'0')}`,label:String(index+1),x:12+(index%5)*304,y:164+Math.floor(index/5)*316,size:304})),
 ]);
@@ -28,9 +28,6 @@ export const WALLPAPERS = [
   {id:'eucalyptus', label:'Эвкалипт', image:'/assets/wallpapers/eucalyptus.jpg', tone:'dark'},
   {id:'sandstone', label:'Песчаник', image:'/assets/wallpapers/sandstone.jpg', tone:'light'},
   {id:'solid', label:'Однотонный'},
-  {id:'landscape', label:'Каньон', image:'/assets/landscape.svg'},
-  {id:'north', label:'Север', image:'/assets/north.svg'},
-  {id:'night', label:'Ночь', image:'/assets/night.svg'},
 ];
 export function wallpaperForTheme(id, theme) {
   const resolved = id === 'auto' ? (theme === 'dark' ? 'graphite' : 'pearl') : id;

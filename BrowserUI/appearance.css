@@ -45,6 +45,12 @@ body[data-theme][data-mode=browse] .home-indicator{background:var(--appearance-m
 .appearance-current-icon svg{width:100%;height:100%}
 @media(min-width:700px){.icon-option-list{grid-template-columns:repeat(4,minmax(0,1fr))}}
 
+img[data-artwork-missing]{display:none!important}
+.wallpaper-image{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none}
+.wallpaper-choice{overflow:hidden}
+.wallpaper-choice[data-tone=dark]{background-color:#394053}
+.wallpaper-choice[data-tone=light]{background-color:#dfe3e9}
+.wallpaper-choice.selected::after{content:"";position:absolute;inset:0;border:2px solid #fff;border-radius:11px;pointer-events:none}
 body[data-theme][data-wallpaper=solid] .wallpaper{background-color:var(--appearance-surface)}
 body[data-theme][data-wallpaper=solid] .app-name{color:var(--ink);text-shadow:none}
 body[data-theme] .browser-bar{background:var(--appearance-chrome)}

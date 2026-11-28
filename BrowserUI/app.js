@@ -272,7 +272,7 @@ function renderAppIconPicker() {
   const done=document.createElement('button');done.className='primary-button';done.textContent='Готово';done.addEventListener('click',()=>setPanel(null));root.append(list,done);
 }
 
-function brand(app, useStoredIcon = false) {
+function brand(app, useStoredIcon = false, fallbackOnly = false) {
   if(app.id==='atma-private-desktop')return '<span class="private-desktop-artwork" aria-hidden="true"><span class="private-desktop-keyhole"></span></span>';
   if(app.id==='atma-home')return appIconArtwork(appearance.icon,brandLogoSource);
   if(app.id==='atma-incognito')return `<span class="incognito-artwork" aria-hidden="true">
@@ -284,7 +284,7 @@ function brand(app, useStoredIcon = false) {
       <span class="incognito-lens"></span>
     </span>
   </span>`;
-  if(app.type!=='system'){
+  if(app.type!=='system'&&!fallbackOnly){
     const photo=app.iconStyle==='photo'&&shortcutPhotoSource(app.iconPhoto);
     if(photo)return `<img class="shortcut-photo-icon" src="${escape(photo)}" alt="" draggable="false">`;
     const customArtwork=shortcutIconArtwork(app.iconStyle);
@@ -314,9 +314,11 @@ function brand(app, useStoredIcon = false) {
     ozon: '<text x="31" y="39" text-anchor="middle" fill="white" font-size="19" font-family="Arial" font-weight="800" letter-spacing="-1">OZON</text>',
     wb: '<text x="31" y="40" text-anchor="middle" fill="white" font-size="26" font-family="Arial" font-weight="650" letter-spacing="-2">WB</text>',
     wiki: '<text x="31" y="46" text-anchor="middle" fill="#111" font-size="46" font-family="Georgia">W</text>',
-  }[app.id] || `<text x="31" y="43" text-anchor="middle" fill="white" font-size="34" font-family="Arial">${escape(app.name.slice(0,1).toUpperCase())}</text>`;
+  }[fallbackOnly&&app.artworkId||app.id];
+  const letter=`<text x="31" y="43" text-anchor="middle" fill="white" font-size="34" font-family="Arial">${escape(app.name.slice(0,1).toUpperCase())}</text>`;
+  const color=fallbackOnly&&!content?'#465769':app.color;
   if(app.id==='atma-cookies')return `<svg class="desktop-artwork-mark" viewBox="0 0 62 62" aria-hidden="true">${content}</svg>`;
-  return `<svg viewBox="0 0 62 62" aria-hidden="true"><rect width="62" height="62" rx="15" fill="${/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(app.color || '') ? app.color : '#337b96'}"/>${content}</svg>`;
+  return `<svg viewBox="0 0 62 62" aria-hidden="true"><rect width="62" height="62" rx="15" fill="${/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(color || '') ? color : '#337b96'}"/>${content||letter}</svg>`;
 }
 
 async function api(action, body) {
@@ -354,7 +356,58 @@ async function action(name, data = {}) {
   catch (error) { reportError(error.message); throw error; }
 }
 const shortcutIcons=createWebsiteIconLoader((kind,url)=>api('site-resource',{kind,url}));
-window.addEventListener('online',()=>{shortcutIcons.retryFailed();renderApps();});
+window.addEventListener('online',()=>{shortcutIcons.retryFailed();renderApps();resumeBundledArtwork();});
+// WebKit can retain a failed image request for the life of the document.
+const artworkRetryDelays=[300,1000,2500];
+const artworkRetries=new WeakMap();
+let artworkRetryGeneration=0;
+function watchBundledArtwork(image,source,onFailure,onRecovery) {
+  let attempt=0,timer;
+  const retry=()=>{
+    if(!image.isConnected||document.hidden)return;
+    const url=new URL(source,location.href);
+    url.searchParams.set('artwork-retry',`${artworkRetryGeneration}-${++attempt}`);
+    image.src=url.href;
+  };
+  const failed=()=>{
+    clearTimeout(timer);
+    if(!image.hasAttribute('data-artwork-missing')){
+      image.dataset.artworkMissing='';
+      onFailure?.();
+    }
+    if(!document.hidden&&attempt<artworkRetryDelays.length)timer=setTimeout(retry,artworkRetryDelays[attempt]);
+  };
+  image.addEventListener('error',failed);
+  image.addEventListener('load',()=>{
+    clearTimeout(timer);
+    image.removeAttribute('data-artwork-missing');
+    attempt=0;
+    onRecovery?.();
+  });
+  artworkRetries.set(image,()=>{
+    clearTimeout(timer);
+    attempt=0;
+    retry();
+  });
+  if(image.getAttribute('src')!==source)image.src=source;
+  else if(image.complete&&!image.naturalWidth)failed();
+}
+function resumeBundledArtwork() {
+  artworkRetryGeneration++;
+  for(const image of document.querySelectorAll('img[data-artwork-missing]'))artworkRetries.get(image)?.();
+}
+function watchShortcutArtwork(target,app) {
+  const image=target.querySelector('img.shortcut-brand-icon');
+  if(!image)return;
+  let fallback;
+  watchBundledArtwork(image,image.getAttribute('src'),()=>{
+    image.insertAdjacentHTML('afterend',brand(app,false,true));
+    fallback=image.nextElementSibling;
+  },()=>{
+    fallback?.remove();
+    fallback=null;
+  });
+}
 function resolveShortcutIcon(site){return shortcutIcons.resolve(site);}
 function paintShortcutIcon(target,app,scope){
   if(bundledShortcutArtwork(app)||normalizeShortcutIconStyle(app.iconStyle)!=='site')return;
@@ -664,10 +717,12 @@ function createItem(app, parentId = null, index = 0, scope='public', quickAccess
     for(const [index,miniature] of [...tile.querySelectorAll('.folder-miniatures > span')].entries()){
       const child=app.children[index];
       miniature.dataset.shortcut=child.id;
+      watchShortcutArtwork(miniature,child);
       if(!quickAccess)paintShortcutIcon(miniature,child,scope);
     }
   } else {
     tile.innerHTML = brand(app,true);
+    watchShortcutArtwork(tile,app);
     if(!quickAccess)paintShortcutIcon(tile,app,scope);
   }
   // Pointer taps are handled by the gesture even if the grid replaces this button.
@@ -1758,12 +1813,26 @@ function renderSettings() {
   settingsPickers(preferences);
   $('sheet-content').append(settingButton(window.webkit?.messageHandlers?.atma?'О браузере':'О предпросмотре', 'info', () => setPanel('about')));
 }
+function setWallpaperImage(target,source) {
+  const current=target.querySelector('.wallpaper-image');
+  if(!source){current?.remove();return;}
+  if(current?.dataset.source===source)return;
+  const image=new Image();
+  image.alt='';
+  image.draggable=false;
+  image.className='wallpaper-image';
+  image.dataset.source=source;
+  current?.remove();
+  target.prepend(image);
+  if(source.startsWith('/assets/'))watchBundledArtwork(image,source);
+  else image.src=source;
+}
 function applyWallpaper() {
   const choice = wallpaperForTheme(wallpaper, document.body.dataset.theme);
   const image = wallpaper === 'custom' ? customWallpaperURL : choice?.image;
   document.body.dataset.wallpaper = wallpaper;
   document.body.dataset.wallpaperTone = choice?.tone ?? '';
-  document.querySelector('.wallpaper').style.backgroundImage = image ? `url("${image}")` : 'none';
+  setWallpaperImage(document.querySelector('.wallpaper'),image);
 }
 function useWallpaper(name) {
   localStorage.setItem(wallpaperKey, name);
@@ -1784,7 +1853,7 @@ function renderWallpapers() {
     button.setAttribute('aria-pressed', String(wallpaper === id));
     button.dataset.wallpaper = id;
     button.dataset.tone = preview?.tone ?? '';
-    button.style.backgroundImage = preview?.image ? `url("${preview.image}")` : 'none';
+    setWallpaperImage(button,preview?.image);
     button.append(title);
     button.addEventListener('click', () => useWallpaper(id));
     list.append(button);
@@ -2136,7 +2205,7 @@ function lockVault() {
 }
 function resetVaultIdle(){clearTimeout(vaultIdleTimer);if(vaultKey)vaultIdleTimer=setTimeout(lockVault,60000);}
 for(const name of ['pointerdown','keydown'])document.addEventListener(name,resetVaultIdle,{passive:true});
-document.addEventListener('visibilitychange',()=>{if(document.hidden)lockVault();});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)lockVault();else resumeBundledArtwork();});
 $('lock-private').addEventListener('click',lockVault);
 window.addEventListener('storage',event=>{
   if(event.key===APPEARANCE_KEY){appearance=parseAppearance(event.newValue);applyAppearance();renderApps();if(panel==='folder')renderFolder();if(panel==='appearance')updateAppearanceControls();if(panel==='app-icon')renderAppIconPicker();}
