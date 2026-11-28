@@ -56,6 +56,7 @@ const paths = {
   check: '<path d="m5 12 4.5 4.5L19 7"/>',
   share: '<path d="M12 15V2m-4 4 4-4 4 4M8 9H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-2"/>',
   download: '<path d="M12 3v12m-4-4 4 4 4-4M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',
   trash: '<path d="M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13M10 10v7m4-7v7"/>',
   eye: '<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.4"/>',
   'eye-off': '<path d="m3 3 18 18M9 6.4c1-.3 2-.4 3-.4 6.5 0 10 6 10 6a15 15 0 0 1-3 3.3m-3 2.1a10 10 0 0 1-4 .6c-6.5 0-10-6-10-6a15 15 0 0 1 4-4.1"/>',
@@ -1506,7 +1507,7 @@ async function renderFiles(preserveSearch=false){
   const search=preserveSearch===true?$('file-search')?.value??'':'';
   $('sheet-content').classList.remove('cookie-browser');
   if(filePreviewUrl){URL.revokeObjectURL(filePreviewUrl);filePreviewUrl=null;}
-  $('sheet-content').innerHTML=`<div class="files-location"><span>На ATMA</span>${icon('right')}<strong>Загрузки</strong></div><div id="file-list" class="file-list"><p class="files-empty">Загрузка…</p></div><div class="files-tools"><label class="model-search">${icon('search')}<input id="file-search" placeholder="Поиск файлов" aria-label="Поиск файлов"></label><button id="files-refresh" aria-label="Обновить список файлов">${icon('refresh')}</button></div>`;
+  $('sheet-content').innerHTML=`<div id="file-list" class="file-list"><p class="files-empty">Загрузка…</p></div><div class="files-tools"><label class="model-search">${icon('search')}<input id="file-search" placeholder="Поиск файлов" aria-label="Поиск файлов"></label><button id="files-refresh" aria-label="Обновить список файлов">${icon('refresh')}</button></div>`;
   const fileList=$('file-list');
   const transfers=document.createElement('section');transfers.id='download-transfers';
   fileList.before(transfers);paintDownloadTransfers();
@@ -1537,12 +1538,12 @@ async function renderFiles(preserveSearch=false){
         });
         fileList.append(button);
         if(state?.downloadLabels){
-          const controls=document.createElement('div');controls.className='transfer-actions saved-actions';
+          const controls=document.createElement('div');controls.className='saved-actions';
           const retry=state.downloadTasks?.find(task=>task.fileID===file.id&&task.retry);
-          if(retry)addFileAction(controls,state.downloadLabels.retry,()=>transferAction('retry',retry.id));
+          if(retry)addFileAction(controls,state.downloadLabels.retry,'refresh',()=>transferAction('retry',retry.id));
           if(document.body.dataset.runtime==='ios'&&state.downloadLabels.saveDestination)
-            addFileAction(controls,state.downloadLabels.saveDestination,()=>showFile(file.id));
-          addFileAction(controls,state.downloadLabels.delete,async()=>{
+            addFileAction(controls,state.downloadLabels.saveDestination,'folder',()=>showFile(file.id));
+          addFileAction(controls,state.downloadLabels.delete,'trash',async()=>{
             if(!window.confirm(state.downloadLabels.deleteQuestion+'\n'+file.name))return;
             await api('file/delete',{fileId:file.id});if(panel==='files'&&$('file-list')===fileList)await renderFiles(true);
           });
@@ -1553,8 +1554,10 @@ async function renderFiles(preserveSearch=false){
     $('file-search').addEventListener('input',list);list();
   }catch(error){if(panel==='files'&&$('file-list')===fileList)reportError(error.message);}
 }
-function addFileAction(root,label,run){
-  const button=document.createElement('button');button.type='button';button.textContent=label;
+function addFileAction(root,label,glyph,run){
+  const button=document.createElement('button');button.type='button';button.className='saved-action';
+  if(glyph==='trash')button.classList.add('saved-action-delete');
+  button.innerHTML=`<span class="saved-action-pill">${icon(glyph)}<span>${escape(label)}</span></span>`;
   button.onclick=async()=>{button.disabled=true;try{await run();}catch(error){reportError(error.message);}finally{button.disabled=false;}};
   root.append(button);
 }

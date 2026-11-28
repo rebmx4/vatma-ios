@@ -3,11 +3,11 @@ body[data-theme=dark]{--ink:#e5e2dc;--muted:#aaa79f;--appearance-surface:#101010
 body[data-theme] .overlay:not(.pin-overlay):not(.folder-overlay):not(.tabs-overlay) .sheet,body[data-theme] .settings-picker{background:var(--appearance-surface);color:var(--ink)}
 body[data-theme] :is(.setting-card,.setting-row,.model-list,.model-row,.file-list,.file-row,.file-text,.field input,.picker-options button){background:var(--appearance-card);color:var(--ink);border-color:var(--appearance-line)}
 body[data-theme] :is(.model-search,.family-tabs button,.secondary-button,.sheet-close){background:var(--appearance-control);color:var(--appearance-muted)}
-body[data-theme] :is(.setting-choice,.sheet-note,.field,.file-meta,.files-empty,.files-location,.file-details small){color:var(--appearance-muted)}
+body[data-theme] :is(.setting-choice,.sheet-note,.field,.file-meta,.files-empty,.file-details small){color:var(--appearance-muted)}
 body[data-theme] .setting-row svg{color:var(--appearance-muted)}
 body[data-theme] .setting-row select{background:var(--appearance-card);color:var(--appearance-muted)}
 body[data-theme] :is(.model-row.selected,.picker-options button[aria-pressed=true]){background:var(--appearance-select);color:var(--appearance-accent)}
-body[data-theme] :is(.model-check,.files-location span,.file-back,.files-tools>button){color:var(--appearance-accent)}
+body[data-theme] :is(.model-check,.file-back,.files-tools>button){color:var(--appearance-accent)}
 body[data-theme] .files-tools>button{background:var(--appearance-card)}
 body[data-theme] .address-entry{background:var(--appearance-card);color:var(--ink)}
 body[data-theme] .address-form input{color:var(--ink)}
