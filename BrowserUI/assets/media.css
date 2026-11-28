@@ -35,7 +35,15 @@ body[data-theme] #overlay[data-panel="files"] #sheet{background:color-mix(in srg
 .overlay[data-panel="files"] .sheet-header{padding-block:4px 8px}
 .overlay[data-panel="files"] .sheet:has(.file-list){height:min(76%,760px)}
 .overlay[data-panel="files"] .sheet-content:has(>.file-list){display:flex;flex:1;flex-direction:column;min-height:0}
-.overlay[data-panel="files"] .saved-heading{font-size:15px;margin:0 12px 6px;flex:none}
+.overlay[data-panel="files"] .sheet-header:has(.saved-heading:not([hidden])) h1,
+.overlay[data-panel="files"] .saved-heading{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.overlay[data-panel="files"] .saved-heading{
+  margin-inline-end:auto;color:var(--appearance-muted);font-size:calc(13px * var(--text-scale,1));font-weight:600;
+}
+@media(max-width:360px){
+  .overlay[data-panel="files"] .sheet-header{padding-inline:16px;gap:8px}
+  .overlay[data-panel="files"] .sheet-header:has(.saved-heading:not([hidden])) h1{font-size:calc(21px * var(--text-scale,1))}
+}
 .overlay[data-panel="files"] .file-list{flex:1 1 130px;min-height:0;max-height:none}
 .overlay[data-panel="files"] .files-tools{flex:none;margin-top:10px}
 .overlay[data-panel="files"] #download-transfers{flex:0 1 auto;max-height:min(28dvh,240px);margin:4px 0 6px;overflow:auto}

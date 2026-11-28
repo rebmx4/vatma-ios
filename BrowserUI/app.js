@@ -1445,6 +1445,7 @@ async function setPanel(name, options = {}) {
 }
 function renderPanel() {
   closeShortcutMenu();
+  $('sheet-saved-heading').hidden=true;
   const error = $('sheet-error');
   error.hidden = true;
   error.textContent = '';
@@ -1524,14 +1525,14 @@ async function renderFiles(preserveSearch=false){
   fileList.before(transfers);paintDownloadTransfers();
   $('file-search').value=search;
   $('files-refresh').addEventListener('click',renderFiles);
-  const savedHeading=document.createElement('h3');
-  savedHeading.className='saved-heading';savedHeading.textContent=state?.downloadLabels?.done||localization.t('Загрузки');
-  fileList.before(savedHeading);
+  const savedHeading=$('sheet-saved-heading');
+  savedHeading.hidden=true;
+  savedHeading.textContent=state?.downloadLabels?.done||'';
   try{
     const {files}=await api('files');if(panel!=='files'||$('file-list')!==fileList)return;
     function list(){
       const filter=$('file-search').value.toLocaleLowerCase(),visible=files.filter(file=>file.name.toLocaleLowerCase().includes(filter));$('file-list').replaceChildren();
-      savedHeading.hidden=!visible.length;
+      savedHeading.hidden=!visible.length||!savedHeading.textContent;
       if(!visible.length){if(filter||transfers.hidden)$('file-list').innerHTML=`<p class="files-empty">${filter?'Файлы не найдены':'Здесь появятся файлы,<br>которые вы скачаете в ATMA'}</p>`;return;}
       for(const file of visible){
         const button=document.createElement('button');button.className='file-row';button.dataset.file=file.id;
@@ -1579,6 +1580,7 @@ async function showFile(id){
     const file=await api('file',{fileId:id});if(!isCurrent())return;
     if(filePreviewUrl){URL.revokeObjectURL(filePreviewUrl);filePreviewUrl=null;}
     $('sheet-content').innerHTML=`<button class="file-back" id="file-back">${icon('left')}Загрузки</button><h2 class="file-title" data-no-translate>${escape(file.name)}</h2><p class="file-meta">${fileSize(file.size)}</p><div id="file-preview" class="file-preview"></div>`;
+    $('sheet-saved-heading').hidden=true;
     $('file-back').addEventListener('click',renderFiles);
     if(state?.downloadLabels){
       const labels=state.downloadLabels;
