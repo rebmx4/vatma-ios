@@ -1,3 +1,5 @@
+import {decodeArtwork,retryArtwork} from './assets/artwork-recovery.js';
+
 const overviews = new WeakMap();
 const layouts = [2, 3, 5];
 const russianPlural = new Intl.PluralRules('ru');
@@ -246,7 +248,6 @@ function updateCard(view, entry, tab) {
  entry.tab = tab;
  if (!prior || prior.url !== tab.url || prior.document !== tab.document || prior.privatePreview !== tab.privatePreview) {
   entry.src = null;
-  entry.pending = null;
   const fallback = element('span', 'tab-fallback');
   const mark = element('span', 'tab-fallback-mark');
   mark.innerHTML = glyph(view, tab.privatePreview ? 'incognito' : 'blank');
@@ -273,16 +274,12 @@ function updateFavicon(view, entry, tab) {
  entry.iconKey = key;
  favicon.replaceChildren(initial);
  if (!key || !view.options.loadIcon) return;
- Promise.resolve(view.options.loadIcon(key)).then(source => {
-  if (!source || entry.iconKey !== key) return;
-  const image = new Image();
-  image.alt = '';
-  image.draggable = false;
-  image.addEventListener('load', () => {
-   if (entry.iconKey === key) favicon.replaceChildren(image);
-  });
-  image.src = source;
- }).catch(() => {});
+ const isCurrent = () => view.shell.isConnected && view.cards.get(tab.id) === entry && entry.iconKey === key;
+ retryArtwork(favicon, async () => {
+  const source = await view.options.loadIcon(key);
+  if (!source) throw new Error('Site icon unavailable');
+  return decodeArtwork(source);
+ }, {isCurrent, onReady: image => favicon.replaceChildren(image)});
 }
 
 function updateGroup(view) {
@@ -539,30 +536,32 @@ function handleKeyboard(view, event) {
 
 function refreshPreviews(view) {
  const request = ++view.request;
- const candidates = new Map(view.tabs.filter(tab => !tab.privatePreview && tab.url).map(tab => [tab.id, tab]));
- if (!candidates.size || !view.options.loadPreviews) return;
- view.options.loadPreviews().then(({previews}) => {
-  if (!view.shell.isConnected || view.request !== request) return;
-  for (const [id, captured] of candidates) {
-   const entry = view.cards.get(id);
-   const source = previews?.[id];
-   if (!entry || !source || entry.tab.privatePreview || entry.tab.url !== captured.url
-    || entry.tab.document !== captured.document || source === entry.src || source === entry.pending) continue;
-   const image = new Image();
-   image.className = 'tab-shot';
-   image.alt = '';
-   image.draggable = false;
-   entry.pending = source;
-   image.addEventListener('load', () => {
-    if (!view.shell.isConnected || view.cards.get(id) !== entry || entry.pending !== source) return;
-    entry.preview.replaceChildren(image);
-    entry.src = source;
-    entry.pending = null;
-   });
-   image.addEventListener('error', () => { if (entry.pending === source) entry.pending = null; });
-   image.src = source;
-  }
- }).catch(() => {});
+ const candidates = view.visible.filter(tab => !tab.privatePreview && tab.url);
+ if (!candidates.length || !view.options.loadPreviews) return;
+ const isCurrent = () => view.shell.isConnected && view.group === 0 && view.request === request;
+
+ retryArtwork(view.shell, async () => {
+  const {previews} = await view.options.loadPreviews();
+  if (!isCurrent()) return;
+  const decoded = await Promise.all(candidates.map(async tab => {
+   const entry = view.cards.get(tab.id);
+   if (!entry || entry.tab.privatePreview) return true;
+   const source = previews?.[tab.id];
+   if (!source) return Boolean(entry.src);
+   if (source === entry.src) return true;
+   try {
+    const image = await decodeArtwork(source, 'tab-shot');
+    if (isCurrent() && view.cards.get(tab.id) === entry) {
+     entry.preview.replaceChildren(image);
+     entry.src = source;
+    }
+    return true;
+   } catch {
+    return false;
+   }
+  }));
+  if (decoded.includes(false)) throw new Error('Tab previews unavailable');
+ }, {isCurrent});
 }
 
 export function renderTabsOverview(root, options) {

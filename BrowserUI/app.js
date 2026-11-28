@@ -11,6 +11,7 @@ import {previewCookieRequest} from './assets/cookie-rpc.js';
 import {previewMediaRequest} from './assets/media-rpc.js';
 import {renderMediaPlayer} from './assets/media-ui.js';
 import {renderTransfers} from './assets/downloads-ui.js';
+import {decodeArtwork,observeLocalArtwork,resumeArtworkLoads,retryArtwork,watchLocalArtwork} from './assets/artwork-recovery.js';
 import {renderCookieBrowser} from './assets/cookies-ui.js';
 import {createLocalization,LANGUAGE_NAMES} from './assets/i18n.js';
 import {renderLegalInfo} from './assets/legal-ui.js';
@@ -356,77 +357,55 @@ async function action(name, data = {}) {
   catch (error) { reportError(error.message); throw error; }
 }
 const shortcutIcons=createWebsiteIconLoader((kind,url)=>api('site-resource',{kind,url}));
-window.addEventListener('online',()=>{shortcutIcons.retryFailed();renderApps();resumeBundledArtwork();});
-// WebKit can retain a failed image request for the life of the document.
-const artworkRetryDelays=[300,1000,2500];
-const artworkRetries=new WeakMap();
-let artworkRetryGeneration=0;
-function watchBundledArtwork(image,source,onFailure,onRecovery) {
-  let attempt=0,timer;
-  const retry=()=>{
-    if(!image.isConnected||document.hidden)return;
-    const url=new URL(source,location.href);
-    url.searchParams.set('artwork-retry',`${artworkRetryGeneration}-${++attempt}`);
-    image.src=url.href;
-  };
-  const failed=()=>{
-    clearTimeout(timer);
-    if(!image.hasAttribute('data-artwork-missing')){
-      image.dataset.artworkMissing='';
-      onFailure?.();
-    }
-    if(!document.hidden&&attempt<artworkRetryDelays.length)timer=setTimeout(retry,artworkRetryDelays[attempt]);
-  };
-  image.addEventListener('error',failed);
-  image.addEventListener('load',()=>{
-    clearTimeout(timer);
-    image.removeAttribute('data-artwork-missing');
-    attempt=0;
-    onRecovery?.();
-  });
-  artworkRetries.set(image,()=>{
-    clearTimeout(timer);
-    attempt=0;
-    retry();
-  });
-  if(image.getAttribute('src')!==source)image.src=source;
-  else if(image.complete&&!image.naturalWidth)failed();
-}
-function resumeBundledArtwork() {
-  artworkRetryGeneration++;
-  for(const image of document.querySelectorAll('img[data-artwork-missing]'))artworkRetries.get(image)?.();
-}
+observeLocalArtwork(document.body);
+window.addEventListener('online',()=>{shortcutIcons.retryFailed();renderApps();resumeArtworkLoads();});
 function watchShortcutArtwork(target,app) {
-  const image=target.querySelector('img.shortcut-brand-icon');
+  const image=target.querySelector('img.shortcut-brand-icon, img.shortcut-photo-icon');
   if(!image)return;
-  let fallback;
-  watchBundledArtwork(image,image.getAttribute('src'),()=>{
+  watchLocalArtwork(image,()=>{
     image.insertAdjacentHTML('afterend',brand(app,false,true));
-    fallback=image.nextElementSibling;
-  },()=>{
-    fallback?.remove();
-    fallback=null;
+    return image.nextElementSibling;
   });
 }
-function resolveShortcutIcon(site){return shortcutIcons.resolve(site);}
+function resolveShortcutIcon(site,retryFailed=false){return shortcutIcons.resolve(site,{retryFailed});}
 function paintShortcutIcon(target,app,scope){
   if(bundledShortcutArtwork(app)||normalizeShortcutIconStyle(app.iconStyle)!=='site')return;
   const source=app.iconUrl||'',url=app.url,id=app.id,key=vaultKey;
-  const paint=source=>{if(!source)return;const image=new Image();image.alt='';image.draggable=false;image.referrerPolicy='no-referrer';image.addEventListener('load',()=>target.replaceChildren(image));image.src=source;};
+  const currentEntry=()=>{
+    if(scope==='private'&&(!vaultKey||key!==vaultKey))return;
+    const current=findEntry(poolFor(scope),id)?.entry;
+    if(current?.url===url&&normalizeShortcutIconStyle(current.iconStyle)==='site')return current;
+  };
+  const paint=source=>{
+    if(!source)return;
+    const image=new Image();image.alt='';image.draggable=false;image.referrerPolicy='no-referrer';
+    image.addEventListener('load',()=>target.replaceChildren(image));image.src=source;
+  };
+  const apply=iconUrl=>{
+    const current=iconUrl&&currentEntry();
+    if(!current)return;
+    paint(iconUrl);
+    if(current.iconUrl!==iconUrl){current.iconUrl=iconUrl;saveApps(scope,{render:false,layoutChanged:false}).catch(()=>{});}
+  };
+  const retry=site=>{
+    if(!target.isConnected)return;
+    retryArtwork(target,async ()=>{
+      const iconUrl=await resolveShortcutIcon(site,true);
+      if(!iconUrl)throw new Error('Website artwork unavailable');
+      return iconUrl;
+    },{afterFailure:true,isCurrent:()=>target.isConnected&&Boolean(currentEntry()),onReady:apply});
+  };
   if(/^data:image\/png;base64,/i.test(source)){
     const image=target.querySelector('img');
     if(image?.getAttribute('src')===source){
-      image.addEventListener('error',()=>{target.innerHTML=brand(app);},{once:true});
+      image.addEventListener('error',()=>{
+        target.innerHTML=brand(app);
+        retry({...app,iconUrl:''});
+      },{once:true});
     }else paint(source);
     return;
   }
-  resolveShortcutIcon(app).then(iconUrl=>{
-    if(!iconUrl||scope==='private'&&(!vaultKey||key!==vaultKey))return;
-    const current=findEntry(poolFor(scope),id)?.entry;
-    if(current?.url!==url||normalizeShortcutIconStyle(current.iconStyle)!=='site')return;
-    paint(iconUrl);
-    if(current.iconUrl!==iconUrl){current.iconUrl=iconUrl;saveApps(scope,{render:false,layoutChanged:false}).catch(()=>{});}
-  });
+  resolveShortcutIcon(app).then(iconUrl=>iconUrl?apply(iconUrl):retry(app));
 }
 let pinSiteBusy=false,pinSiteArtKey='',pendingVaultSite=null;
 const pendingShortcutHighlights=new Map();
@@ -458,27 +437,33 @@ function updateQuickAdd() {
   const key=JSON.stringify([page,Boolean(state.loading)]);
   if(key===pinSiteArtKey)return;pinSiteArtKey=key;
   const art=$('pin-site-art');art.innerHTML=icon('globe');delete art.dataset.logo;
-  const bundled=bundledSiteArtwork(url);
-  if(bundled)showQuickAddLogo(art,key,bundled);
-  if(scope==='private'||state.loading)return;
-  void paintQuickAddLogo(art,key,{url});
-}
-async function paintQuickAddLogo(art,key,site) {
-  const metadata=await api('current-site').catch(()=>null);
-  if(pinSiteArtKey!==key)return;
-  const iconUrl=await resolveShortcutIcon(normalizedSiteUrl(metadata?.url)===site.url?metadata:site);
-  if(!iconUrl||pinSiteArtKey!==key)return;
-  showQuickAddLogo(art,key,iconUrl);
-}
-function showQuickAddLogo(art,key,iconUrl) {
-  const image=new Image();image.alt='';image.draggable=false;image.referrerPolicy='no-referrer';
-  art.pendingLogo=image;
-  image.addEventListener('load',()=>{
-    if(pinSiteArtKey!==key||art.pendingLogo!==image)return;
+  const isCurrent=()=>pinSiteArtKey===key;
+  const display=image=>{
     art.dataset.logo='true';
     art.replaceChildren(image);
-  });
-  image.src=iconUrl;
+  };
+  const bundled=bundledSiteArtwork(url);
+  let siteLogoReady=false;
+  if(bundled){
+    const image=new Image();
+    image.alt='';image.draggable=false;image.hidden=true;
+    image.addEventListener('load',()=>{
+      if(!isCurrent()||siteLogoReady)return;
+      image.hidden=false;display(image);
+    });
+    image.src=bundled;art.append(image);
+  }
+  if(scope==='private'||state.loading)return;
+  retryArtwork(art,async attempt=>{
+    const metadata=await api('current-site').catch(()=>null);
+    if(!isCurrent())return;
+    const site=normalizedSiteUrl(metadata?.url)===url?metadata:{url};
+    const source=await resolveShortcutIcon(site,attempt>0);
+    if(source)return decodeArtwork(source);
+    if(!art.dataset.logo)throw new Error('Website artwork unavailable');
+  },{isCurrent,onReady:image=>{
+    if(image){siteLogoReady=true;display(image);}
+  }});
 }
 async function saveCurrentSite(target) {
   if(pinSiteBusy||state?.mode!=='browse'||state.loading)return;
@@ -1664,10 +1649,19 @@ async function showFile(id){
     if(file.kind==='text'){const pre=document.createElement('pre');pre.className='file-text';pre.textContent=file.text+(file.truncated?'\n\n'+localization.t('…Файл показан не полностью.'):'');$('file-preview').append(pre);}
     else if(['image','pdf','audio','video'].includes(file.kind)){
       const bytes=Uint8Array.from(atob(file.base64),char=>char.charCodeAt(0));filePreviewUrl=URL.createObjectURL(new Blob([bytes],{type:file.mime}));
-      const element=document.createElement(file.kind==='image'?'img':file.kind==='pdf'?'iframe':file.kind);element.src=filePreviewUrl;element.className=file.kind==='image'?'file-image':file.kind==='pdf'?'file-pdf':'file-media';
-      if(file.kind==='audio'||file.kind==='video'){element.controls=true;element.preload='metadata';}
-      if(file.kind==='image')element.alt=file.name;else element.title=file.name;
-      $('file-preview').append(element);
+      const preview=$('file-preview');
+      if(file.kind==='image'){
+        const source=filePreviewUrl;
+        retryArtwork(preview,()=>decodeArtwork(source,'file-image'),{isCurrent,onReady:image=>{
+          image.alt=file.name;preview.append(image);
+        }});
+      }else{
+        const element=document.createElement(file.kind==='pdf'?'iframe':file.kind);
+        element.src=filePreviewUrl;element.className=file.kind==='pdf'?'file-pdf':'file-media';
+        element.title=file.name;
+        if(file.kind!=='pdf'){element.controls=true;element.preload='metadata';}
+        preview.append(element);
+      }
     }else{$('file-preview').textContent=file.note;}
   }catch(error){if(isCurrent())reportError(error.message);}
 }
@@ -1824,8 +1818,8 @@ function setWallpaperImage(target,source) {
   image.dataset.source=source;
   current?.remove();
   target.prepend(image);
-  if(source.startsWith('/assets/'))watchBundledArtwork(image,source);
-  else image.src=source;
+  image.src=source;
+  watchLocalArtwork(image);
 }
 function applyWallpaper() {
   const choice = wallpaperForTheme(wallpaper, document.body.dataset.theme);
@@ -2205,7 +2199,7 @@ function lockVault() {
 }
 function resetVaultIdle(){clearTimeout(vaultIdleTimer);if(vaultKey)vaultIdleTimer=setTimeout(lockVault,60000);}
 for(const name of ['pointerdown','keydown'])document.addEventListener(name,resetVaultIdle,{passive:true});
-document.addEventListener('visibilitychange',()=>{if(document.hidden)lockVault();else resumeBundledArtwork();});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)lockVault();else resumeArtworkLoads();});
 $('lock-private').addEventListener('click',lockVault);
 window.addEventListener('storage',event=>{
   if(event.key===APPEARANCE_KEY){appearance=parseAppearance(event.newValue);applyAppearance();renderApps();if(panel==='folder')renderFolder();if(panel==='appearance')updateAppearanceControls();if(panel==='app-icon')renderAppIconPicker();}
@@ -2390,16 +2384,20 @@ async function start() {
   const attemptID = query.get('startup');
   applyAppearance();
   if (wallpaper === 'custom') {
-    wallpaperDB().then(db => {
-      const request = db.transaction('preferences').objectStore('preferences').get('wallpaper');
-      request.onsuccess = () => {
-        if (wallpaper === 'custom' && request.result && !customWallpaperURL) {
-          customWallpaperURL = URL.createObjectURL(request.result);
-          applyWallpaper();
-        }
-      };
-      db.close();
-    }).catch(() => {});
+    const isCurrent=()=>wallpaper==='custom'&&!customWallpaperURL;
+    retryArtwork(document.querySelector('.wallpaper'),async ()=>{
+      const db=await wallpaperDB();
+      try{
+        return await new Promise((resolve,reject)=>{
+          const request=db.transaction('preferences').objectStore('preferences').get('wallpaper');
+          request.onsuccess=()=>resolve(request.result);
+          request.onerror=()=>reject(request.error);
+        });
+      }finally{db.close();}
+    },{isCurrent,onReady:photo=>{
+      if(!photo)return;
+      customWallpaperURL=URL.createObjectURL(photo);applyWallpaper();
+    }});
   }
   renderApps();
   try {

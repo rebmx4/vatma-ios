@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 
 function fixture(){
- let body,document;
+ let body,document,timerID=0;
+ const timers=new Map();
  class Element extends EventTarget {
   constructor(tag){super();this.tagName=tag.toUpperCase();this.children=[];this.parentElement=null;this.dataset={};this.attributes={};this.className='';this.scrollTop=0;this.classList={contains:name=>this.className.split(/\s+/).includes(name),toggle:(name,on)=>{const names=new Set(this.className.split(/\s+/).filter(Boolean));if(on)names.add(name);else names.delete(name);this.className=[...names].join(' ');}};}
   style={setProperty(){}};
@@ -22,13 +23,16 @@ function fixture(){
  body=new Element('body');const root=new Element('section');body.append(root);
  class Image extends Element {constructor(){super('img');}set src(value){this._src=value;queueMicrotask(()=>this.dispatchEvent(new Event('load')));}get src(){return this._src;}}
  document={body,createElement:tag=>new Element(tag)};
- const context=vm.createContext({document,Image,URL,Promise,console,setTimeout,clearTimeout});
+ const context=vm.createContext({document,Image,URL,Promise,console,setTimeout:run=>{timers.set(++timerID,run);return timerID;},clearTimeout:id=>timers.delete(id)});
+ const recovery=fs.readFileSync(new URL('../BrowserUI/assets/artwork-recovery.js',import.meta.url),'utf8');
+ vm.runInContext(recovery.replace(/\bexport (?=function)/g,''),context);
  const source=fs.readFileSync(new URL('../BrowserUI/tabs-view.js',import.meta.url),'utf8');
- vm.runInContext(source.replace(/\bexport (?=function)/g,''),context);
+ vm.runInContext(source.replace(/^import .*\r?\n/m,'').replace(/\bexport (?=function)/g,''),context);
  const selected=[],closed=[],added=[];
  const options={tabs:[{id:'one',url:'https://one.example/',title:'One',siteName:'one.example',iconUrl:'',error:null},{id:'two',url:'https://two.example/',title:'Two',siteName:'two.example',iconUrl:'',error:null}],activeTabId:'one',icon:()=>'',onSelect:id=>selected.push(id),onClose:id=>closed.push(id),onNew:group=>added.push(group),loadPreviews:async()=>({previews:{one:'data:image/jpeg;base64,first',two:'data:image/jpeg;base64,second'}})};
  const render=patch=>{Object.assign(options,patch);context.renderTabsOverview(root,options);};
- return {root,options,render,selected,closed,added};
+ const runRetryTimers=()=>{for(const [id,run] of [...timers]){if(timers.delete(id))run();}};
+ return {root,options,render,selected,closed,added,runRetryTimers};
 }
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
 
@@ -75,6 +79,30 @@ test('private group shows its own real names and device models without requestin
  f.root.querySelector('#tabs-group-regular').dispatchEvent(new Event('click'));
  assert.equal(f.root.querySelector('.tab-title'),null,'Private titles must leave the ordinary group DOM');
 });
+test('a temporary preview and favicon failure recovers while the same card remains open',async()=>{
+ const f=fixture();
+ let previews=0,icons=0;
+ f.render({
+  tabs:[{...f.options.tabs[0],iconUrl:'https://one.example/favicon.png'}],
+  loadPreviews:async()=>{
+   if(++previews===1)throw new Error('temporary preview error');
+   return {previews:{one:'data:image/jpeg;base64,recovered'}};
+  },
+  loadIcon:async()=>{
+   if(++icons===1)throw new Error('temporary icon error');
+   return 'data:image/png;base64,recovered';
+  },
+ });
+ await settle();
+ const card=f.root.querySelector('[data-tab-id]');
+ assert.equal(card.querySelector('img'),null);
+ f.runRetryTimers();
+ await settle();
+ assert.equal(f.root.querySelector('[data-tab-id]'),card);
+ assert.equal(card.querySelector('.tab-shot').src,'data:image/jpeg;base64,recovered');
+ assert.equal(card.querySelector('.tab-favicon').querySelector('img').src,'data:image/png;base64,recovered');
+});
+
 test('a tab marked private discards a previously decoded ordinary preview',async()=>{
  const f=fixture();f.render();await settle();assert.ok(f.root.querySelector('.tab-shot'));
  f.render({tabs:[{...f.options.tabs[0],privateBrowsing:true}]});await settle();
