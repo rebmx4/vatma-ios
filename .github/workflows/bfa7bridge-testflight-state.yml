@@ -1,5 +1,5 @@
 {
-  "name": "Read BFA7 TestFlight availability",
+  "name": "Complete approved BFA7 export declaration",
   "on": {
     "push": {
       "branches": [
@@ -35,13 +35,13 @@
           "run": "python3 -m pip install --disable-pip-version-check 'PyJWT[crypto]==2.10.1'"
         },
         {
-          "name": "Read Apple TestFlight availability",
+          "name": "Save and verify build 19 export status",
           "env": {
             "APP_STORE_CONNECT_KEY_IDENTIFIER": "${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}",
             "APP_STORE_CONNECT_ISSUER_ID": "${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}",
             "APP_STORE_CONNECT_PRIVATE_KEY": "${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}"
           },
-          "run": "python3 -B - <<'PY'\nimport json\nfrom store import APP_ID, BUNDLE_ID, read\napp = read(f'/v1/apps/{APP_ID}', **{'fields[apps]': 'bundleId'})['data']['attributes']\nassert app['bundleId'] == BUNDLE_ID\nbuild_id = '2f15d5fa-b546-42a1-8934-f7e5ed71def2'\nbuild = read(f'/v1/builds/{build_id}', **{'fields[builds]': 'version,processingState,usesNonExemptEncryption'})['data']['attributes']\nassert build['version'] == '19'\ndetails = read(f'/v1/builds/{build_id}/buildBetaDetail', **{'fields[buildBetaDetails]': 'internalBuildState,externalBuildState'})['data']['attributes']\nprint('TESTFLIGHT_STATE ' + json.dumps({'build': build['version'], 'processing': build['processingState'], 'internal': details['internalBuildState'], 'external': details['externalBuildState'], 'exportAnswerRecorded': build.get('usesNonExemptEncryption') is not None}, sort_keys=True))\nif details['internalBuildState'] == 'MISSING_EXPORT_COMPLIANCE':\n    prior = read('/v1/builds/da5d27d7-01c2-49fb-b163-a6ffc99da866', **{'fields[builds]': 'version,usesNonExemptEncryption,appEncryptionDeclaration'})['data']\n    declaration = prior.get('relationships', {}).get('appEncryptionDeclaration', {}).get('data')\n    print('PRIOR_EXPORT ' + json.dumps({'build': prior['attributes']['version'], 'answerRecorded': prior['attributes'].get('usesNonExemptEncryption') is not None, 'hasReusableDeclaration': bool(declaration)}, sort_keys=True))\nPY"
+          "run": "python3 -B - <<'PY'\nimport json\nimport time\nfrom store import APP_ID, BUNDLE_ID, read\nbuild_id = '2f15d5fa-b546-42a1-8934-f7e5ed71def2'\npath = f'/v1/builds/{build_id}'\nparameters = {'include': 'app', 'fields[builds]': 'version,processingState,usesNonExemptEncryption,app', 'fields[apps]': 'bundleId'}\nresponse = read(path, **parameters)\nbuild = response['data']\nassert build['id'] == build_id and build['relationships']['app']['data']['id'] == APP_ID\nassert any(app['id'] == APP_ID and app['attributes']['bundleId'] == BUNDLE_ID for app in response.get('included', []))\nassert build['attributes']['version'] == '19' and build['attributes']['processingState'] == 'VALID'\nflag = build['attributes'].get('usesNonExemptEncryption')\nif flag is True:\n    raise RuntimeError('The build already has a different export declaration.')\nif flag is None:\n    submitted = {'data': {'type': 'builds', 'id': build_id, 'attributes': {'usesNonExemptEncryption': False}}}\n    updated = read(path, payload=submitted, method='PATCH')['data']\n    assert updated['id'] == build_id and updated['attributes']['usesNonExemptEncryption'] is False\nassert read(path, **parameters)['data']['attributes']['usesNonExemptEncryption'] is False\nprint('BFA7_EXPORT_SAVED build 19', flush=True)\nfor attempt in range(13):\n    details = read(path + '/buildBetaDetail', **{'fields[buildBetaDetails]': 'internalBuildState,externalBuildState'})['data']['attributes']\n    internal = details['internalBuildState']\n    print('BFA7_INSTALL_STATE ' + json.dumps({'internal': internal, 'external': details['externalBuildState']}), flush=True)\n    if internal == 'IN_BETA_TESTING':\n        break\n    if internal not in {'MISSING_EXPORT_COMPLIANCE', 'PROCESSING', 'READY_FOR_BETA_TESTING'}:\n        raise RuntimeError(f'Unexpected internal state {internal}')\n    if attempt < 12:\n        time.sleep(5)\nPY"
         }
       ]
     }

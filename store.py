@@ -20,7 +20,7 @@ APPROVED_STATES = {
 }
 
 
-def read(path, payload=None, **params):
+def read(path, payload=None, *, method=None, **params):
     if not path.startswith("/v1/"):
         raise ValueError("Expected an App Store Connect API resource")
     timestamp = int(time.time())
@@ -34,16 +34,16 @@ def read(path, payload=None, **params):
     url = f"{API}{path}"
     if params:
         url += "?" + urlencode(params)
+    method = method or ("POST" if payload is not None else "GET")
     try:
         headers = {"Authorization": f"Bearer {token}"}
         body = None
         if payload is not None:
             headers["Content-Type"] = "application/json"
             body = json.dumps(payload).encode()
-        with urlopen(Request(url, data=body, headers=headers), timeout=25) as response:
+        with urlopen(Request(url, data=body, headers=headers, method=method), timeout=25) as response:
             return json.load(response)
     except HTTPError as exc:
-        method = "POST" if payload is not None else "GET"
         try:
             errors = json.load(exc).get("errors", [])
         except (ValueError, OSError):
