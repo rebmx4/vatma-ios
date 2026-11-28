@@ -19,7 +19,8 @@ grep -q testFlightInternalTestingOnly "$RUNNER_TEMP/bfa7-xcode-help"
 keychain initialize
 export CERTIFICATE_PRIVATE_KEY
 CERTIFICATE_PRIVATE_KEY="$(python3 -B -c 'import base64, os, sys; sys.stdout.buffer.write(base64.b64decode(os.environ["CERT_KEY_B64"], validate=True))')"
-app-store-connect fetch-signing-files ru.atma.browser --type IOS_APP_STORE --create
+bundle_id="$(python3 -B -c 'from prepare import BUNDLE_ID; print(BUNDLE_ID)')"
+app-store-connect fetch-signing-files "$bundle_id" --type IOS_APP_STORE --create
 unset CERTIFICATE_PRIVATE_KEY CERT_KEY_B64
 keychain add-certificates
 xcode-project use-profiles --project "$project" --export-options-plist "$options"

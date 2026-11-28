@@ -14,7 +14,7 @@ ICON_URL = (
     "https://raw.githubusercontent.com/rebmx4/vatma-ios/3a128e4e0bbab8e7218f6bccb7699a15653f0e34/"
     "BrowserResources/Assets.xcassets/AppIcon.appiconset/icon-ios-marketing-1024%401x.png"
 )
-BUNDLE_ID = "ru.atma.browser"
+BUNDLE_ID = "ru.atma.app"
 TEAM_ID = "GR3WB4Z646"
 DISPLAY_NAME = "АТМА - браузер"
 HOTSPOT_ENTITLEMENT = "com.apple.developer.networking.HotspotConfiguration"
