@@ -44,7 +44,13 @@ def read(path, payload=None, **params):
             return json.load(response)
     except HTTPError as exc:
         method = "POST" if payload is not None else "GET"
-        raise RuntimeError(f"App Store Connect {method} {path} returned HTTP {exc.code}") from None
+        try:
+            errors = json.load(exc).get("errors", [])
+        except (ValueError, OSError):
+            errors = []
+        codes = [item.get("code", "") for item in errors]
+        safe_codes = ", ".join(code for code in codes if all(c.isupper() or c.isdigit() or c in "._" for c in code))
+        raise RuntimeError(f"App Store Connect {method} {path} returned HTTP {exc.code} {safe_codes}".rstrip()) from None
 
 
 def version_parts(value):
@@ -92,15 +98,17 @@ def preflight():
 
 
 def enable_hotspot():
-    bundles = read("/v1/bundleIds", **{
-        "filter[identifier]": BUNDLE_ID, "fields[bundleIds]": "identifier",
-    })["data"]
+    result = read("/v1/bundleIds", **{
+        "filter[identifier]": BUNDLE_ID,
+        "fields[bundleIds]": "identifier,bundleIdCapabilities",
+        "include": "bundleIdCapabilities", "fields[bundleIdCapabilities]": "capabilityType",
+        "limit[bundleIdCapabilities]": 50,
+    })
+    bundles = result["data"]
     if len(bundles) != 1 or bundles[0]["attributes"]["identifier"] != BUNDLE_ID:
         raise RuntimeError("Could not resolve the ATMA developer identifier")
     bundle_id = bundles[0]["id"]
-    capabilities = read(f"/v1/bundleIds/{bundle_id}/bundleIdCapabilities", **{
-        "fields[bundleIdCapabilities]": "capabilityType", "limit": 100,
-    })["data"]
+    capabilities = result.get("included", [])
     if any(item["attributes"]["capabilityType"] == "HOT_SPOT" for item in capabilities):
         print("Hotspot Configuration is already enabled for ATMA.")
         return
