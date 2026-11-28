@@ -83,12 +83,14 @@ extension BrowserController {
         }
     }
 
-    func exportDownload(_ id: String) throws {
-        guard presentedViewController == nil else {
-            throw BrowserFailure.invalid("Close the active dialog before exporting a file.")
-        }
+    func confirmDownloadInFiles(_ id: String) throws {
         let file = try downloads.fileURL(id: id)
-        present(UIDocumentPickerViewController(forExporting: [file], asCopy: true), animated: true)
+        let location = UIDevice.current.userInterfaceIdiom == .pad ? "onIPad" : "onIPhone"
+        let labels = downloadLabels
+        let device = labels[location] ?? (location == "onIPad" ? "On My iPad" : "On My iPhone")
+        // Downloads already live in the Documents directory exposed to Files.
+        let path = "\(device) › ATMA › \(file.deletingLastPathComponent().lastPathComponent)"
+        showDownloadFeedback(labels["savedFiles"] ?? "Saved to Files", detail: "\(path)\n\(file.lastPathComponent)")
     }
 
     func saveDownloadToPhotos(_ id: String) async throws {

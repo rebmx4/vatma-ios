@@ -145,7 +145,7 @@ extension BrowserController: UIDocumentInteractionControllerDelegate {
         let labels = downloadLabels
         var actions = [UIAction(title: labels["saveFiles"] ?? "Save to Files", image: UIImage(systemName: "folder")) { [weak self] _ in
             guard let self else { return }
-            do { try self.exportDownload(fileID) }
+            do { try self.confirmDownloadInFiles(fileID) }
             catch { self.showDownloadFeedback(error.localizedDescription) }
         }]
         let type = UTType(filenameExtension: (name as NSString).pathExtension)
@@ -163,9 +163,9 @@ extension BrowserController: UIDocumentInteractionControllerDelegate {
         return actions
     }
 
-    func showDownloadFeedback(_ message: String) {
+    func showDownloadFeedback(_ message: String, detail: String? = nil) {
         guard presentedViewController == nil else { return }
-        let alert = UIAlertController(title: message, message: nil, preferredStyle: .alert)
+        let alert = UIAlertController(title: message, message: detail, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "OK", style: .default))
         present(alert, animated: true)
     }

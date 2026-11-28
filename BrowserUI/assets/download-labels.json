@@ -18,6 +18,9 @@
     "saveFiles": "Сохранить в «Файлы»",
     "savePhotos": "Сохранить в «Фото»",
     "savedPhotos": "Сохранено в «Фото»",
+    "savedFiles": "Сохранено в «Файлы»",
+    "onIPhone": "На iPhone",
+    "onIPad": "На iPad",
     "downloadPDF": "Скачать PDF",
     "pdfUnavailable": "PDF недоступен для скачивания"
   },
@@ -40,6 +43,9 @@
     "saveFiles": "Save to Files",
     "savePhotos": "Save to Photos",
     "savedPhotos": "Saved to Photos",
+    "savedFiles": "Saved to Files",
+    "onIPhone": "On My iPhone",
+    "onIPad": "On My iPad",
     "downloadPDF": "Download PDF",
     "pdfUnavailable": "PDF cannot be downloaded"
   },
@@ -62,6 +68,9 @@
     "saveFiles": "In Dateien sichern",
     "savePhotos": "In Fotos sichern",
     "savedPhotos": "In Fotos gesichert",
+    "savedFiles": "In „Dateien“ gesichert",
+    "onIPhone": "Auf meinem iPhone",
+    "onIPad": "Auf meinem iPad",
     "downloadPDF": "PDF laden",
     "pdfUnavailable": "PDF ist nicht zum Download verfügbar"
   },
@@ -84,6 +93,9 @@
     "saveFiles": "Guardar en Archivos",
     "savePhotos": "Guardar en Fotos",
     "savedPhotos": "Guardado en Fotos",
+    "savedFiles": "Guardado en Archivos",
+    "onIPhone": "En mi iPhone",
+    "onIPad": "En mi iPad",
     "downloadPDF": "Descargar PDF",
     "pdfUnavailable": "El PDF no está disponible para descargar"
   },
@@ -106,6 +118,9 @@
     "saveFiles": "Enregistrer dans Fichiers",
     "savePhotos": "Enregistrer dans Photos",
     "savedPhotos": "Enregistré dans Photos",
+    "savedFiles": "Enregistré dans Fichiers",
+    "onIPhone": "Sur mon iPhone",
+    "onIPad": "Sur mon iPad",
     "downloadPDF": "Télécharger le PDF",
     "pdfUnavailable": "Le PDF ne peut pas être téléchargé"
   },
@@ -128,6 +143,9 @@
     "saveFiles": "Salva su File",
     "savePhotos": "Salva in Foto",
     "savedPhotos": "Salvato in Foto",
+    "savedFiles": "Salvato in File",
+    "onIPhone": "Su iPhone",
+    "onIPad": "Su iPad",
     "downloadPDF": "Scarica PDF",
     "pdfUnavailable": "Il PDF non è disponibile per il download"
   },
@@ -150,6 +168,9 @@
     "saveFiles": "Salvar em Arquivos",
     "savePhotos": "Salvar em Fotos",
     "savedPhotos": "Salvo em Fotos",
+    "savedFiles": "Salvo em Arquivos",
+    "onIPhone": "No Meu iPhone",
+    "onIPad": "No Meu iPad",
     "downloadPDF": "Baixar PDF",
     "pdfUnavailable": "O PDF não está disponível para download"
   },
@@ -172,6 +193,9 @@
     "saveFiles": "存储到“文件”",
     "savePhotos": "存储到“照片”",
     "savedPhotos": "已存储到“照片”",
+    "savedFiles": "已存储到“文件”",
+    "onIPhone": "我的 iPhone",
+    "onIPad": "我的 iPad",
     "downloadPDF": "下载 PDF",
     "pdfUnavailable": "无法下载 PDF"
   },
@@ -194,6 +218,9 @@
     "saveFiles": "ファイルに保存",
     "savePhotos": "写真に保存",
     "savedPhotos": "写真に保存しました",
+    "savedFiles": "ファイルに保存しました",
+    "onIPhone": "このiPhone内",
+    "onIPad": "このiPad内",
     "downloadPDF": "PDFをダウンロード",
     "pdfUnavailable": "PDFをダウンロードできません"
   },
@@ -216,6 +243,9 @@
     "saveFiles": "파일에 저장",
     "savePhotos": "사진에 저장",
     "savedPhotos": "사진에 저장됨",
+    "savedFiles": "파일에 저장됨",
+    "onIPhone": "나의 iPhone",
+    "onIPad": "나의 iPad",
     "downloadPDF": "PDF 다운로드",
     "pdfUnavailable": "PDF를 다운로드할 수 없습니다"
   }

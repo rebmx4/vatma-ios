@@ -1522,7 +1522,9 @@ async function showFile(id){
       $('file-preview').before(remove);
     }
     if(document.body.dataset.runtime==='ios')$('file-preview').before(
-      settingButton('Сохранить в «Файлы»','share',()=>api('file/export',{fileId:id}).catch(error=>reportError(error.message))));
+      settingButton('Сохранить в «Файлы»','download',()=>api('file/save-to-files',{fileId:id}).catch(error=>{
+        if(isCurrent())reportError(error.message);
+      })));
     if(document.body.dataset.runtime==='ios'&&file.canSaveToPhotos){
       const save=settingButton('Сохранить в «Фото»','image',async()=>{
         save.disabled=true;
@@ -1744,16 +1746,17 @@ function renderAppForm(app,field) {
   const selectedIcon=normalizeShortcutIconStyle(app?.iconStyle);
   const initialPhoto=shortcutPhotoSource(app?.iconPhoto);
   const siteArtwork=brand({...app,id:app?.id||'site-preview',name:app?.name||'Сайт',iconStyle:'site'},true);
-  const options=[...SHORTCUT_ICON_CHOICES,{id:'photo',label:'Своё фото'}];
+  const [siteIcon,...templates]=SHORTCUT_ICON_CHOICES;
+  const options=[siteIcon,{id:'photo',label:'Своё фото'},...templates];
   const optionMarkup=options.map(({id,label})=>{
     const artwork=id==='site'?siteArtwork:id==='photo'?icon('image'):shortcutIconArtwork(id);
-    return `<label class="shortcut-icon-option" ${id==='photo'&&!initialPhoto?'hidden':''}>
+    return `<label class="shortcut-icon-option">
       <input type="radio" name="iconStyle" value="${id}" ${(id===selectedIcon||id==='site'&&selectedIcon==='photo'&&!initialPhoto)?'checked':''}>
       <span class="shortcut-icon-art">${artwork}</span><span>${label}</span></label>`;
   }).join('');
   const iconChoices=`<fieldset class="shortcut-icon-picker"><legend>Иконка ярлыка</legend><div class="shortcut-icon-options">${optionMarkup}</div><div class="shortcut-photo-editor"></div></fieldset>`;
   const messageChoice=`<label class="message-choice" id="message-choice" hidden><input type="checkbox" name="messageNotifications" ${!app||messagesEnabled(app)?'checked':''}><span><strong>Счётчик сообщений</strong><small>Появится, пока ATMA открыт и сайт показывает число у сообщений. Текст переписки не передаётся.</small></span></label>`;
-  $('sheet-content').innerHTML = `<form id="app-form"><label class="field">Название<input name="name" aria-label="Название приложения" maxlength="36" placeholder="Например, мой банк" value="${escape(app?.name || '')}" required></label><label class="field">Адрес сайта<input name="url" aria-label="Адрес приложения" placeholder="https://example.com" value="${escape(app?.url || '')}" required autocomplete="off"></label>${iconChoices}${messageChoice}<button class="primary-button" type="submit">${submitLabel}</button></form>`;
+  $('sheet-content').innerHTML = `<form id="app-form"${field==='icon'?' class="shortcut-icon-form"':''}><label class="field">Название<input name="name" aria-label="Название приложения" maxlength="36" placeholder="Например, мой банк" value="${escape(app?.name || '')}" required></label><label class="field">Адрес сайта<input name="url" aria-label="Адрес приложения" placeholder="https://example.com" value="${escape(app?.url || '')}" required autocomplete="off"></label>${iconChoices}${messageChoice}<button class="primary-button" type="submit">${submitLabel}</button></form>`;
   const urlInput=$('app-form').elements.namedItem('url'),messageToggle=$('app-form').elements.namedItem('messageNotifications');
   const gallery=$('app-form').querySelector('.shortcut-icon-picker');
   const photoRadio=gallery.querySelector('[value=photo]');
@@ -1761,18 +1764,12 @@ function renderAppForm(app,field) {
   const photoEditor=field==='name'?null:createShortcutPhotoEditor(photoEditorRegion,{
     initialPhoto,translate:localization.t,onError:reportError,
     onChange:()=>{
-      photoRadio.closest('label').hidden=false;
-      if(!photoRadio.checked){
-        photoRadio.checked=true;
-        photoRadio.dispatchEvent(new Event('change',{bubbles:true}));
-        photoEditorRegion.scrollIntoView({block:'nearest'});
-      }
       reportError('');
     }
   });
-  const syncPhotoEditor=()=>{photoEditorRegion.classList.toggle('show-crop',photoRadio.checked);};
-  gallery.addEventListener('change',syncPhotoEditor);
-  syncPhotoEditor();
+  gallery.addEventListener('change',event=>{
+    if(field==='icon'&&event.target===photoRadio)$('sheet-content').scrollTop=0;
+  });
   const updateMessageChoice=()=>{const raw=urlInput.value.trim(),value=/^[a-z][\w+.-]*:/i.test(raw)?raw:`https://${raw}`;const supported=scope==='public'&&Boolean(messageProvider(value));$('message-choice').hidden=!supported;messageToggle.disabled=!supported;};
   urlInput.addEventListener('input',updateMessageChoice);updateMessageChoice();
   $('app-form').addEventListener('submit', async event => {
