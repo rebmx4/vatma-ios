@@ -1,4 +1,4 @@
-"""Receive authenticated BFA7 Bridge diagnostic events on a local PC."""
+"""Receive authenticated BFA7 Bridge diagnostic events on a PC or behind an HTTPS reverse proxy."""
 
 import argparse
 import base64
@@ -21,6 +21,7 @@ from pathlib import Path
 
 
 EVENT_PATH = "/v1/events"
+REMOTE_ENDPOINT = "https://vatma.ru/bfa7-diagnostics/v1/events"
 MAX_BODY = 64 * 1024
 MAX_BATCH = 64
 CODE = re.compile(r"[a-z][a-z0-9_.-]{0,95}", re.ASCII)
@@ -37,7 +38,7 @@ def read_config(state):
     return json.loads((state / "receiver.json").read_text(encoding="utf-8"))
 
 
-def initialize(state, host, port, openssl, qr=False):
+def initialize(state, host, port, openssl, qr=False, *, remote=False):
     address = ipaddress.IPv4Address(host)
     if not any(address in ipaddress.IPv4Network(network) for network in (
         "10.0.0.0/8", "127.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"
@@ -45,33 +46,38 @@ def initialize(state, host, port, openssl, qr=False):
         raise ValueError("Use the PC's local IPv4 address.")
     if not 1024 <= port <= 65535:
         raise ValueError("Port must be in the range 1024–65535.")
-    state.mkdir(parents=True, exist_ok=False)
-    key, cert = state / "key.pem", state / "cert.pem"
-    subprocess.run(
-        [
-            openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes",
-            "-keyout", str(key), "-out", str(cert), "-sha256", "-days", "90",
-            "-subj", "/CN=BFA7 Bridge Diagnostics",
-            "-addext", f"subjectAltName=IP:{address}",
-            "-addext", "basicConstraints=critical,CA:FALSE",
-            "-addext", "keyUsage=critical,digitalSignature,keyEncipherment",
-            "-addext", "extendedKeyUsage=serverAuth",
-        ],
-        check=True,
-        capture_output=True,
-    )
-    key.chmod(0o600)
+    if remote and not address.is_loopback:
+        raise ValueError("The server behind the HTTPS proxy must bind to loopback.")
+    state.mkdir(parents=True, exist_ok=False, mode=0o700)
     token = secrets.token_hex(32)
-    fingerprint = hashlib.sha256(
-        ssl.PEM_cert_to_DER_cert(cert.read_text(encoding="ascii"))
-    ).hexdigest()
     config = {"host": host, "port": port, "token_hash": secret_digest(token)}
-    (state / "receiver.json").write_text(json.dumps(config), encoding="utf-8")
-    pairing = {
-        "endpoint": f"https://{host}:{port}{EVENT_PATH}",
-        "fingerprint": fingerprint,
-        "token": token,
-    }
+    pairing = {"token": token}
+    if remote:
+        config["loopback_http"] = True
+        pairing["endpoint"] = REMOTE_ENDPOINT
+    else:
+        key, cert = state / "key.pem", state / "cert.pem"
+        subprocess.run(
+            [
+                openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                "-keyout", str(key), "-out", str(cert), "-sha256", "-days", "90",
+                "-subj", "/CN=BFA7 Bridge Diagnostics",
+                "-addext", f"subjectAltName=IP:{address}",
+                "-addext", "basicConstraints=critical,CA:FALSE",
+                "-addext", "keyUsage=critical,digitalSignature,keyEncipherment",
+                "-addext", "extendedKeyUsage=serverAuth",
+            ],
+            check=True,
+            capture_output=True,
+        )
+        key.chmod(0o600)
+        fingerprint = hashlib.sha256(
+            ssl.PEM_cert_to_DER_cert(cert.read_text(encoding="ascii"))
+        ).hexdigest()
+        pairing.update(endpoint=f"https://{host}:{port}{EVENT_PATH}", fingerprint=fingerprint)
+    config_file = state / "receiver.json"
+    config_file.write_text(json.dumps(config), encoding="utf-8")
+    config_file.chmod(0o600)
     encoded = base64.urlsafe_b64encode(
         json.dumps(pairing, separators=(",", ":")).encode("utf-8")
     ).decode("ascii").rstrip("=")
@@ -162,20 +168,26 @@ class LocalServer(http.server.ThreadingHTTPServer):
         self.config = read_config(state)
         self.database = state / "events.sqlite3"
         prepare_database(self.database)
-        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        context.minimum_version = ssl.TLSVersion.TLSv1_2
-        context.load_cert_chain(state / "cert.pem", state / "key.pem")
-        super().__init__((self.config["host"], self.config["port"] if port is None else port), Handler)
-        self.context = context
+        host = self.config["host"]
+        self.context = None
+        if self.config.get("loopback_http"):
+            if not ipaddress.IPv4Address(host).is_loopback:
+                raise ValueError("The server behind the HTTPS proxy must bind to loopback.")
+        else:
+            self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            self.context.minimum_version = ssl.TLSVersion.TLSv1_2
+            self.context.load_cert_chain(state / "cert.pem", state / "key.pem")
+        super().__init__((host, self.config["port"] if port is None else port), Handler)
 
     def process_request_thread(self, request, client_address):
         try:
             request.settimeout(6)
-            secured = self.context.wrap_socket(request, server_side=True)
+            if self.context is not None:
+                request = self.context.wrap_socket(request, server_side=True)
         except OSError:
             request.close()
             return
-        super().process_request_thread(secured, client_address)
+        super().process_request_thread(request, client_address)
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -198,25 +210,30 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         authorization = self.headers.get("Authorization", "")
         prefix, separator, token = authorization.partition(" ")
-        if (
-            prefix != "Bearer"
-            or not separator
-            or not SECRET.fullmatch(token)
-            or not hmac.compare_digest(secret_digest(token), self.server.config["token_hash"])
-        ):
+        authenticated = (
+            prefix == "Bearer"
+            and separator == " "
+            and SECRET.fullmatch(token) is not None
+            and hmac.compare_digest(secret_digest(token), self.server.config["token_hash"])
+        )
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 1 <= length <= MAX_BODY:
+                self.reply(413 if authenticated else 401)
+                return
+            payload = self.rfile.read(length)
+        except (ValueError, OSError):
+            self.reply(400 if authenticated else 401)
+            return
+        if not authenticated:
             self.reply(401)
             return
 
         try:
-            length = int(self.headers.get("Content-Length", "0"))
-            if not 1 <= length <= MAX_BODY:
-                self.reply(413)
-                return
-            payload = self.rfile.read(length)
             if len(payload) != length:
                 raise ValueError("Truncated body.")
             rows = validate_batch(payload)
-        except (ValueError, AttributeError, TypeError, KeyError, RecursionError, OSError):
+        except (ValueError, AttributeError, TypeError, KeyError, RecursionError):
             self.reply(400)
             return
         try:
@@ -267,13 +284,14 @@ def main():
     init.add_argument("--port", type=int, default=18767)
     init.add_argument("--openssl", default="openssl")
     init.add_argument("--qr", action="store_true")
+    init.add_argument("--remote", action="store_true", help="Use vatma.ru HTTPS and bind the upstream to loopback.")
     commands.add_parser("serve")
     monitor = commands.add_parser("tail")
     monitor.add_argument("--after", type=int, default=0)
     monitor.add_argument("--follow", action="store_true")
     args = parser.parse_args()
     if args.command == "init":
-        initialize(args.state, args.host, args.port, args.openssl, args.qr)
+        initialize(args.state, args.host, args.port, args.openssl, args.qr, remote=args.remote)
         print("Pairing page created in the receiver state directory.")
     elif args.command == "serve":
         with LocalServer(args.state) as server:

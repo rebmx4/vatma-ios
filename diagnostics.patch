@@ -72,10 +72,9 @@ index 13f2cf4..7605d08 100644
                  .environmentObject(glasses.protocolLab)
 diff --git a/BFA7Bridge/BFA7Diagnostics.swift b/BFA7Bridge/BFA7Diagnostics.swift
 new file mode 100644
-index 0000000..a050571
 --- /dev/null
 +++ b/BFA7Bridge/BFA7Diagnostics.swift
-@@ -0,0 +1,316 @@
+@@ -0,0 +1,337 @@
 +import Foundation
 +import Combine
 +import CryptoKit
@@ -83,10 +82,16 @@ index 0000000..a050571
 +
 +struct BFA7DiagnosticConfiguration: Codable, Sendable {
 +    let endpoint: URL
-+    let fingerprint: String
++    let fingerprint: String?
 +    let token: String
 +
 +    private static let key = "ru.atma.app.BFA7Bridge.Diagnostics"
++    private static let remoteHost = "vatma.ru"
++    private static let remotePath = "/bfa7-diagnostics/v1/events"
++
++    var queueDirectoryName: String {
++        fingerprint ?? Self.remoteHost
++    }
 +
 +    static func decode(code: String) -> Self? {
 +        var encoded = code.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -103,22 +108,30 @@ index 0000000..a050571
 +    }
 +
 +    private var isValid: Bool {
-+        guard endpoint.scheme == "https", let host = endpoint.host, let port = endpoint.port,
-+              (1024...65535).contains(port), endpoint.path == "/v1/events",
-+              endpoint.user == nil, endpoint.password == nil, endpoint.query == nil, endpoint.fragment == nil else {
++        let hex = CharacterSet(charactersIn: "0123456789abcdef")
++        guard endpoint.scheme == "https", let host = endpoint.host,
++              endpoint.user == nil, endpoint.password == nil, endpoint.query == nil,
++              endpoint.fragment == nil, token.utf8.count == 64,
++              token.unicodeScalars.allSatisfy(hex.contains) else {
++            return false
++        }
++
++        if host == Self.remoteHost {
++            return (endpoint.port == nil || endpoint.port == 443)
++                && endpoint.path == Self.remotePath && fingerprint == nil
++        }
++
++        guard let port = endpoint.port, (1024...65535).contains(port),
++              endpoint.path == "/v1/events", let fingerprint, fingerprint.utf8.count == 64,
++              fingerprint.unicodeScalars.allSatisfy(hex.contains) else {
 +            return false
 +        }
 +        let segments = host.split(separator: ".", omittingEmptySubsequences: false)
-+        guard segments.count == 4 else { return false }
 +        let address = segments.compactMap { UInt8($0) }
-+        guard address.count == 4 else { return false }
-+        let local = address[0] == 10 || address[0] == 127
++        guard segments.count == 4, address.count == 4 else { return false }
++        return address[0] == 10 || address[0] == 127
 +            || (address[0] == 172 && (16...31).contains(address[1]))
 +            || (address[0] == 192 && address[1] == 168)
-+        let hex = CharacterSet(charactersIn: "0123456789abcdef")
-+        return local && fingerprint.utf8.count == 64 && token.utf8.count == 64
-+            && fingerprint.unicodeScalars.allSatisfy(hex.contains)
-+            && token.unicodeScalars.allSatisfy(hex.contains)
 +    }
 +
 +    private static var keychainQuery: [String: Any] {
@@ -164,9 +177,9 @@ index 0000000..a050571
 +
 +private final class BFA7DiagnosticTrust: NSObject, URLSessionTaskDelegate {
 +    private let host: String
-+    private let fingerprint: String
++    private let fingerprint: String?
 +
-+    init(host: String, fingerprint: String) {
++    init(host: String, fingerprint: String?) {
 +        self.host = host
 +        self.fingerprint = fingerprint
 +    }
@@ -174,8 +187,15 @@ index 0000000..a050571
 +    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
 +                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
 +        guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
-+              challenge.protectionSpace.host == host,
-+              let trust = challenge.protectionSpace.serverTrust,
++              challenge.protectionSpace.host == host else {
++            completionHandler(.cancelAuthenticationChallenge, nil)
++            return
++        }
++        guard let fingerprint else {
++            completionHandler(.performDefaultHandling, nil)
++            return
++        }
++        guard let trust = challenge.protectionSpace.serverTrust,
 +              let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
 +              let certificate = chain.first,
 +              SHA256.hash(data: SecCertificateCopyData(certificate) as Data)
@@ -368,7 +388,7 @@ index 0000000..a050571
 +                for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true
 +            )
 +            let directory = support.appendingPathComponent("BFA7Diagnostics", isDirectory: true)
-+                .appendingPathComponent(configuration.fingerprint, isDirectory: true)
++                .appendingPathComponent(configuration.queueDirectoryName, isDirectory: true)
 +            if save { try configuration.save() }
 +            await stopDelivery()
 +            let id = configurationID
@@ -384,7 +404,7 @@ index 0000000..a050571
 +            receiver = configuration.endpoint.host
 +            pending = 0
 +            delivered = 0
-+            status = "Подключаюсь к ПК"
++            status = "Подключаюсь к приёмнику"
 +            record("diagnostics.started")
 +        } catch {
 +            receiver = nil
@@ -477,7 +497,6 @@ index 0000000..72591d2
 +}
 diff --git a/BFA7Bridge/BFA7DiagnosticsView.swift b/BFA7Bridge/BFA7DiagnosticsView.swift
 new file mode 100644
-index 0000000..5fbaf65
 --- /dev/null
 +++ b/BFA7Bridge/BFA7DiagnosticsView.swift
 @@ -0,0 +1,60 @@
@@ -495,7 +514,7 @@ index 0000000..5fbaf65
 +                Section {
 +                    LabeledContent("Статус", value: diagnostics.status)
 +                    if let receiver = diagnostics.receiver {
-+                        LabeledContent("ПК", value: receiver)
++                        LabeledContent("Приёмник", value: receiver)
 +                        LabeledContent("В очереди", value: String(diagnostics.pending))
 +                        LabeledContent("Доставлено", value: String(diagnostics.delivered))
 +                        Button("Остановить отправку", role: .destructive) {
@@ -521,7 +540,7 @@ index 0000000..5fbaf65
 +                    }
 +                    .disabled(code.isEmpty || diagnostics.isChanging)
 +                } footer: {
-+                    Text("Приложение отправляет на ПК время, действие и статус. Записи и снимки хранятся в приложении.")
++                    Text("Приложение отправляет в журнал время, действие и статус. Записи и снимки хранятся в приложении.")
 +                }
 +            }
 +            .navigationTitle("Онлайн-диагностика")

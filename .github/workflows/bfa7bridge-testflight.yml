@@ -3,7 +3,7 @@
   "on": {
     "push": {
       "branches": [
-        "test/bfa7bridge-atma-live-diagnostics-20261128"
+        "test/bfa7bridge-atma-remote-diagnostics-20261128"
       ]
     }
   },

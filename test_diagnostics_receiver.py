@@ -91,6 +91,24 @@ class ReceiverTest(unittest.TestCase):
             with self.assertRaises(ssl.SSLCertVerificationError):
                 self.request(port, [event("test")], trusted=False)
 
+    def test_remote_receiver_requires_loopback_and_valid_token(self):
+        state = Path(self.temp.name) / "remote-receiver"
+        with self.assertRaises(ValueError):
+            initialize(state, "192.168.0.7", 18769, "unused", remote=True)
+        port = available_port()
+        initialize(state, "127.0.0.1", port, "unused", remote=True)
+        settings = pairing(state)
+        self.assertEqual(settings["endpoint"], "https://vatma.ru/bfa7-diagnostics/v1/events")
+        self.assertNotIn("fingerprint", settings)
+        self.assertFalse((state / "key.pem").exists())
+        payload = json.dumps({"version": 1, "events": [event("test.remote")]})
+        with run_receiver(state, port):
+            for token, expected in [("0" * 64, 401), (settings["token"], 204), (settings["token"], 204)]:
+                with contextlib.closing(http.client.HTTPConnection("127.0.0.1", port, timeout=3)) as client:
+                    client.request("POST", "/v1/events", body=payload, headers={"Authorization": "Bearer " + token})
+                    self.assertEqual(client.getresponse().status, expected)
+        self.assertEqual([row[3] for row in read_events(state / "events.sqlite3", 0)], ["test.remote"])
+
     @unittest.skipUnless(os.environ.get("BFA7_SWIFT_TEST"), "The Swift client test runs on macOS.")
     def test_swift_delivery_after_process_restart(self):
         outbox = Path(self.temp.name) / "swift-outbox"

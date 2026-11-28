@@ -9,6 +9,7 @@ enum DiagnosticsTestError: Error {
 @main
 struct DiagnosticsDeliveryTest {
     static func main() async throws {
+        try checkRemotePairing()
         guard CommandLine.arguments.count == 4 else { throw DiagnosticsTestError.invalidSetup }
         let page = try String(contentsOfFile: CommandLine.arguments[1], encoding: .utf8)
         guard let start = page.range(of: "bfa7diag://pair/"),
@@ -50,4 +51,23 @@ struct DiagnosticsDeliveryTest {
             throw DiagnosticsTestError.unexpectedQueueCount
         }
     }
+
+    private static func checkRemotePairing() throws {
+        let endpoint = "https://vatma.ru/bfa7-diagnostics/v1/events"
+        let token = String(repeating: "a", count: 64)
+        func decode(_ url: String, token input: String? = nil) throws -> BFA7DiagnosticConfiguration? {
+            let payload = try JSONEncoder().encode(["endpoint": url, "token": input ?? token])
+            return BFA7DiagnosticConfiguration.decode(code: payload.base64EncodedString())
+        }
+        guard let paired = try decode(endpoint), paired.fingerprint == nil,
+              paired.endpoint.absoluteString == endpoint,
+              try decode(endpoint + "?extra=1") == nil,
+              try decode(endpoint.replacingOccurrences(of: "vatma.ru", with: "vatma.ru.example.com")) == nil,
+              try decode(endpoint.replacingOccurrences(of: "vatma.ru", with: "vatma.ru:8443")) == nil,
+              try decode("https://vatma.ru/v1/events") == nil,
+              try decode(endpoint, token: "invalid") == nil else {
+            throw DiagnosticsTestError.invalidSetup
+        }
+    }
+
 }
