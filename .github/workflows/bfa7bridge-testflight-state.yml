@@ -1,0 +1,49 @@
+{
+  "name": "Read BFA7 TestFlight availability",
+  "on": {
+    "push": {
+      "branches": [
+        "audit/bfa7bridge-remote-testflight-state-20261128"
+      ]
+    }
+  },
+  "permissions": {
+    "contents": "read"
+  },
+  "jobs": {
+    "status": {
+      "if": "github.repository == 'rebmx4/vatma-ios'",
+      "runs-on": "ubuntu-latest",
+      "timeout-minutes": 5,
+      "steps": [
+        {
+          "name": "Check out the read-only enquiry",
+          "uses": "actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683",
+          "with": {
+            "persist-credentials": false
+          }
+        },
+        {
+          "name": "Set up Python",
+          "uses": "actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1",
+          "with": {
+            "python-version": "3.12"
+          }
+        },
+        {
+          "name": "Install the JWT reader",
+          "run": "python3 -m pip install --disable-pip-version-check 'PyJWT[crypto]==2.10.1'"
+        },
+        {
+          "name": "Read Apple TestFlight availability",
+          "env": {
+            "APP_STORE_CONNECT_KEY_IDENTIFIER": "${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}",
+            "APP_STORE_CONNECT_ISSUER_ID": "${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}",
+            "APP_STORE_CONNECT_PRIVATE_KEY": "${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}"
+          },
+          "run": "python3 -B - <<'PY'\nimport json\nfrom store import APP_ID, BUNDLE_ID, read\napp = read(f'/v1/apps/{APP_ID}', **{'fields[apps]': 'bundleId'})['data']['attributes']\nassert app['bundleId'] == BUNDLE_ID\nbuild_id = '2f15d5fa-b546-42a1-8934-f7e5ed71def2'\nbuild = read(f'/v1/builds/{build_id}', **{'fields[builds]': 'version,processingState,usesNonExemptEncryption'})['data']['attributes']\nassert build['version'] == '19'\ndetails = read(f'/v1/builds/{build_id}/buildBetaDetail', **{'fields[buildBetaDetails]': 'internalBuildState,externalBuildState'})['data']['attributes']\nprint('TESTFLIGHT_STATE ' + json.dumps({'build': build['version'], 'processing': build['processingState'], 'internal': details['internalBuildState'], 'external': details['externalBuildState'], 'exportAnswerRecorded': build.get('usesNonExemptEncryption') is not None}, sort_keys=True))\nif details['internalBuildState'] == 'MISSING_EXPORT_COMPLIANCE':\n    prior = read('/v1/builds/da5d27d7-01c2-49fb-b163-a6ffc99da866', **{'fields[builds]': 'version,usesNonExemptEncryption,appEncryptionDeclaration'})['data']\n    declaration = prior.get('relationships', {}).get('appEncryptionDeclaration', {}).get('data')\n    print('PRIOR_EXPORT ' + json.dumps({'build': prior['attributes']['version'], 'answerRecorded': prior['attributes'].get('usesNonExemptEncryption') is not None, 'hasReusableDeclaration': bool(declaration)}, sort_keys=True))\nPY"
+        }
+      ]
+    }
+  }
+}
