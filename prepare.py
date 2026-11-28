@@ -13,11 +13,11 @@ SOURCE_SHA256 = "ce9dc33682e7a900c9dc8c11bb15277b3531136b618746d7f5d657c037a4443
 SOURCE_URL = f"https://codeload.github.com/mraxeart-svg/BFA7Bridge/zip/{SOURCE_REVISION}"
 BUNDLE_ID = "ru.atma.app"
 TEAM_ID = "GR3WB4Z646"
-DISPLAY_NAME = "Гагарка"
+DISPLAY_NAME = "АТМА - браузер"
 HOTSPOT_ENTITLEMENT = "com.apple.developer.networking.HotspotConfiguration"
 PACKAGING_DIR = Path(__file__).resolve().parent
 APP_ICON = PACKAGING_DIR / "ios" / "AppIcon.png"
-GAGARKA_SOURCES = ("GagarkaConnection.swift", "GagarkaHome.swift")
+GAGARKA_SOURCES = ("GagarkaConnection.swift", "GagarkaHome.swift", "GagarkaDesign.swift")
 
 
 def verified_bytes(path, url, expected_hash):
@@ -139,6 +139,13 @@ def prepare(source_bytes, icon, output):
         (resources / "PrivacyInfo.xcprivacy").write_bytes(plistlib.dumps(manifest))
         info = {"author": "xcode", "version": 1}
         (assets / "Contents.json").write_text(json.dumps({"info": info}), encoding="utf-8")
+        artwork = assets / "GlassesHero.imageset"
+        artwork.mkdir()
+        (artwork / "GlassesHero.png").write_bytes((PACKAGING_DIR / "ios" / "GlassesHero.png").read_bytes())
+        (artwork / "Contents.json").write_text(
+            json.dumps({"images": [{"filename": "GlassesHero.png", "idiom": "universal"}], "info": info}),
+            encoding="utf-8",
+        )
         (app_icon / "AppIcon.png").write_bytes(icon)
         icon_set = {
             "images": [{"filename": "AppIcon.png", "idiom": "universal", "platform": "ios", "size": "1024x1024"}],

@@ -47,6 +47,20 @@
           "run": "python3 -B -m unittest -v test_store.py"
         },
         {
+          "name": "Compile and launch on an iPhone simulator",
+          "run": "set -euo pipefail\nproject=\"$RUNNER_TEMP/BFA7Bridge/BFA7Bridge.xcodeproj\"\nderived=\"$RUNNER_TEMP/bfa7-simulator-build\"\nsimulator=\"$(xcrun simctl list devices available --json | python3 -B -c 'import json, sys; devices = [d for group in json.load(sys.stdin)[\"devices\"].values() for d in group if d[\"name\"].startswith(\"iPhone\")]; print(devices[0][\"udid\"])')\"\ntrap 'xcrun simctl shutdown \"$simulator\" >/dev/null 2>&1 || true' EXIT\nxcodebuild -quiet build -project \"$project\" -scheme BFA7Bridge -configuration Debug \\\n  -destination \"platform=iOS Simulator,id=$simulator\" -derivedDataPath \"$derived\" \\\n  CODE_SIGNING_ALLOWED=NO\nxcrun simctl boot \"$simulator\"\nxcrun simctl bootstatus \"$simulator\" -b\nxcrun simctl install \"$simulator\" \"$derived/Build/Products/Debug-iphonesimulator/BFA7Bridge.app\"\nbundle=\"$(python3 -B -c 'from prepare import BUNDLE_ID; print(BUNDLE_ID)')\"\nxcrun simctl launch \"$simulator\" \"$bundle\"\nsleep 3\nxcrun simctl io \"$simulator\" screenshot \"$RUNNER_TEMP/atma-dashboard.png\""
+        },
+        {
+          "name": "Save the simulator screenshot",
+          "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+          "with": {
+            "name": "atma-dashboard-preview",
+            "path": "${{ runner.temp }}/atma-dashboard.png",
+            "if-no-files-found": "error",
+            "retention-days": 7
+          }
+        },
+        {
           "name": "Install the pinned signing tools",
           "run": "python3 -m venv \"$RUNNER_TEMP/bfa7-venv\"\n\"$RUNNER_TEMP/bfa7-venv/bin/pip\" install --disable-pip-version-check codemagic-cli-tools==0.70.0\nprintf \"%s\\n\" \"$RUNNER_TEMP/bfa7-venv/bin\" >> \"$GITHUB_PATH\""
         },

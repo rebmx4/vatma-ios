@@ -16,32 +16,37 @@ struct GagarkaHome: View {
     }
 
     var body: some View {
-        NavigationStack {
-            List {
-                Section("Подключение очков") {
-                    connection
+        GagarkaPage("Очки") {
+            GagarkaPanel {
+                Label("Подключение очков", systemImage: "eyeglasses")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                connection
+            }
+            .buttonStyle(.bordered)
+
+            GagarkaPanel {
+                Label("Микрофон", systemImage: "mic")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                microphone
+            }
+            .buttonStyle(.bordered)
+
+            GagarkaPanel {
+                Button {
+                    diagnostics.record("ui.device.open_diagnostics")
+                    diagnostics.showsSettings = true
+                } label: {
+                    GagarkaRow(title: "Онлайн-диагностика", symbol: "waveform.path",
+                               detail: diagnostics.receiver == nil ? nil : diagnostics.status)
                 }
-                Section("Микрофон") {
-                    microphone
-                }
-                Section {
-                    Button {
-                        diagnostics.record("ui.device.open_diagnostics")
-                        diagnostics.showsSettings = true
-                    } label: {
-                        Label("Онлайн-диагностика", systemImage: "waveform.path")
-                    }
-                    if diagnostics.receiver != nil {
-                        Text(diagnostics.status)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                    Button(action: showBluetoothDetails) {
-                        Label("Подробности Bluetooth", systemImage: "info.circle")
-                    }
+                Divider()
+                Button(action: showBluetoothDetails) {
+                    GagarkaRow(title: "Подробности Bluetooth", symbol: "info.circle")
                 }
             }
-            .navigationTitle("Гагарка")
+            .buttonStyle(.plain)
         }
     }
 
@@ -51,7 +56,7 @@ struct GagarkaHome: View {
             if glasses.linkState == .connected {
                 Label("Связь с очками установлена", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.green)
-                Button("Отключить «Гагарку» от очков") {
+                Button("Отключить очки") {
                     diagnostics.record("ui.device.disconnect")
                     glasses.disconnect()
                 }
@@ -102,7 +107,7 @@ struct GagarkaHome: View {
                 }
             }
         case .unauthorized:
-            Text("Разреши «Гагарке» доступ к Bluetooth в настройках iPhone.")
+            Text("Разреши приложению доступ к Bluetooth в настройках iPhone.")
                 .foregroundStyle(.secondary)
             Button("Открыть настройки приложения") {
                 if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }

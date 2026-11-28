@@ -16,40 +16,130 @@ index 6984a0ffea2d1599b54ac302c45aea0510d9a633..5b325023519e64df81bb08d73e0a2b48
  
  struct BFA7GATTCharacteristic: Identifiable, Hashable {
 diff --git a/BFA7Bridge/ContentView.swift b/BFA7Bridge/ContentView.swift
-index cfcee6243403aab1e9801196d6a99d688a202f87..a1f7faf3cd4e687146a031a641cca6b8e0fb6884 100644
 --- a/BFA7Bridge/ContentView.swift
 +++ b/BFA7Bridge/ContentView.swift
-@@ -4,22 +4,24 @@ import UIKit
+@@ -3,39 +3,113 @@
+ 
  struct ContentView: View {
      @Environment(\.scenePhase) private var scenePhase
-     @State private var tab = "device"
-+    @State private var showBluetoothDetails = false
+-    @State private var tab = "device"
++    @EnvironmentObject private var diagnostics: BFA7Diagnostics
++    @State private var tab = "today"
++    @State private var tool: Tool?
++
++    private enum Tool: String, Identifiable {
++        case device, capture, ask, lab
++
++        var id: String { rawValue }
++    }
  
      var body: some View {
          TabView(selection: $tab) {
 -            DeviceView()
 -                .tabItem { Label("Device", systemImage: "eyeglasses") }
-+            GagarkaHome { showBluetoothDetails = true }
++            GagarkaToday(showRecords: { tab = "records" }, showGlasses: { tab = "device" })
++                .tabItem { Label("Сегодня", systemImage: "calendar") }
++                .tag("today")
++            records
++                .tabItem { Label("Записи", systemImage: "clock.arrow.circlepath") }
++                .tag("records")
++            GagarkaHome { open(.device) }
 +                .tabItem { Label("Очки", systemImage: "eyeglasses") }
                  .tag("device")
-             CaptureView()
+-            CaptureView()
 -                .tabItem { Label("Capture", systemImage: "photo.on.rectangle") }
-+                .tabItem { Label("Медиа", systemImage: "photo.on.rectangle") }
-                 .tag("capture")
-             AskView()
+-                .tag("capture")
+-            AskView()
 -                .tabItem { Label("Ask", systemImage: "mic.badge.plus") }
-+                .tabItem { Label("Голос", systemImage: "mic.badge.plus") }
-                 .tag("ask")
-             LabView()
+-                .tag("ask")
+-            LabView()
 -                .tabItem { Label("Lab", systemImage: "waveform.path.ecg.rectangle") }
-+                .tabItem { Label("Лаборатория", systemImage: "waveform.path.ecg.rectangle") }
-                 .tag("lab")
-         }
-+        .sheet(isPresented: $showBluetoothDetails) { DeviceView() }
-         .onChange(of: tab) { _, tab in BFA7Diagnostics.shared.record("ui.tab", result: tab) }
+-                .tag("lab")
+-        }
+-        .onChange(of: tab) { _, tab in BFA7Diagnostics.shared.record("ui.tab", result: tab) }
++            settings
++                .tabItem { Label("Настройки", systemImage: "gearshape") }
++                .tag("settings")
++        }
++        .tint(GagarkaPalette.accent)
++        .preferredColorScheme(.dark)
++        .sheet(item: $tool) { item in
++            Group {
++                switch item {
++                case .device: DeviceView()
++                case .capture: CaptureView()
++                case .ask: AskView()
++                case .lab: LabView()
++                }
++            }
++            .presentationDragIndicator(.visible)
++        }
++        .onChange(of: tab) { _, tab in diagnostics.record("ui.tab", result: tab) }
          .onChange(of: scenePhase) { _, phase in
              switch phase {
-@@ -33,9 +35,9 @@ struct ContentView: View {
+-            case .active: BFA7Diagnostics.shared.record("app.lifecycle", result: "active")
+-            case .inactive: BFA7Diagnostics.shared.record("app.lifecycle", result: "inactive")
+-            case .background: BFA7Diagnostics.shared.record("app.lifecycle", result: "background")
++            case .active: diagnostics.record("app.lifecycle", result: "active")
++            case .inactive: diagnostics.record("app.lifecycle", result: "inactive")
++            case .background: diagnostics.record("app.lifecycle", result: "background")
+             @unknown default: break
+             }
+         }
+     }
++
++    private var records: some View {
++        GagarkaPage("Записи") {
++            GagarkaJournal()
++
++            GagarkaPanel {
++                Button {
++                    open(.capture)
++                } label: {
++                    GagarkaRow(title: "Фото и видео с очков", symbol: "photo.on.rectangle", detail: "Импорт медиа")
++                }
++                Divider()
++                Button {
++                    open(.ask)
++                } label: {
++                    GagarkaRow(title: "Распознать речь", symbol: "text.quote", detail: "Голосовой режим")
++                }
++            }
++            .buttonStyle(.plain)
++        }
++    }
++
++    private var settings: some View {
++        GagarkaPage("Настройки") {
++            GagarkaPanel {
++                Button {
++                    open(.ask)
++                } label: {
++                    GagarkaRow(title: "Голосовой режим", symbol: "mic")
++                }
++                Divider()
++                Button {
++                    diagnostics.record("ui.device.open_diagnostics")
++                    diagnostics.showsSettings = true
++                } label: {
++                    GagarkaRow(title: "Онлайн-диагностика", symbol: "waveform.path",
++                               detail: diagnostics.receiver == nil ? nil : diagnostics.status)
++                }
++                Divider()
++                Button {
++                    open(.lab)
++                } label: {
++                    GagarkaRow(title: "Лаборатория", symbol: "waveform.path.ecg.rectangle")
++                }
++            }
++            .buttonStyle(.plain)
++        }
++    }
++
++    private func open(_ tool: Tool) {
++        diagnostics.record("ui.tab", result: tool.rawValue)
++        self.tool = tool
++    }
  }
  
  private struct DeviceView: View {
@@ -60,7 +150,7 @@ index cfcee6243403aab1e9801196d6a99d688a202f87..a1f7faf3cd4e687146a031a641cca6b8
      @State private var scannerExpanded = true
      @State private var gattExpanded = false
      @State private var capabilitiesExpanded = false
-@@ -46,20 +48,6 @@ private struct DeviceView: View {
+@@ -46,20 +120,6 @@
      var body: some View {
          NavigationStack {
              List {
@@ -81,7 +171,7 @@ index cfcee6243403aab1e9801196d6a99d688a202f87..a1f7faf3cd4e687146a031a641cca6b8
                  Section("Bluetooth") {
                      HStack {
                          Text("Состояние")
-@@ -111,6 +99,7 @@ private struct DeviceView: View {
+@@ -111,6 +171,7 @@
                                      BFA7Diagnostics.shared.record("ui.device.connect")
                                      glasses.connect(device)
                                  }
@@ -89,7 +179,7 @@ index cfcee6243403aab1e9801196d6a99d688a202f87..a1f7faf3cd4e687146a031a641cca6b8
                              }
                              .padding(.vertical, 4)
                          }
-@@ -232,7 +221,13 @@ private struct DeviceView: View {
+@@ -232,7 +293,13 @@
  
                  DiagnosticsSection()
              }
@@ -104,7 +194,7 @@ index cfcee6243403aab1e9801196d6a99d688a202f87..a1f7faf3cd4e687146a031a641cca6b8
              .onChange(of: glasses.devices.count) { count in
                  if count > 0 {
                      withAnimation { scannerExpanded = false }
-@@ -460,7 +455,7 @@ private struct CaptureView: View {
+@@ -460,7 +527,7 @@
                      }
                  }
              }
@@ -113,7 +203,7 @@ index cfcee6243403aab1e9801196d6a99d688a202f87..a1f7faf3cd4e687146a031a641cca6b8
              .onAppear {
                  systemCapture.refresh()
              }
-@@ -809,7 +804,7 @@ private struct AskView: View {
+@@ -809,7 +876,7 @@
                      }
                  }
              }
@@ -122,7 +212,7 @@ index cfcee6243403aab1e9801196d6a99d688a202f87..a1f7faf3cd4e687146a031a641cca6b8
          }
      }
  
-@@ -891,7 +886,7 @@ private struct LabView: View {
+@@ -891,7 +958,7 @@
                  ProtocolLabSection()
                  WiFiImportChecklistSection()
              }
