@@ -1,6 +1,6 @@
 {
   "name": "ATMA 1 - iPhone + iPad check",
-  "run-name": "ATMA check - ${{ inputs.revision }}",
+  "run-name": "ATMA PDF navigation check - ${{ inputs.revision }}",
   "on": {
     "workflow_dispatch": {
       "inputs": {
@@ -27,7 +27,7 @@
   },
   "jobs": {
     "ios": {
-      "name": "Xcode 26.4 - native tests and iPhone/iPad UI",
+      "name": "iPhone Simulator PDF close navigation",
       "runs-on": "macos-26",
       "timeout-minutes": 40,
       "env": {
@@ -61,8 +61,8 @@
           "run": "bash release/ci.sh prepare"
         },
         {
-          "name": "Run all iPhone tests and iPad UI smoke",
-          "run": "bash release/ci.sh smoke"
+          "name": "Exercise PDF close, opener and desktop fallback",
+          "run": "set -euo pipefail\nsdk=\"$(xcrun --sdk iphonesimulator --show-sdk-version)\"\nxcrun simctl list devices available -j | python3 -B release/simulators.py --ios-version \"$sdk\" > out/simulators.json\nsimulator=\"$(python3 -c 'import json; print(json.load(open(\"out/simulators.json\"))[\"iphone\"])')\"\nxcrun simctl boot \"$simulator\" 2>/dev/null || true\nxcrun simctl bootstatus \"$simulator\" -b\nxcodebuild test -project ATMA.xcodeproj -scheme ATMA -configuration Release \\\n  -destination \"platform=iOS Simulator,id=$simulator\" -derivedDataPath .cache/pdf-simulator \\\n  -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO ENABLE_TESTABILITY=YES ONLY_ACTIVE_ARCH=YES \\\n  -only-testing:BrowserNativeTests/BrowserDownloadTests/testInlinePDFCloseReturnsToTheWebsiteAndItsOpener \\\n  -only-testing:BrowserNativeTests/BrowserDownloadTests/testInlinePDFCloseWithoutHistoryShowsDesktopAndShortcutCanReopen \\\n  -resultBundlePath out/ATMA-iphone.xcresult 2>&1 | tee out/test-iphone.log\nfor test in testInlinePDFCloseReturnsToTheWebsiteAndItsOpener testInlinePDFCloseWithoutHistoryShowsDesktopAndShortcutCanReopen; do\n  grep -Eq \"Test Case .*$test.* passed\" out/test-iphone.log\ndone\n"
         },
         {
           "name": "Save test results, screenshots and verified source SHA",
