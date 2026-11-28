@@ -27,13 +27,17 @@ body[data-theme][data-surface=incognito] .incognito-start,
 body[data-theme]:not([data-surface=home]) .browser-bar {
   color:var(--chrome-text); background:var(--chrome-base);
 }
-body[data-theme] .address-entry, body[data-theme] #incognito-form {
+body[data-theme] :is(.address-entry,#incognito-form,.downloads-search) {
   background:var(--chrome-input); color:#fcfcfd; border:0; border-radius:999px;
   box-shadow:var(--chrome-rim); -webkit-backdrop-filter:blur(16px) saturate(1.15); backdrop-filter:blur(16px) saturate(1.15);
 }
-body[data-theme] :is(.address-entry,#incognito-form):focus-within { background:var(--chrome-input-focus) }
-body[data-theme] :is(.address-form input,#incognito-address,.search-symbol) { color:#fcfcfd }
-body[data-theme] :is(.address-form input,#incognito-address)::placeholder { color:#f2f2f4c9 }
+body[data-theme] :is(.address-entry,#incognito-form,.downloads-search):focus-within { background:var(--chrome-input-focus) }
+body[data-theme] :is(.address-form input,#incognito-address,.downloads-search input,.search-symbol) { color:#fcfcfd }
+body[data-theme] :is(.address-form input,#incognito-address,.downloads-search input)::placeholder { color:#f2f2f4c9 }
+body[data-theme] #files-refresh {
+  border-radius:50%; background:var(--chrome-glass); color:var(--chrome-accent);
+  box-shadow:var(--chrome-rim); -webkit-backdrop-filter:blur(16px); backdrop-filter:blur(16px);
+}
 body[data-theme] :is(.address-go,#incognito-form button[type=submit]) { color:#fff; background:#ffffff20 }
 body[data-theme] #incognito-form .address-clear { color:inherit; background:transparent }
 body[data-theme] #pin-site { order:1 }

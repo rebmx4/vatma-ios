@@ -45,7 +45,10 @@ body[data-theme] #overlay[data-panel="files"] #sheet{background:color-mix(in srg
   .overlay[data-panel="files"] .sheet-header:has(.saved-heading:not([hidden])) h1{font-size:calc(21px * var(--text-scale,1))}
 }
 .overlay[data-panel="files"] .file-list{flex:1 1 130px;min-height:0;max-height:none}
-.overlay[data-panel="files"] .files-tools{flex:none;margin-top:10px}
+.overlay[data-panel="files"] .files-tools{flex:none;align-items:center;gap:8px;margin-top:10px}
+.downloads-search{height:44px;padding-inline:13px;gap:9px}
+.downloads-search svg{flex:none}
+#files-refresh{flex:none;width:44px;height:44px}
 .overlay[data-panel="files"] #download-transfers{flex:0 1 auto;max-height:min(28dvh,240px);margin:4px 0 6px;overflow:auto}
 .file-symbol{
   display:grid;place-items:center;flex:none;width:36px;height:36px;border-radius:11px;
