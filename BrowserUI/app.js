@@ -63,6 +63,9 @@ const paths = {
   refresh: '<path d="M20 7v5h-5m5-1a8 8 0 1 0-2.3 7"/>',
   dots: '<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>',
   image: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8" cy="8" r="1.5"/><path d="m3 17 6-6 4 4 3-3 5 5"/>',
+  'file-document': '<path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8Z"/><path d="M14 3v5h5M8.5 12.5h7m-7 4h5"/>',
+  'file-audio': '<path d="M9 18V6l11-3v12M9 10l11-3"/><ellipse cx="6" cy="18.5" rx="3" ry="2.5"/><ellipse cx="17" cy="15.5" rx="3" ry="2.5"/>',
+  'file-archive': '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M12 4v3h2m-2 3h2m-2 3h2"/><path d="M11 16h4v2h-4Z"/>',
   globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c-5 5-5 13 0 18m0-18c5 5 5 13 0 18"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v.4"/>',
   play: '<rect x="2" y="4" width="20" height="16" rx="3"/><path d="m10 9 5 3-5 3Z" fill="currentColor"/>',
@@ -1489,7 +1492,15 @@ function fileSize(bytes) {
   const [value,unit]=bytes<1000?[bytes,'byte']:bytes<1e6?[bytes/1000,'kilobyte']:bytes<1e9?[bytes/1e6,'megabyte']:[bytes/1e9,'gigabyte'];
   return new Intl.NumberFormat(localization.language,{style:'unit',unit,maximumFractionDigits:1}).format(value);
 }
-function fileSymbol(file){return `<span class="file-symbol ${file.kind}"><svg viewBox="0 0 36 44" aria-hidden="true"><path d="M6 1h17l9 9v30a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V4a3 3 0 0 1 3-3Z" fill="currentColor" opacity=".12"/><path d="M23 1v10h9M10 24h16M10 30h16" fill="none" stroke="currentColor" stroke-width="1.5"/></svg><b>${escape(file.extension.replace(/^\./,'').slice(0,4).toUpperCase()||'ФАЙЛ')}</b></span>`;}
+const fileGlyphs=new Map([
+  ['image','image'], ['video','play'], ['audio','file-audio'], ['archive','file-archive'],
+]);
+function fileSymbol(file) {
+  const extension=(file.extension||'').replace(/^\./,'');
+  const type=/^(zip|rar|7z|tar|gz|bz2|xz)$/i.test(extension)?'archive':file.kind;
+  const glyph=fileGlyphs.get(type);
+  return `<span class="file-symbol file-symbol-${glyph?type:'document'}" aria-hidden="true">${icon(glyph||'file-document')}</span>`;
+}
 async function transferAction(verb,id) {
   try { await api('download/'+verb,{id}); } catch(error) { reportError(error.message); }
 }
