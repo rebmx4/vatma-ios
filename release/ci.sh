@@ -103,8 +103,14 @@ case "${1:?Expected gate, prepare, smoke or archive}" in
     done
     git rev-parse HEAD > out/verified-commit.txt
     ;;
-  archive)
-    require_verified_revision
+  archive|device-test-archive)
+    if [[ "$1" = archive ]]; then
+      require_verified_revision
+    else
+      [[ "${ATMA_DEVICE_TEST_REVISION:-}" =~ ^[a-f0-9]{40}$ ]]
+      test "$ATMA_DEVICE_TEST_REVISION" = "$(git rev-parse HEAD)"
+      echo 'Building a TestFlight candidate for manual testing on device.'
+    fi
     test -d ATMA.xcodeproj
     python3 -B release/validate.py --report out/prearchive-validation.json
     mkdir -p .cache/signing .cache/export
