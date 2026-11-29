@@ -35,7 +35,8 @@ struct BrowserTab: Codable {
 }
 
 struct BrowserPreferences: Codable {
-    var searchEngine = "google"
+    var searchEngine = AddressResolver.defaultEngine
+    var searchEngineWasSelected: Bool?
     var locale = "ru-RU"
     var timezone = "Europe/Moscow"
 }
@@ -55,10 +56,12 @@ final class BrowserModel {
     let profiles: [[String: Any]]
     private var stores: [String: WKWebsiteDataStore] = [:]
     private let defaultPrivateSessionID = UUID()
+    private let desktopIncognitoSessionID = UUID()
     private var privateStores: [UUID: WKWebsiteDataStore] = [:]
     private var privateSessionProfileIDs: [UUID: String] = [:]
     private let defaults: UserDefaults
     private let sessionKey = "atma.native.session.v1"
+    private let desktopTabsKey = "atma.native.private-desktop.tabs.v1"
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -79,16 +82,24 @@ final class BrowserModel {
         if let data = defaults.data(forKey: sessionKey), let saved = try? JSONDecoder().decode(BrowserSession.self, from: data),
            !saved.tabs.isEmpty {
             let ids = Set([Self.actualProfile])
-            let restored = saved.tabs.filter { !$0.isPrivate }.map { row in
+            let desktopTabs = defaults.data(forKey: desktopTabsKey)
+                .flatMap { try? JSONDecoder().decode([BrowserTab].self, from: $0) } ?? []
+            var restoredIDs = Set<String>()
+            let restored = (saved.tabs + desktopTabs).filter { !$0.isPrivate && restoredIDs.insert($0.id).inserted }.map { row in
                 var tab = row
                 if !ids.contains(tab.profileId) { tab.profileId = Self.actualProfile }
                 tab.loading = false; tab.error = nil
                 return tab
             }
-            tabs = restored.isEmpty ? [first] : restored
-            activeTabId = tabs.contains(where: { $0.id == saved.activeTabId }) ? saved.activeTabId : tabs[0].id
+            let ordinary = restored.filter { !$0.isPrivateDesktop }
+            tabs = ordinary.isEmpty ? [first] + restored : restored
+            activeTabId = ordinary.contains(where: { $0.id == saved.activeTabId })
+                ? saved.activeTabId : (ordinary.first ?? first).id
             preferences = saved.preferences
-            if !AddressResolver.engines.contains(preferences.searchEngine) { preferences.searchEngine = "google" }
+            if !AddressResolver.engines.contains(preferences.searchEngine)
+                || (preferences.searchEngine == "google" && preferences.searchEngineWasSelected != true) {
+                preferences.searchEngine = AddressResolver.defaultEngine
+            }
             if !["ru-RU", "en-US"].contains(preferences.locale) { preferences.locale = "ru-RU" }
             if TimeZone(identifier: preferences.timezone) == nil { preferences.timezone = "Europe/Moscow" }
         } else {
@@ -98,9 +109,12 @@ final class BrowserModel {
 
     var activeIndex: Int { tabs.firstIndex { $0.id == activeTabId } ?? 0 }
     var active: BrowserTab { tabs[activeIndex] }
+    var workspaceTabs: [BrowserTab] { tabs.filter { $0.isPrivateDesktop == active.isPrivateDesktop } }
     func profile(_ id: String) -> [String: Any]? { profiles.first { $0["id"] as? String == id } }
     func save() {
-        let ordinary = tabs.filter { !$0.isPrivate }
+        let ordinary = tabs.filter { !$0.isPrivate && !$0.isPrivateDesktop }
+        let privateDesktop = tabs.filter { !$0.isPrivate && $0.isPrivateDesktop }
+        if let data = try? JSONEncoder().encode(privateDesktop) { defaults.set(data, forKey: desktopTabsKey) }
         let retained = ordinary.isEmpty ? [BrowserTab(profileId: Self.actualProfile)] : ordinary
         let retainedActive = retained.contains(where: { $0.id == activeTabId }) ? activeTabId : retained[0].id
         if let data = try? JSONEncoder().encode(BrowserSession(tabs: retained, activeTabId: retainedActive, preferences: preferences)) {
@@ -109,7 +123,7 @@ final class BrowserModel {
     }
 
     func store(for tab: BrowserTab) -> WKWebsiteDataStore {
-        guard tab.isPrivate else { return store(for: tab.profileId) }
+        guard tab.isPrivate else { return persistentStore(privateDesktop: tab.isPrivateDesktop) }
         let id = privateSessionID(for: tab)
         if let store = privateStores[id] { return store }
         let created = WKWebsiteDataStore.nonPersistent()
@@ -118,7 +132,7 @@ final class BrowserModel {
     }
 
     func privateSessionID(for tab: BrowserTab) -> UUID {
-        tab.privateSessionID ?? defaultPrivateSessionID
+        tab.privateSessionID ?? (tab.isPrivateDesktop ? desktopIncognitoSessionID : defaultPrivateSessionID)
     }
 
     func privateProfileID(for sessionID: UUID) -> String {
@@ -136,14 +150,17 @@ final class BrowserModel {
     }
 
     func store(for _: String) -> WKWebsiteDataStore {
-        // All tabs and saved sites share the actual device website session.
-        let profileId = Self.actualProfile
-        if let existing = stores[profileId] { return existing }
-        let key = "atma.native.store." + profileId
+        persistentStore(privateDesktop: false)
+    }
+
+    private func persistentStore(privateDesktop: Bool) -> WKWebsiteDataStore {
+        let scope = privateDesktop ? "private-desktop" : Self.actualProfile
+        if let existing = stores[scope] { return existing }
+        let key = "atma.native.store." + scope
         let identifier = defaults.string(forKey: key).flatMap(UUID.init(uuidString:)) ?? UUID()
         defaults.set(identifier.uuidString, forKey: key)
         let store = WKWebsiteDataStore(forIdentifier: identifier)
-        stores[profileId] = store
+        stores[scope] = store
         return store
     }
 }

@@ -20,11 +20,16 @@ extension BrowserController {
         model.tabs.append(tab)
         windowOpeners[tab.id] = opener.id
         let selectedBefore = model.activeTabId
+        let modeBefore = mode
+        let active = model.active
+        let presentsInCurrentSession = opener.isPrivateDesktop == active.isPrivateDesktop &&
+            opener.isPrivate == active.isPrivate &&
+            (!opener.isPrivate || model.privateSessionID(for: opener) == model.privateSessionID(for: active))
         let window = renderer(for: tab, configuration: configuration)
         window.isHidden = true
         captureCurrentPreview { [weak self, weak window] in
             guard let self, let window, self.renderers[tab.id] === window,
-                  self.model.activeTabId == selectedBefore,
+                  presentsInCurrentSession, self.model.activeTabId == selectedBefore, self.mode == modeBefore,
                   self.model.tabs.contains(where: { $0.id == tab.id }) else { return }
             self.model.activeTabId = tab.id
             self.mode = "browse"; self.panel = nil; self.nativeError = nil

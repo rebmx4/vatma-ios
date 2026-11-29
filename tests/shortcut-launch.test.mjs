@@ -16,7 +16,7 @@ for(const profileId of [undefined,'iphone-13-pro-max','windows-chrome'])test('sa
 test('locked private shortcuts cannot open',async()=>{
  const f=setup();await f.context.launchShortcut({id:'private-1',url:'https://private.example.com'},'private');assert.deepEqual(f.effects,[]);
 });
-test('an unlocked private shortcut opens directly with the normal website session',async()=>{
+test('an unlocked private shortcut opens in its desktop without locking the vault',async()=>{
  const f=setup({privateScope:true});await f.context.launchShortcut({id:'private-1',url:'https://private.example.com'},'private');
- assert.deepEqual(f.effects,[['lock'],['shortcut/open',{url:'https://private.example.com',shortcutId:'private:private-1'}],['blur']]);
+ assert.deepEqual(f.effects,[['shortcut/open',{url:'https://private.example.com',shortcutId:'private:private-1'}],['blur']]);
 });

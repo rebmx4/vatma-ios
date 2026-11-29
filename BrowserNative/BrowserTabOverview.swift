@@ -10,15 +10,36 @@ struct OverviewHistoryEntry {
 }
 
 extension BrowserController {
+    func newTab(privateBrowsing: Bool = false, sessionID: UUID? = nil, privateDesktop: Bool? = nil) {
+        let previous = model.tabs.isEmpty ? nil : model.active
+        var tab = BrowserTab(profileId: BrowserModel.actualProfile)
+        tab.privateDesktopBrowsing = privateDesktop ?? previous?.isPrivateDesktop ?? false
+        tab.privateBrowsing = privateBrowsing
+        if privateBrowsing {
+            let origin = previous.flatMap { $0.isPrivateDesktop == tab.isPrivateDesktop ? $0 : nil } ?? tab
+            let sessionID = sessionID ?? model.privateSessionID(for: origin)
+            tab.privateSessionID = sessionID
+            tab.profileId = model.privateProfileID(for: sessionID)
+        }
+        model.tabs.append(tab); model.activeTabId = tab.id; mode = "home"; panel = nil; nativeError = nil
+        changed()
+    }
+
     func closeTab(_ id: String) throws {
-        guard model.tabs.contains(where: { $0.id == id }) else { throw BrowserFailure.invalid("Unknown tab.") }
+        guard model.workspaceTabs.contains(where: { $0.id == id }) else { throw BrowserFailure.invalid("Unknown tab.") }
         try closeTabs([id])
     }
 
-    func closeTabs(_ ids: Set<String>, showDesktopWithoutOpener: Bool = false) throws {
-        let activeID = model.activeTabId
-        let replacementIndex = model.tabs.prefix(model.activeIndex).filter { !ids.contains($0.id) }.count
-        let opener = windowOpeners[activeID].flatMap { id in model.tabs.first { $0.id == id && !ids.contains(id) } }
+    func closeTabs(_ ids: Set<String>, showDesktopWithoutOpener: Bool = false, allowBackgroundWorkspace: Bool = false) throws {
+        let active = model.active
+        let activeID = active.id
+        let scope = active.isPrivateDesktop
+        let workspace = model.workspaceTabs
+        let allowed = allowBackgroundWorkspace ? model.tabs : workspace
+        guard ids.isSubset(of: Set(allowed.map(\.id))) else { throw BrowserFailure.invalid("Unknown tabs.") }
+        let remaining = workspace.filter { !ids.contains($0.id) }
+        let replacementIndex = workspace.prefix { $0.id != activeID }.filter { !ids.contains($0.id) }.count
+        let opener = windowOpeners[activeID].flatMap { id in remaining.first { $0.id == id } }
         let keepOverview = panel == "tabs"
         windowOpeners = windowOpeners.filter { !ids.contains($0.key) && !ids.contains($0.value) }
         for id in ids {
@@ -28,14 +49,17 @@ extension BrowserController {
         }
         model.tabs.removeAll { ids.contains($0.id) }
         model.discardUnusedPrivateSessions()
-        if model.tabs.isEmpty {
-            let blank = BrowserTab(profileId: BrowserModel.actualProfile)
-            model.tabs = [blank]
+        if remaining.isEmpty {
+            var blank = BrowserTab(profileId: BrowserModel.actualProfile)
+            blank.privateDesktopBrowsing = scope
+            model.tabs.append(blank)
             model.activeTabId = blank.id
             mode = "home"
             if !keepOverview { panel = nil }
         } else if ids.contains(activeID) {
-            let destination = opener ?? model.tabs[min(replacementIndex, model.tabs.count - 1)]
+            let nearest = remaining[min(replacementIndex, remaining.count - 1)]
+            let sameMode = nearest.isPrivate == active.isPrivate ? nearest : remaining.last { $0.isPrivate == active.isPrivate }
+            let destination = opener ?? sameMode ?? nearest
             if !showDesktopWithoutOpener || opener != nil {
                 try selectTab(destination.id, keepOverview: keepOverview)
                 return
@@ -52,7 +76,8 @@ extension BrowserController {
     }
 
     func duplicateOverviewTab(_ id: String) throws {
-        guard let index = model.tabs.firstIndex(where: { $0.id == id }) else {
+        let scope = model.active.isPrivateDesktop
+        guard let index = model.tabs.firstIndex(where: { $0.id == id && $0.isPrivateDesktop == scope }) else {
             throw BrowserFailure.invalid("Unknown tab.")
         }
         var copy = model.tabs[index]
@@ -69,7 +94,7 @@ extension BrowserController {
     func overviewHistory() -> [OverviewHistoryEntry] {
         var entries: [OverviewHistoryEntry] = []
         let ordered = model.tabs[model.activeIndex...] + model.tabs[..<model.activeIndex]
-        for tab in ordered where !tab.isPrivate && !tab.isPrivateDesktop {
+        for tab in ordered where !tab.isPrivate && tab.isPrivateDesktop == model.active.isPrivateDesktop {
             let list = renderers[tab.id]?.backForwardList
             var seen: Set<String> = []
             let current = list?.currentItem

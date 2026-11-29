@@ -22,8 +22,10 @@ extension BrowserController: WKScriptMessageHandlerWithReply {
     private func dispatch(_ action: String, body: [String: Any], reply: @escaping (Any?, String?) -> Void) throws {
         if ["home", "panel", "tabs/new", "tabs/select", "tabs/close", "tabs/close-many", "tabs/duplicate", "private-device"].contains(action),
            mode == "browse", panel == nil {
+            let scope = model.active.isPrivateDesktop
             captureCurrentPreview { [weak self] in
                 guard let self else { reply(nil, "Browser closed."); return }
+                guard self.model.active.isPrivateDesktop == scope else { reply(nil, "Desktop changed."); return }
                 do { try self.perform(action, body: body, reply: reply) }
                 catch { reply(nil, error.localizedDescription) }
             }
@@ -90,6 +92,11 @@ extension BrowserController: WKScriptMessageHandlerWithReply {
         case "shortcut/open":
             try openShortcut(try string("url", body), shortcutId: try string("shortcutId", body))
         case "home": returnHome()
+        case "desktop/scope":
+            guard let privateDesktop = body["privateDesktop"] as? Bool else {
+                throw BrowserFailure.invalid("Invalid private desktop scope.")
+            }
+            returnHome(privateDesktop: privateDesktop)
         case "translation/language":
             let language = try string("language", body)
             guard BrowserPageTranslation.interfaceLanguages.contains(language) else {
@@ -114,7 +121,7 @@ extension BrowserController: WKScriptMessageHandlerWithReply {
             let sessionID: UUID?
             if body["sourceTabId"] != nil {
                 let id = try string("sourceTabId", body)
-                guard privateBrowsing, let source = model.tabs.first(where: { $0.id == id && $0.isPrivate }) else {
+                guard privateBrowsing, let source = model.workspaceTabs.first(where: { $0.id == id && $0.isPrivate }) else {
                     throw BrowserFailure.invalid("Unknown private tab.")
                 }
                 sessionID = model.privateSessionID(for: source)
@@ -130,7 +137,7 @@ extension BrowserController: WKScriptMessageHandlerWithReply {
         case "tabs/close": try closeTab(try string("tabId", body))
         case "tabs/close-many":
             guard let ids = body["tabIds"] as? [String], !ids.isEmpty,
-                  Set(ids).isSubset(of: Set(model.tabs.map(\.id))) else {
+                  Set(ids).isSubset(of: Set(model.workspaceTabs.map(\.id))) else {
                 throw BrowserFailure.invalid("Unknown tabs.")
             }
             try closeTabs(Set(ids))
@@ -260,6 +267,7 @@ extension BrowserController: WKScriptMessageHandlerWithReply {
         if let engine = body["searchEngine"] as? String {
             guard AddressResolver.engines.contains(engine) else { throw BrowserFailure.invalid("Unknown search engine.") }
             preferences.searchEngine = engine
+            preferences.searchEngineWasSelected = true
         }
         if let locale = body["locale"] as? String {
             guard ["ru-RU", "en-US"].contains(locale) else { throw BrowserFailure.invalid("Only Russian and English are supported.") }
@@ -277,7 +285,7 @@ extension BrowserController: WKScriptMessageHandlerWithReply {
         // current visible capture so the first overview receives the new image.
         captureCurrentPreview { [weak self] in
             guard let self else { reply(nil, "Browser closed."); return }
-            let result = self.model.tabs.reduce(into: [String: String]()) { result, tab in
+            let result = self.model.workspaceTabs.reduce(into: [String: String]()) { result, tab in
                 result[tab.id] = self.tabPreviewSource(for: tab)
             }
             reply(["previews": result, "errors": [String: String]()], nil)

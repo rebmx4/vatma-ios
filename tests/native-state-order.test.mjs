@@ -7,11 +7,12 @@ function setup(){
  const begin=source.indexOf('function consume(next)'),end=source.indexOf('async function newBrowserTab()',begin);
  assert.ok(begin>0&&end>begin);
  const nodes=new Map(),get=id=>{if(!nodes.has(id))nodes.set(id,{dataset:{},value:'',setAttribute(){}});return nodes.get(id);};
- const context={$:get,icon:name=>name,escape:value=>String(value??''),profiles:[],state:undefined,panel:null,pendingPanelRequest:null,renderedPanels:[],location:{origin:'http://127.0.0.1:9999'},
+ const context={vaultKey:null,messageCounts:{},$:get,icon:name=>name,escape:value=>String(value??''),profiles:[],state:undefined,panel:null,pendingPanelRequest:null,renderedPanels:[],location:{origin:'http://127.0.0.1:9999'},
   document:{body:{dataset:{}},documentElement:{style:{setProperty(){}}},activeElement:null},
   chooseDesktopSurface(){},updateTabSurface(){},renderApps(){},updateQuickAdd(){},renderTabs(){}};
  context.renderPanel=()=>context.renderedPanels.push(context.panel);
- vm.createContext(context);vm.runInContext(source.slice(begin,end),context);
+ vm.createContext(context);
+ vm.runInContext(source.slice(source.indexOf('function workspaceTabs('),source.indexOf('\nconst reducedMotion',source.indexOf('function workspaceTabs('))),context);vm.runInContext(source.slice(begin,end),context);
  const snapshot=(sequence,extra={})=>({sequence,profileId:'actual-device',mode:'home',panel:null,width:440,height:894,footerHeight:128,activeTabId:'a',tabs:[{id:'a',url:''}],...extra});
  return{context,consume:context.consume,snapshot,get};
 }

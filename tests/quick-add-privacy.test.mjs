@@ -66,9 +66,9 @@ test('an unavailable website icon leaves the globe and saving changes the plus t
  assert.equal(f.element('pin-site-badge').innerHTML,'check');
  assert.equal(f.requests.length,1,'Saving the site does not reload the artwork');
 });
-for(const flag of ['privateBrowsing','privateDesktop'])test(`quick add from ${flag} authenticates and stores only in the private pool`,async()=>{
+for(const incognito of [true,false])test(`quick add on a private desktop stays there (Incognito ${incognito})`,async()=>{
  const f=setup(false);
- f.context.state[flag]=true;
+ f.context.state.privateDesktop=true;f.context.state.privateBrowsing=incognito;
  f.context.apps.push({url:f.context.state.url});
  await f.context.saveCurrentSite();
  assert.equal(f.unlocks.length,1);
@@ -82,10 +82,18 @@ for(const flag of ['privateBrowsing','privateDesktop'])test(`quick add from ${fl
  assert.equal(f.context.vaultApps[0].iconUrl,f.logo);
  assert.equal(f.element('pin-site-badge').innerHTML,'check');
 });
+test('Incognito on the ordinary desktop saves an explicit shortcut without opening the vault',async()=>{
+ const f=setup(true);
+ await f.context.saveCurrentSite();
+ assert.deepEqual(f.unlocks,[]);
+ assert.deepEqual(f.writes,['public']);
+ assert.equal(f.context.vaultApps.length,0);
+ assert.equal(f.context.apps[0].url,f.context.state.url);
+});
 test('a delayed private quick add is discarded when the tab changes or the vault locks',async()=>{
  for(const invalidate of [context=>{context.state.activeTabId='other';},context=>{context.vaultKey=null;}]){
   const f=setup();
-  f.context.vaultKey={};
+  f.context.vaultKey={};f.context.state.privateDesktop=true;
   let finish;
   f.context.resolveShortcutIcon=()=>new Promise(resolve=>{finish=resolve;});
   const pending=f.context.saveCurrentSite();

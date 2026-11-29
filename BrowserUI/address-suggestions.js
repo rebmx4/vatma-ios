@@ -4,6 +4,7 @@ export function addressSuggestions(input, state, shortcuts = []) {
   const needle = query.toLocaleLowerCase();
   const active = state?.tabs?.find(tab => tab.id === state.activeTabId);
   const isPrivate = state?.privateBrowsing === true;
+  const privateDesktop = state?.privateDesktop === true;
   const results = [];
   const seen = new Set();
 
@@ -19,9 +20,9 @@ export function addressSuggestions(input, state, shortcuts = []) {
   }
 
   for (const tab of state?.tabs || []) {
-    if (tab.id === active?.id) continue;
+    if (tab.id === active?.id || (tab.privateDesktop === true) !== privateDesktop) continue;
     const sameSession = active?.privateSessionID && tab.privateSessionID === active.privateSessionID;
-    if (isPrivate ? tab.privateBrowsing === true && sameSession : !tab.privateBrowsing && !tab.privateDesktop) {
+    if (isPrivate ? tab.privateBrowsing === true && sameSession : !tab.privateBrowsing) {
       match(tab, 'tab');
     }
   }

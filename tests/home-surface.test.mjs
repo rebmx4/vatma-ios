@@ -10,11 +10,12 @@ function browser(){
  assert.ok(begin>0&&end>begin);
  const controls=new Map(),rootStyle=new Map();
  const element=id=>{if(!controls.has(id))controls.set(id,{dataset:{},value:'',setAttribute(){}});return controls.get(id);};
- const context={state:undefined,profiles:[],panel:null,pendingPanelRequest:null,busy:false,desktopTabId:null,desktopSurfaceKey:'desktop',
+ const context={vaultKey:null,messageCounts:{},state:undefined,profiles:[],panel:null,pendingPanelRequest:null,busy:false,desktopTabId:null,desktopSurfaceKey:'desktop',
   document:{body:{dataset:{}},documentElement:{style:{setProperty:(name,value)=>rootStyle.set(name,value)}},activeElement:null},
   sessionStorage:{setItem(){},removeItem(){}},location:{origin:'https://ui.invalid'},$:element,
   icon:name=>name,renderPanel(){},renderApps(){},renderTabs(){},updateQuickAdd(){}};
  vm.createContext(context);
+ vm.runInContext(source.slice(source.indexOf('function workspaceTabs('),source.indexOf('\nconst reducedMotion',source.indexOf('function workspaceTabs('))),context);
  vm.runInContext(source.slice(begin,end)+';this.consume=consume;this.chooseDesktopSurface=chooseDesktopSurface;',context);
  return Object.assign(context,{rootStyle});
 }

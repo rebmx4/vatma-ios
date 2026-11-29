@@ -240,10 +240,10 @@ final class BrowserController: UIViewController {
 
     func open(_ input: String, webApp: Bool? = nil, privateDesktop: Bool = false) throws {
         let url = try AddressResolver.resolve(input, engine: model.preferences.searchEngine)
+        if privateDesktop && !model.active.isPrivateDesktop { returnHome(privateDesktop: true) }
         if mode == "home", !model.active.url.isEmpty || currentRenderer != nil {
             newTab(privateBrowsing: model.active.isPrivate)
         }
-        if privateDesktop { model.tabs[model.activeIndex].privateDesktopBrowsing = true }
         try open(URLRequest(url: url), webApp: webApp)
     }
 
@@ -262,7 +262,6 @@ final class BrowserController: UIViewController {
         if let shortcutId {
             model.tabs[model.activeIndex].shortcutId = shortcutId
             model.tabs[model.activeIndex].shortcutStartURL = url.absoluteString
-            model.tabs[model.activeIndex].privateDesktopBrowsing = shortcutId.hasPrefix("private:")
         }
         mode = "browse"; panel = nil; nativeError = nil
         let renderer = renderer(for: model.active)
@@ -273,7 +272,11 @@ final class BrowserController: UIViewController {
     func openShortcut(_ input: String, shortcutId: String) throws {
         guard shortcutId.utf8.count <= 256 else { throw BrowserFailure.invalid("Invalid shortcut ID.") }
         let url = try AddressResolver.resolve(input, engine: model.preferences.searchEngine)
-        if let index = model.tabs.firstIndex(where: { !$0.isPrivate && $0.shortcutId == shortcutId }) {
+        let scope = shortcutId.hasPrefix("private:")
+        guard scope == model.active.isPrivateDesktop else {
+            throw BrowserFailure.invalid("Shortcut belongs to a different desktop.")
+        }
+        if let index = model.tabs.firstIndex(where: { !$0.isPrivate && $0.isPrivateDesktop == scope && $0.shortcutId == shortcutId }) {
             let tab = model.tabs[index]
             if tab.shortcutStartURL == url.absoluteString {
                 try selectTab(tab.id)
@@ -289,7 +292,7 @@ final class BrowserController: UIViewController {
     }
 
     func selectTab(_ id: String, keepOverview: Bool = false) throws {
-        guard model.tabs.contains(where: { $0.id == id }) else { throw BrowserFailure.invalid("Unknown tab.") }
+        guard model.workspaceTabs.contains(where: { $0.id == id }) else { throw BrowserFailure.invalid("Unknown tab.") }
         model.activeTabId = id
         if !keepOverview { panel = nil }
         let tab = model.active
@@ -301,18 +304,6 @@ final class BrowserController: UIViewController {
             else { url = try? AddressResolver.validated(tab.url) }
             if let url { blocker.load(URLRequest(url: url), in: renderer(for: tab)) }
         }
-        changed()
-    }
-
-    func newTab(privateBrowsing: Bool = false, sessionID: UUID? = nil) {
-        var tab = BrowserTab(profileId: BrowserModel.actualProfile)
-        tab.privateBrowsing = privateBrowsing
-        if privateBrowsing {
-            let sessionID = sessionID ?? model.privateSessionID(for: model.active)
-            tab.privateSessionID = sessionID
-            tab.profileId = model.privateProfileID(for: sessionID)
-        }
-        model.tabs.append(tab); model.activeTabId = tab.id; mode = "home"; panel = nil
         changed()
     }
 

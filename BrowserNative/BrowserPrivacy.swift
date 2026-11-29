@@ -5,16 +5,28 @@ extension BrowserController {
     var isPrivateStart: Bool { model.active.isPrivate && mode == "home" && model.active.url.isEmpty }
 
     func isPrivateRenderer(_ page: WKWebView) -> Bool {
-        model.tabs.contains { $0.isPrivate && renderers[$0.id] === page }
+        model.tabs.contains { ($0.isPrivate || $0.isPrivateDesktop) && renderers[$0.id] === page }
     }
 
-    func returnHome() {
+    func returnHome(privateDesktop: Bool? = nil) {
+        let scope = privateDesktop ?? model.active.isPrivateDesktop
         view.endEditing(true)
-        if model.active.isPrivate {
-            if let ordinary = model.tabs.first(where: { !$0.isPrivate }) { model.activeTabId = ordinary.id }
-            else { newTab() }
+        addressEditingTabID = nil
+        if model.active.isPrivateDesktop != scope, let id = media.state["ownerTabId"] as? String,
+           let owner = renderers[id] {
+            owner.pauseAllMediaPlayback(completionHandler: nil)
+            owner.closeAllMediaPresentations(completionHandler: nil)
+            media.invalidate(owner)
         }
-        mode = "home"; panel = nil; changed()
+        if model.active.isPrivate || model.active.isPrivateDesktop != scope {
+            if let tab = model.tabs.last(where: { !$0.isPrivate && $0.isPrivateDesktop == scope }) {
+                model.activeTabId = tab.id
+            } else {
+                newTab(privateDesktop: scope)
+                return
+            }
+        }
+        mode = "home"; panel = nil; nativeError = nil; changed()
     }
 
     func changePrivateDevice(_ id: String, separateSession: Bool = false) throws {
@@ -36,17 +48,24 @@ extension BrowserController {
     }
 
     func closePrivateTabs() {
-        let ids = Set(model.tabs.filter { $0.isPrivate }.map(\.id))
+        let scope = model.active.isPrivateDesktop
+        let ids = Set(model.workspaceTabs.filter(\.isPrivate).map(\.id))
         ids.forEach { id in
             removeRenderer(for: id)
             tabPreviewDocuments.removeValue(forKey: id)
         }
         model.tabs.removeAll { ids.contains($0.id) }
         windowOpeners = windowOpeners.filter { !ids.contains($0.key) && !ids.contains($0.value) }
-        if model.tabs.isEmpty { newTab() }
-        else if ids.contains(model.activeTabId) { model.activeTabId = model.tabs[0].id }
         model.discardUnusedPrivateSessions()
-        mode = "home"; panel = nil; nativeError = nil; changed()
+        if ids.contains(model.activeTabId) {
+            if let tab = model.tabs.last(where: { !$0.isPrivate && $0.isPrivateDesktop == scope }) {
+                model.activeTabId = tab.id
+            } else {
+                newTab(privateDesktop: scope)
+                return
+            }
+        }
+        returnHome(privateDesktop: scope)
     }
 
     func observeHistory(_ page: WKWebView, tabID: String) {

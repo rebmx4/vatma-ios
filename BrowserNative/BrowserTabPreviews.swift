@@ -72,7 +72,7 @@ final class TabPreviewCapture {
 
 extension BrowserController {
     func tabOverviewState() -> [[String: Any]] {
-        model.tabs.map { tab in
+        model.workspaceTabs.map { tab in
             var entry = tab.json
             entry["previewDocument"] = tabPreviewDocuments[tab.id, default: 0]
             return entry

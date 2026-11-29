@@ -13,6 +13,7 @@ function setup(){
  document:{body:{dataset:{surface:'home'}},querySelector:()=>get('home'),addEventListener:(name,fn)=>documentEvents.set(name,fn)},
  action:async name=>effects.push(['action',name]),setPanel:name=>effects.push(['panel',name]),saveCurrentSite:()=>effects.push(['pin']),
  newBrowserTab:()=>effects.push(['new-tab']),setEditing:value=>{context.editing=value;effects.push(['editing',value]);},
+ workspaceTabs:()=>context.state.tabs,hasPrivateWorkspace:()=>context.state.privateDesktop===true,privatePageStart:2,
  lockVault:()=>effects.push(['lock']),chooseDesktopSurface:id=>effects.push(['desktop',id]),renderApps:()=>effects.push(['render']),showDesktopPage:n=>effects.push(['page',n])};
  vm.createContext(context);vm.runInContext(source.slice(begin,end),context);
  const click=async id=>{const handler=get(id).events.get('click');assert.equal(typeof handler,'function','Missing button action: '+id);await handler();};
@@ -22,6 +23,13 @@ test('back, forward, reload and Home remain usable without the device chooser',a
  const f=setup();for(const id of ['go-back','go-forward','refresh','go-home'])await f.click(id);
  assert.deepEqual(f.effects.filter(e=>e[0]==='action'),[['action','back'],['action','forward'],['action','refresh'],['action','home']]);
  assert.ok(f.effects.some(e=>e[0]==='desktop'&&e[1]==='active'));assert.equal(f.context.desktopPage,0);assert.equal(f.get('address').value,'');
+});
+test('Home and the tab overview leave the private desktop unlocked',async()=>{
+ const f=setup();f.context.state.privateDesktop=true;f.context.desktopPage=3;
+ await f.click('go-home');await f.click('tabs-button');
+ assert.ok(f.effects.some(e=>e[0]==='panel'&&e[1]==='tabs'));
+ assert.equal(f.context.desktopPage,3);
+ assert.ok(!f.effects.some(e=>e[0]==='lock'));
 });
 test('settings, save site, tabs and panel dismissal retain their button actions',async()=>{
  const f=setup();for(const id of ['settings','pin-site','tabs-button','new-tab-button','scrim','sheet-close'])await f.click(id);

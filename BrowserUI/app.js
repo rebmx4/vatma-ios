@@ -129,8 +129,8 @@ const ALIGNMENT_SNAPSHOT_KEY='atma-preview-alignment-origin';
 let alignmentSnapshot;try{alignmentSnapshot=JSON.parse(localStorage.getItem(ALIGNMENT_SNAPSHOT_KEY));}catch{}
 let privatePageStart=publicPages, privatePageCount=1, folderScope='public', editorScope='public';
 let vaultRecord;try{vaultRecord=JSON.parse(localStorage.getItem('atma-preview-vault'))}catch{}
-let vaultKey=null, vaultApps=[], vaultWrite=Promise.resolve(), vaultIdleTimer, pageLockTimer;
-let pinDigits='',firstPin=null,pinBusy=false,pinEpoch=0,pendingVaultMove=null,pendingVaultAdd=false,autoLockAfter=0;
+let vaultKey=null, vaultApps=[], vaultWrite=Promise.resolve(), privateSwipeUntil=0, privateTouchStart=0;
+let pinDigits='',firstPin=null,pinBusy=false,pinEpoch=0,pendingVaultMove=null,pendingVaultAdd=false;
 let pinSetup='choice',biometricStatus={available:false,kind:'none'},enableBiometryAfterPIN=false;
 let filePreviewUrl=null;
 let fileViewGeneration=0;
@@ -139,12 +139,18 @@ const desktopSurfaceKey=`atma-preview-desktop-tab:${context}`;
 let desktopTabId=null;try{desktopTabId=sessionStorage.getItem(desktopSurfaceKey);}catch{}
 const poolFor=scope=>scope==='private'?vaultApps:apps;
 const currentScope=()=>$('apps').children[desktopPage]?.dataset.scope==='private'?'private':'public';
+const hasPrivateWorkspace=()=>Boolean(vaultKey&&(state?.privateDesktop||document.body.dataset.runtime==='preview'));
+function workspaceTabs(snapshot=state){
+  const privateDesktop=Boolean(snapshot?.privateDesktop&&vaultKey);
+  return (snapshot?.tabs||[]).filter(tab=>(tab.privateDesktop===true)===privateDesktop);
+}
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const wallpaperKey = 'atma-preview-wallpaper';
 let wallpaper = localStorage.getItem(wallpaperKey);
 if (wallpaper !== 'custom' && !WALLPAPERS.some(choice => choice.id === wallpaper)) wallpaper = 'auto';
 let customWallpaperURL = '';
-let searchEngine = localStorage.getItem('atma-preview-search') || 'google';
+const savedSearchEngine=localStorage.getItem('atma-preview-search');
+let searchEngine=savedSearchEngine||'duckduckgo';
 
 const brandLogoSource=document.querySelector('.wordmark img').getAttribute('src');
 let appearance=parseAppearance(localStorage.getItem(APPEARANCE_KEY));
@@ -414,8 +420,8 @@ function normalizedSiteUrl(value) {
   try{const url=new URL(value);return /^https?:$/.test(url.protocol)?url.href:'';}catch{return '';}
 }
 function shortcutDestination() {
-  if(state?.mode==='browse')return state.privateBrowsing===true||state.privateDesktop===true?'private':'public';
-  return currentScope();
+  if(state?.mode==='browse')return state.privateDesktop===true?'private':'public';
+  return state?.privateDesktop===true?'private':currentScope();
 }
 function savedSite(url,scope) {return flattenApps(poolFor(scope)).some(app=>normalizedSiteUrl(app.url)===url);}
 function updateQuickAdd() {
@@ -434,7 +440,7 @@ function updateQuickAdd() {
     pinShinePage=page;
     restartPinShine(button);
   }
-  const key=JSON.stringify([page,Boolean(state.loading)]);
+  const key=JSON.stringify([page,Boolean(state.loading),state.privateBrowsing===true]);
   if(key===pinSiteArtKey)return;pinSiteArtKey=key;
   const art=$('pin-site-art');art.innerHTML=icon('globe');delete art.dataset.logo;
   const isCurrent=()=>pinSiteArtKey===key;
@@ -453,7 +459,7 @@ function updateQuickAdd() {
     });
     image.src=bundled;art.append(image);
   }
-  if(scope==='private'||state.loading)return;
+  if(scope==='private'||state.privateBrowsing===true||state.loading)return;
   retryArtwork(art,async attempt=>{
     const metadata=await api('current-site').catch(()=>null);
     if(!isCurrent())return;
@@ -467,9 +473,9 @@ function updateQuickAdd() {
 }
 async function saveCurrentSite(target) {
   if(pinSiteBusy||state?.mode!=='browse'||state.loading)return;
-  target??={tabId:state.activeTabId,url:normalizedSiteUrl(state.url),scope:shortcutDestination()};
-  const {tabId,url,scope}=target;
-  const isCurrent=()=>state?.mode==='browse'&&!state.loading&&state.activeTabId===tabId&&normalizedSiteUrl(state.url)===url&&shortcutDestination()===scope;
+  target??={tabId:state.activeTabId,url:normalizedSiteUrl(state.url),scope:shortcutDestination(),incognito:state.privateBrowsing===true};
+  const {tabId,url,scope,incognito}=target;
+  const isCurrent=()=>state?.mode==='browse'&&!state.loading&&state.activeTabId===tabId&&normalizedSiteUrl(state.url)===url&&shortcutDestination()===scope&&(state.privateBrowsing===true)===incognito;
   if(!url||!isCurrent())return;
   if(scope==='private'&&!vaultKey){
     pendingVaultSite=target;
@@ -512,6 +518,8 @@ function consume(next) {
   // Commands, polling and native push events can finish out of order.
   if(Number.isSafeInteger(state?.sequence)&&(!Number.isSafeInteger(next.sequence)||next.sequence<state.sequence))return;
   const previousMode=state?.mode,previousLoading=state?.loading,changedTab=state?.activeTabId!==next.activeTabId;
+  if(previousMode===undefined&&next.privateDesktop===true&&!vaultKey&&document.body.dataset.runtime==='ios')return;
+  const changedWorkspace=Boolean(state?.privateDesktop)!==Boolean(next.privateDesktop);
   const downloadsChanged=state?.downloadsVersion!==next.downloadsVersion;
   const previousTranslation=state?.translationStatus;
   const translationChanged=previousMode!==next.mode||previousTranslation!==next.translationStatus||state?.translationOffered!==next.translationOffered;
@@ -565,12 +573,14 @@ function consume(next) {
     renderPanel();
   } else if(panel==='files'&&downloadsChanged&&$('file-list'))renderFiles(true);
   if(panel==='files'&&$('download-transfers'))paintDownloadTransfers();
-  if(previousMode!==next.mode||geometryChanged||languageChanged)renderApps();
-  const count=next.tabs?.length||0,button=$('tabs-button');
+  if(previousMode!==next.mode||changedWorkspace||geometryChanged||languageChanged)renderApps();
+  const count=workspaceTabs(next).filter(tab=>(tab.privateBrowsing===true)===(next.privateBrowsing===true)).length;
+  const button=$('tabs-button');
   if(button.dataset.count!==String(count)){button.dataset.count=String(count);button.innerHTML=count?`<span class="tab-counter" style="--tab-counter-digits:${String(count).length}">${count}</span>`:icon('plus');button.setAttribute('aria-label',count?`Открытые вкладки: ${count}`:'Новая вкладка');}
   if(panel==='tabs')renderTabs();
   updateQuickAdd();
-  if(next.capabilities?.messageBadges&&(changedTab||previousMode!==next.mode||previousLoading&&!next.loading))scheduleMessageBadgePoll();
+  if(changedWorkspace){messageCounts={};renderToolbarMessageBadge();}
+  if(next.capabilities?.messageBadges&&(changedWorkspace||changedTab||previousMode!==next.mode||previousLoading&&!next.loading))scheduleMessageBadgePoll();
 }
 function scheduleMessageBadgePoll(){clearTimeout(messagePollTimer);messagePollTimer=setTimeout(pollMessageBadges,1200);}
 function renderToolbarMessageBadge(){
@@ -580,13 +590,13 @@ function renderToolbarMessageBadge(){
   if(total>0){const badge=document.createElement('span');badge.className='toolbar-message-badge';badge.textContent=badgeLabel(total);badge.setAttribute('aria-hidden','true');button.append(badge);}
 }
 async function pollMessageBadges(){
-  if(messagePollBusy||document.hidden||!state?.capabilities?.messageBadges)return;
+  if(messagePollBusy||document.hidden||state?.privateDesktop||state?.privateBrowsing||!state?.capabilities?.messageBadges)return;
   const providers=enabledMessageProviders(apps);
   if(!providers.length){if(Object.keys(messageCounts).length){messageCounts={};renderToolbarMessageBadge();renderApps();if(panel==='folder')renderFolder();}return;}
   messagePollBusy=true;
   try{
     const response=await api('message-badges',{providers});
-    if(providers.join(',')!==enabledMessageProviders(apps).join(','))return;
+    if(state?.privateDesktop||state?.privateBrowsing||providers.join(',')!==enabledMessageProviders(apps).join(','))return;
     const next={};
     for(const provider of providers){const count=response?.counts?.[provider];if(Number.isSafeInteger(count)&&count>=0&&count<=999)next[provider]=count;}
     const changed=JSON.stringify(messageCounts)!==JSON.stringify(next);messageCounts=next;
@@ -594,11 +604,11 @@ async function pollMessageBadges(){
   }catch{}finally{messagePollBusy=false;}
 }
 async function newBrowserTab(){
- setEditing(false);lockVault();desktopPage=0;
+ setEditing(false);
  try{await action('tabs/new');chooseDesktopSurface(null);$('address').value='';}catch{}
 }
 async function newIncognitoTab({sourceTabId}={}){
- setEditing(false);lockVault();
+ setEditing(false);
  try{
   await action('tabs/new',{privateBrowsing:true,...(sourceTabId?{sourceTabId}:{})});
   if(!state?.privateBrowsing)throw new Error('Инкогнито недоступно в этом режиме предпросмотра');
@@ -609,10 +619,11 @@ async function selectBrowserTab(tabId){
  try{await action('tabs/select',{tabId});chooseDesktopSurface(null);if(!state.url)$('address').value='';}catch{}
 }
 function renderTabs(){
- const native=Boolean(window.webkit?.messageHandlers?.atma),tabs=state?.tabs||[];
+ const native=Boolean(window.webkit?.messageHandlers?.atma),tabs=workspaceTabs();
+ const privateDesktop=hasPrivateWorkspace();
  if(Number.isFinite(state?.safeAreaBottom))$('sheet').style.setProperty('--tabs-native-bottom',Math.max(0,state.safeAreaBottom)+'px');
  renderTabsOverview($('sheet-content'),{
-  tabs,activeTabId:state?.activeTabId,previewVersion:state?.tabPreviewVersion,profiles,deviceName:state?.deviceName,
+  tabs,privateDesktop,activeTabId:state?.activeTabId,previewVersion:state?.tabPreviewVersion,profiles,deviceName:state?.deviceName,
   icon,t:localization.t,language:localization.language,
   onSelect:selectBrowserTab,
   onClose:id=>action('tabs/close',{tabId:id}),
@@ -748,7 +759,9 @@ function activate(app,scope='public') {
   else launchShortcut(app,scope);
 }
 function renderApps() {
-  $('lock-private').hidden=!vaultKey;
+  const privateWorkspace=hasPrivateWorkspace();
+  $('lock-private').hidden=!privateWorkspace;
+  $('private-incognito-shortcut').hidden=!privateWorkspace;
   // A save can arrive while the native toolbar is still only footer-height.
   // Redraw when the home viewport returns, even if it matches its previous size.
   renderedDesktopViewport=null;
@@ -767,18 +780,21 @@ function renderApps() {
   renderDesktopPages(arranged,'public',pageCount,0,columns,rows);
   privatePageStart=pageCount;
   const privateLayout=arrangeEntries(vaultApps,columns);
-  const savedPrivatePages=vaultKey?desktopPageCount(privateLayout,capacity):0;
-  privatePageCount=savedPrivatePages+Number(Boolean(vaultKey&&gesture?.previewPage?.scope==='private'));
+  const savedPrivatePages=privateWorkspace?desktopPageCount(privateLayout,capacity):0;
+  privatePageCount=savedPrivatePages+Number(Boolean(privateWorkspace&&gesture?.previewPage?.scope==='private'));
   renderDesktopPages(privateLayout,'private',privatePageCount,pageCount,columns,rows);
   if(previousScope==='public')desktopPage=Math.min(desktopPage,pageCount-1);
   if(previousScope==='private'&&privatePageCount)desktopPage=privatePageStart+Math.min(privateIndex,privatePageCount-1);
-  desktopPage=Math.max(0,Math.min(desktopPage,pageCount+privatePageCount-1));
+  desktopPage=Math.max(privateWorkspace?pageCount:0,Math.min(desktopPage,pageCount+privatePageCount-1));
   $('apps').scrollLeft=desktopPage*$('apps').clientWidth;
   $('desktop-dots').replaceChildren();
   for(let page=0;page<pageCount+privatePageCount;page++) {
     const dot=document.createElement('button');dot.setAttribute('aria-label',page>=pageCount?'Закрытая страница':`Страница ${page+1}`);
     if(page>=pageCount){dot.classList.add('private-dot');dot.innerHTML=icon('lock');}
-    dot.addEventListener('click',()=>showDesktopPage(page));$('desktop-dots').append(dot);
+    dot.addEventListener('click',()=>{
+      if(privateWorkspace&&page<privatePageStart){desktopPage=page;lockVault();return;}
+      showDesktopPage(page);
+    });$('desktop-dots').append(dot);
   }
   updateDesktopPageIndicators();
   renderDesktopDock(currentScope());
@@ -864,10 +880,25 @@ function selectVisibleDesktopPage(next) {
     if($('desktop-dock').dataset.scope!==scope)renderDesktopDock(scope);
   }
 }
+$('apps').addEventListener('touchstart',event=>{
+  privateTouchStart=event.touches[0]?.clientX??0;
+  privateSwipeUntil=0;
+},{passive:true});
+$('apps').addEventListener('touchmove',event=>{
+  if(event.touches.length===1&&event.touches[0].clientX-privateTouchStart>8)privateSwipeUntil=Date.now()+1600;
+},{passive:true});
+$('apps').addEventListener('wheel',event=>{
+  if(event.deltaX<0)privateSwipeUntil=Date.now()+1200;
+},{passive:true});
 $('apps').addEventListener('scroll',event=>{
   if(event.target!==$('apps')||!$('apps').clientWidth)return;
-  selectVisibleDesktopPage(Math.round($('apps').scrollLeft/$('apps').clientWidth));
-  clearTimeout(pageLockTimer);pageLockTimer=setTimeout(()=>{if(vaultKey&&currentScope()==='public'&&Date.now()>autoLockAfter)lockVault();},220);
+  const next=Math.round($('apps').scrollLeft/$('apps').clientWidth);
+  if(hasPrivateWorkspace()&&next<privatePageStart){
+    if(Date.now()<privateSwipeUntil&&!editing&&!panel&&!gesture?.active){desktopPage=next;lockVault();}
+    else showDesktopPage(Math.max(desktopPage,privatePageStart),true);
+    return;
+  }
+  selectVisibleDesktopPage(next);
 });
 let quickAccessExpanded=false;
 const desktopSearchTarget=element=>element instanceof Element&&Boolean(element.closest('#address-form,#desktop-focus-dock'));
@@ -1432,13 +1463,11 @@ function renderFolder() {
 }
 async function launch(url,scope='public',options={}) {
   setEditing(false);
-  if(scope==='private')lockVault();
   try { await action('open', { url, webApp:state?.mode==='browse'&&Boolean(state.webApp), ...(scope==='private'?{privateDesktop:true}:{}), ...options }); $('address').blur(); } catch {}
 }
 async function launchShortcut(app,scope='public') {
   if(scope==='private'&&!vaultKey)return;
   setEditing(false);
-  if(scope==='private')lockVault();
   try { await action('shortcut/open',{url:app.url,shortcutId:`${scope}:${app.id}`});$('address').blur(); } catch {}
 }
 async function setPanel(name, options = {}) {
@@ -1995,7 +2024,6 @@ function renderAppForm(app,field) {
         await updatePool('public',[...apps,detachFromLayout(app)]);
         await updatePool('private',removeEntry(vaultApps,app.id));
         await setPanel(null,{restoreFolder:false});
-        showDesktopPage(0);
       }else{
         pendingVaultMove=app.id;
         if(vaultKey)await finishVaultUnlock();
@@ -2147,12 +2175,11 @@ async function unlockWithBiometry(){
 }
 async function finishVaultUnlock() {
   const key=vaultKey,site=pendingVaultSite;
-  clearTimeout(pageLockTimer);
-  autoLockAfter=Date.now()+700;
+  privateSwipeUntil=0;
   pendingVaultSite=null;
   if(site){
     await setPanel(null);
-    if(vaultKey===key){resetVaultIdle();await saveCurrentSite(site);}
+    if(vaultKey===key)await saveCurrentSite(site);
     return;
   }
   if(pendingVaultMove) {
@@ -2166,9 +2193,11 @@ async function finishVaultUnlock() {
   }
   const showHome=document.body.dataset.surface!=='home';
   await setPanel(null,{keepVaultAction:true});
-  if(showHome){await action('home');chooseDesktopSurface(state.activeTabId);$('address').value='';}
+  if(document.body.dataset.runtime==='ios')await action('desktop/scope',{privateDesktop:true});
+  else if(showHome)await action('home');
   if(vaultKey!==key)return;
-  desktopPage=privatePageStart;renderApps();resetVaultIdle();
+  chooseDesktopSurface(state.activeTabId);$('address').value='';
+  desktopPage=privatePageStart;renderApps();
   if(pendingVaultAdd){pendingVaultAdd=false;editorScope='private';await setPanel('add');}
 }
 function detachFromLayout(app) {
@@ -2180,7 +2209,9 @@ function detachFromLayout(app) {
 function lockVault() {
   if(!vaultKey)return;
   closeShortcutMenu();
-  vaultKey=null;vaultApps=[];clearTimeout(vaultIdleTimer);
+  const wasActive=state?.privateDesktop===true;
+  vaultKey=null;vaultApps=[];privateSwipeUntil=0;
+  $('lock-private').hidden=true;$('private-incognito-shortcut').hidden=true;
   for(const page of $('apps').querySelectorAll('.private-page'))page.remove();
   if($('desktop-dock').dataset.scope==='private')renderDesktopDock('public');
   if($('desktop-focus-dock').dataset.scope==='private'){
@@ -2195,12 +2226,17 @@ function lockVault() {
   }
   if(folderScope==='private'&&$('overlay').classList.contains('folder-drag-exit'))renderPanel();
   if((panel==='folder'&&folderScope==='private')||(panel==='edit'&&editorScope==='private')||(panel==='add'&&editorScope==='private'))setPanel(null,{immediate:true});
-  renderApps();
+  if(wasActive&&document.body.dataset.runtime==='ios'){
+    if(panel){panel=null;renderPanel();}
+    void action('desktop/scope',{privateDesktop:false}).then(()=>{
+      chooseDesktopSurface(state.activeTabId);$('address').value='';renderApps();
+    }).catch(()=>{});
+  }else renderApps();
 }
-function resetVaultIdle(){clearTimeout(vaultIdleTimer);if(vaultKey)vaultIdleTimer=setTimeout(lockVault,60000);}
-for(const name of ['pointerdown','keydown'])document.addEventListener(name,resetVaultIdle,{passive:true});
-document.addEventListener('visibilitychange',()=>{if(document.hidden)lockVault();else resumeArtworkLoads();});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)resumeArtworkLoads();});
 $('lock-private').addEventListener('click',lockVault);
+$('private-incognito-shortcut').innerHTML=icon('incognito');
+$('private-incognito-shortcut').addEventListener('click',()=>newIncognitoTab());
 window.addEventListener('storage',event=>{
   if(event.key===APPEARANCE_KEY){appearance=parseAppearance(event.newValue);applyAppearance();renderApps();if(panel==='folder')renderFolder();if(panel==='appearance')updateAppearanceControls();if(panel==='app-icon')renderAppIconPicker();}
   if(event.key==='atma-preview-apps'&&event.newValue&&!gesture){try{apps=JSON.parse(event.newValue);renderApps();updateQuickAdd();}catch{}}
@@ -2208,7 +2244,7 @@ window.addEventListener('storage',event=>{
 });
 $('address-form').addEventListener('submit', event => {
   event.preventDefault(); const value = $('address').value.trim(); if (!value) return;
-  const scope=currentScope(),matching=document.body.dataset.surface==='home'?flattenApps(poolFor(scope)).find(app=>[app.name,appLabel(app)].some(name=>name.toLocaleLowerCase()===value.toLocaleLowerCase())):null;
+  const scope=shortcutDestination(),matching=document.body.dataset.surface==='home'?flattenApps(poolFor(scope)).find(app=>[app.name,appLabel(app)].some(name=>name.toLocaleLowerCase()===value.toLocaleLowerCase())):null;
   document.body.classList.remove('address-submit-hold');
   closeDesktopSearch();
   if(matching)activate(matching,scope);else launch(value,scope);
@@ -2238,12 +2274,12 @@ for (const [inputId, listId] of [['address','address-suggestions'],['incognito-a
   let editingTabID;
   const reset = installAddressSuggestions($(inputId), $(listId), {
     suggest: value => {
-      const entries=document.body.dataset.surface==='home'?poolFor(currentScope()):apps;
-      return addressSuggestions(value,state,flattenApps(entries).filter(app=>app.type!=='system'));
+      const entries=state?.privateBrowsing?[]:poolFor(shortcutDestination());
+      return addressSuggestions(value,{...state,tabs:workspaceTabs()},flattenApps(entries).filter(app=>app.type!=='system'));
     },
     searchLabel: value => localization.t('Искать «{value}»',{value}),
     select: result => {
-      const scope=state?.mode==='home'&&document.body.dataset.surface==='home'?currentScope():'public';
+      const scope=shortcutDestination();
       if (result.kind === 'tab') selectBrowserTab(result.entry.id);
       else if (result.kind === 'shortcut') launchShortcut(result.entry,scope);
       else launch(result.query,scope);
@@ -2257,12 +2293,12 @@ for (const [inputId, listId] of [['address','address-suggestions'],['incognito-a
   });
   document.addEventListener('atma-address-context-change', reset);
 }
-$('incognito-form').addEventListener('submit',event=>{event.preventDefault();const value=$('incognito-address').value.trim();if(!value)return;$('incognito-address').blur();$('incognito-address').value='';launch(value,'public',{webApp:false});});
+$('incognito-form').addEventListener('submit',event=>{event.preventDefault();const value=$('incognito-address').value.trim();if(!value)return;$('incognito-address').blur();$('incognito-address').value='';launch(value,hasPrivateWorkspace()?'private':'public',{webApp:false});});
 $('end-incognito').addEventListener('click',async()=>{try{await action('tabs/private/close');chooseDesktopSurface(state.activeTabId);$('incognito-address').value='';}catch{}});
 $('address').addEventListener('input', () => { if (document.body.hasAttribute('data-desktop-search')) renderDesktopQuickAccess(); });
 $('settings').addEventListener('click', () => setPanel(document.body.dataset.surface==='home'?'desktop-menu':'settings'));
 $('pin-site').addEventListener('click',()=>saveCurrentSite());
-$('tabs-button').addEventListener('click',()=>{setEditing(false);lockVault();if(state?.tabs?.length)setPanel('tabs');else newBrowserTab();});
+$('tabs-button').addEventListener('click',()=>{setEditing(false);if(workspaceTabs().length)setPanel('tabs');else newBrowserTab();});
 $('new-tab-button').addEventListener('click',newBrowserTab);
 const desktopDone=$('edit-apps');
 let doneTouch;
@@ -2297,13 +2333,13 @@ document.addEventListener('pointerup',event=>{
 });
 document.addEventListener('pointercancel',cancelEmptyHomeHold);
 function showDesktopAfterNavigation(tabId){
-  desktopPage=0;
+  desktopPage=hasPrivateWorkspace()?Math.max(desktopPage,privatePageStart):0;
   chooseDesktopSurface(tabId);
   $('address').value='';
   renderApps();
-  showDesktopPage(0);
+  showDesktopPage(desktopPage);
 }
-$('go-home').addEventListener('click', async () => { try {lockVault();await action('home');showDesktopAfterNavigation(state.activeTabId);} catch {} });
+$('go-home').addEventListener('click', async () => { try {await action('home');showDesktopAfterNavigation(state.activeTabId);} catch {} });
 let privateDeviceTouchOpened=false;
 const openPrivateDeviceChooser=()=>{$('incognito-address').blur();setPanel('private-device');};
 $('incognito-device').addEventListener('pointerdown',event=>{
@@ -2355,7 +2391,7 @@ document.addEventListener('keydown', event => {
   if(event.key==='Escape'){if(panel)setPanel(null);else if(editing)setEditing(false);}
 });
 window.addEventListener('message', event => { if (event.source === parent && event.data?.type === 'atma-state' && event.data.state.id === context) consume(event.data.state); });
-window.atmaShowDesktop=tabId=>{lockVault();showDesktopAfterNavigation(tabId);};
+window.atmaShowDesktop=tabId=>{showDesktopAfterNavigation(tabId);};
 window.addEventListener('atma-native-state',event=>{if(window.webkit?.messageHandlers?.atma)consume(event.detail);});
 window.addEventListener('languagechange',()=>{
   if(localization.updateSystem(state?.preferredLanguages||navigator.languages)){
@@ -2402,12 +2438,16 @@ async function start() {
   renderApps();
   try {
     const version = stateActionVersion;
-    const next = await api('state');
+    let next = await api('state');
+    if(next.privateDesktop===true&&!vaultKey&&document.body.dataset.runtime==='ios'){
+      next=await api('desktop/scope',{privateDesktop:false});
+    }
     if (version === stateActionVersion) consume(next);
     if (attemptID && window.webkit?.messageHandlers?.atma && document.body.dataset.mode) {
       await api('ui/ready', {attemptID, stylesReady:await shellStylesReady()});
     }
-    await api('preferences', {searchEngine});
+    if(savedSearchEngine||document.body.dataset.runtime==='preview')await api('preferences', {searchEngine});
+    else if(state?.searchEngine)searchEngine=state.searchEngine;
     await syncPageTranslationLanguage();
   }
   catch (error) { reportError(error.message); }

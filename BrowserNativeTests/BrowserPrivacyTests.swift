@@ -69,4 +69,59 @@ final class BrowserPrivacyTests: XCTestCase {
         XCTAssertEqual(state["canGoBack"] as? Bool, false)
         XCTAssertEqual(state["canGoForward"] as? Bool, false)
     }
+
+    func testPrivateDesktopHasSeparateTabsAndWebsiteDataInBothModes() throws {
+        let (defaults, suite) = try preferences()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = BrowserModel(defaults: defaults)
+        let ordinary = model.active
+        var privateDesktop = BrowserTab(profileId: BrowserModel.actualProfile, url: "https://desktop.example/")
+        privateDesktop.privateDesktopBrowsing = true
+        let incognito = try privateTab()
+        var desktopIncognito = incognito
+        desktopIncognito.id = UUID().uuidString
+        desktopIncognito.privateDesktopBrowsing = true
+        model.tabs = [ordinary, privateDesktop, incognito, desktopIncognito]
+        model.activeTabId = privateDesktop.id
+        XCTAssertEqual(model.workspaceTabs.map(\.id), [privateDesktop.id, desktopIncognito.id])
+        XCTAssertTrue(model.store(for: privateDesktop).isPersistent)
+        XCTAssertFalse(model.store(for: ordinary) === model.store(for: privateDesktop))
+        XCTAssertFalse(model.store(for: incognito) === model.store(for: desktopIncognito))
+        model.save()
+
+        let restored = BrowserModel(defaults: defaults)
+        XCTAssertEqual(restored.active.id, ordinary.id)
+        XCTAssertEqual(restored.workspaceTabs.map(\.id), [ordinary.id])
+        XCTAssertEqual(restored.tabs.filter(\.isPrivateDesktop).map(\.id), [privateDesktop.id])
+    }
+
+    func testClosingIncognitoInPrivateDesktopKeepsOtherIncognitoAndTheCurrentWorkspace() throws {
+        let fixture = try BrowserControllerFixture(); defer { fixture.close() }
+        let controller = fixture.controller
+        controller.newTab(privateBrowsing: true)
+        let publicIncognito = controller.model.active.id
+        controller.returnHome(privateDesktop: true)
+        let desktop = controller.model.active.id
+        controller.newTab(privateBrowsing: true)
+        let privateIncognito = controller.model.active.id
+        XCTAssertThrowsError(try controller.selectTab(publicIncognito))
+        XCTAssertEqual(controller.model.workspaceTabs.map(\.id), [desktop, privateIncognito])
+        controller.closePrivateTabs()
+        XCTAssertEqual(controller.model.active.id, desktop)
+        XCTAssertEqual(controller.model.workspaceTabs.map(\.id), [desktop])
+        XCTAssertTrue(controller.model.tabs.contains { $0.id == publicIncognito })
+    }
+
+    func testDuckDuckGoReplacesTheLegacyDefaultAndPreservesAnExplicitGoogleChoice() throws {
+        let (defaults, suite) = try preferences()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = BrowserModel(defaults: defaults)
+        model.preferences.searchEngine = "google"
+        model.save()
+        XCTAssertEqual(BrowserModel(defaults: defaults).preferences.searchEngine, "duckduckgo")
+        model.preferences.searchEngineWasSelected = true
+        model.save()
+        XCTAssertEqual(BrowserModel(defaults: defaults).preferences.searchEngine, "google")
+    }
+
 }

@@ -207,12 +207,12 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate {
 
     func webViewDidClose(_ webView: WKWebView) {
         guard webView !== ui, let id = renderers.first(where: { $0.value === webView })?.key else { return }
-        try? closeTab(id)
+        try? closeTabs([id], allowBackgroundWorkspace: true)
     }
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
-        guard presentedViewController == nil else { completionHandler(); return }
+        guard webView === currentRenderer, mode == "browse", presentedViewController == nil else { completionHandler(); return }
         let alert = UIAlertController(title: webView.url?.host, message: message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler() })
         present(alert, animated: true)
@@ -220,7 +220,7 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
-        guard presentedViewController == nil else { completionHandler(false); return }
+        guard webView === currentRenderer, mode == "browse", presentedViewController == nil else { completionHandler(false); return }
         let alert = UIAlertController(title: webView.url?.host, message: message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in completionHandler(false) })
         alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler(true) })
@@ -230,7 +230,7 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String,
                  defaultText: String?, initiatedByFrame frame: WKFrameInfo,
                  completionHandler: @escaping (String?) -> Void) {
-        guard presentedViewController == nil else { completionHandler(nil); return }
+        guard webView === currentRenderer, mode == "browse", presentedViewController == nil else { completionHandler(nil); return }
         let alert = UIAlertController(title: webView.url?.host, message: prompt, preferredStyle: .alert)
         alert.addTextField { $0.text = defaultText }
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in completionHandler(nil) })

@@ -28,3 +28,11 @@ test('incognito sees only addresses in its own temporary session', () => {
   ]);
   assert.deepEqual(addressSuggestions('   ', {tabs}, shortcuts), []);
 });
+
+
+test('the private desktop exposes only its own tabs in search suggestions', () => {
+  const found = addressSuggestions('дзе', {tabs,activeTabId:'blank',privateDesktop:true});
+  assert.deepEqual(found.map(row => [row.kind, row.entry?.id]), [
+    ['tab','locked'],['search',undefined],
+  ]);
+});

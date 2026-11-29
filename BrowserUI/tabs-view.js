@@ -189,8 +189,7 @@ function tabDetails(tab, view, devices) {
  try { host = new URL(tab.url).hostname; } catch {}
  const privateBrowsing = tab.privateBrowsing === true;
  const protectedShortcut = tab.privateDesktop === true && !privateBrowsing;
- const name = protectedShortcut ? label(view, 'Приватная вкладка')
-  : tab.title || tab.siteName || host || label(view, 'Новая вкладка');
+ const name = tab.title || tab.siteName || host || label(view, 'Новая вкладка');
  const device = privateBrowsing ? devices.get(tab.profileId) || label(view, 'Это устройство') : '';
  return {id:tab.id, name, device, group:privateBrowsing ? 1 : 0, url:tab.url,
   host:protectedShortcut ? '' : host, privatePreview:privateBrowsing || protectedShortcut,
@@ -250,7 +249,7 @@ function updateCard(view, entry, tab) {
   entry.src = null;
   const fallback = element('span', 'tab-fallback');
   const mark = element('span', 'tab-fallback-mark');
-  mark.innerHTML = glyph(view, tab.privatePreview ? 'incognito' : 'blank');
+  mark.innerHTML = glyph(view, tab.group === 1 ? 'incognito' : 'blank');
   fallback.append(mark);
   if (!tab.privatePreview && tab.host) fallback.append(element('span', 'tab-fallback-host', tab.host));
   setText(initial, (tab.name[0] || 'A').toUpperCase());
@@ -318,7 +317,7 @@ function updateGroup(view) {
  labeled(view.counter, countLabel);
  view.counter.disabled = count === 0;
  setText(switches[0].text, label(view, 'Вкладки'));
- setText(switches[1].text, label(view, 'Приватные'));
+ setText(switches[1].text, label(view, 'Инкогнито'));
  switches.forEach(({button}, index) => {
   button.setAttribute('aria-selected', String(index === group));
   button.tabIndex = index === group ? 0 : -1;
@@ -565,11 +564,14 @@ function refreshPreviews(view) {
 }
 
 export function renderTabsOverview(root, options) {
+ const scope = options.privateDesktop === true;
+ const tabs = options.tabs.filter(tab => (tab.privateDesktop === true) === scope);
  let view = overviews.get(root);
- const initial = !view || view.shell.parentElement !== root;
+ const initial = !view || view.shell.parentElement !== root || view.scope !== scope;
  if (initial) {
   view = createOverview(root, options);
-  view.group = Number(options.tabs.some(tab => tab.id === options.activeTabId && tab.privateBrowsing === true));
+  view.scope = scope;
+  view.group = Number(tabs.some(tab => tab.id === options.activeTabId && tab.privateBrowsing === true));
   overviews.set(root, view);
  }
  view.options = options;
@@ -577,11 +579,11 @@ export function renderTabsOverview(root, options) {
  if (options.deviceName && !devices.has('actual-device')) devices.set('actual-device', options.deviceName);
  // Ignore unrelated navigation and playback state while the overview is open.
  const signature = JSON.stringify([options.language, options.activeTabId, options.previewVersion, [...devices],
-  options.tabs.map(tab => [tab.id, tab.url, tab.previewDocument, tab.title, tab.siteName, tab.iconUrl,
+  tabs.map(tab => [tab.id, tab.url, tab.previewDocument, tab.title, tab.siteName, tab.iconUrl,
    tab.privateBrowsing === true, tab.privateDesktop === true, tab.profileId])]);
  if (view.signature === signature) return;
  view.signature = signature;
- view.tabs = options.tabs.map(tab => tabDetails(tab, view, devices));
+ view.tabs = tabs.map(tab => tabDetails(tab, view, devices));
  const search = label(view, 'Поиск по вкладкам');
  view.query.placeholder = search;
  labeled(view.query, search);

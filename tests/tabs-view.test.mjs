@@ -166,3 +166,25 @@ test('selection closes only the visible picked rows in one operation',async()=>{
  assert.deepEqual(closed,['one']);
  assert.equal(f.root.querySelector('.tabs-bulk').hidden,true);
 });
+
+
+test('ordinary and private desktops each show only their own tabs and Incognito group',async()=>{
+ const f=fixture();
+ const ordinary=f.options.tabs[0];
+ const incognito={id:'incognito',url:'https://incognito.example/',title:'Public Incognito',privateBrowsing:true};
+ const vault={id:'vault',url:'https://vault.example/',title:'Vault page',privateDesktop:true};
+ const vaultIncognito={id:'vault-incognito',url:'https://vault-incognito.example/',title:'Vault Incognito',privateDesktop:true,privateBrowsing:true};
+ const tabs=[ordinary,incognito,vault,vaultIncognito];
+ f.render({tabs,activeTabId:ordinary.id});await settle();
+ assert.equal(f.root.querySelector('.tab-title').textContent,'One');
+ assert.equal(f.root.querySelectorAll('[data-tab-id]').length,1);
+ assert.equal(f.root.querySelector('#tabs-group-private').children.at(-1).textContent,'Инкогнито');
+ f.root.querySelector('#tabs-group-private').dispatchEvent(new Event('click'));
+ assert.equal(f.root.querySelector('.tab-title').textContent,'Public Incognito');
+ f.render({privateDesktop:true,activeTabId:vault.id});await settle();
+ assert.equal(f.root.querySelector('.tab-title').textContent,'Vault page');
+ assert.equal(f.root.querySelectorAll('[data-tab-id]').length,1);
+ f.root.querySelector('#tabs-group-private').dispatchEvent(new Event('click'));
+ assert.equal(f.root.querySelector('.tab-title').textContent,'Vault Incognito');
+ assert.equal(f.root.querySelectorAll('[data-tab-id]').length,1);
+});
