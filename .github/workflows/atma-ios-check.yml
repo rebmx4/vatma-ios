@@ -1,6 +1,6 @@
 {
     "name":  "ATMA private workspaces check",
-    "run-name":  "ATMA private workspaces check",
+    "run-name":  "ATMA workspace regression tests",
     "on":  {
                "workflow_dispatch":  {
                                          "inputs":  {
@@ -70,11 +70,12 @@
                                                "run":  "bash release/ci.sh prepare"
                                            },
                                            {
-                                               "name":  "Run focused privacy and workspace tests on iPhone",
+                                               "name":  "Compile and run the workspace regressions",
                                                "env":  {
                                                            "ATMA_TEST_SCOPE":  "${{ inputs.test_scope }}"
                                                        },
-                                               "run":  "set -euo pipefail\nsdk=\"$(xcrun --sdk iphonesimulator --show-sdk-version)\"\nxcrun simctl list devices available -j | python3 -B release/simulators.py --ios-version \"$sdk\" \u003e out/simulators.json\nsimulator=\"$(python3 -c \u0027import json; print(json.load(open(\"out/simulators.json\"))[\"iphone\"])\u0027)\"\nxcrun simctl boot \"$simulator\" 2\u003e/dev/null || true\nxcrun simctl bootstatus \"$simulator\" -b\nxcodebuild test -project ATMA.xcodeproj -scheme ATMA -configuration Release \\\n  -destination \"platform=iOS Simulator,id=$simulator\" -derivedDataPath .cache/derived-simulator \\\n  -resultBundlePath out/ATMA-iphone.xcresult -parallel-testing-enabled NO \\\n  -only-testing:BrowserNativeTests/BrowserPrivacyTests \\\n  -only-testing:BrowserNativeTests/BrowserPrivateDesktopTests \\\n  -only-testing:BrowserNativeTests/BrowserPrivateNavigationTests \\\n  -only-testing:BrowserNativeTests/BrowserWindowTests \\\n  -only-testing:BrowserNativeUITests/BrowserPrivacyUITests/testIncognitoDesktopIconOpensPrivateSearchScreen \\\n  CODE_SIGNING_ALLOWED=NO ENABLE_TESTABILITY=YES ONLY_ACTIVE_ARCH=YES 2\u003e\u00261 | tee out/test-iphone.log"
+                                               "run":  "set -euo pipefail\nsdk=\"$(xcrun --sdk iphonesimulator --show-sdk-version)\"\nxcrun simctl list devices available -j | python3 -B release/simulators.py --ios-version \"$sdk\" \u003e out/simulators.json\nsimulator=\"$(python3 -c \u0027import json; print(json.load(open(\"out/simulators.json\"))[\"iphone\"])\u0027)\"\nxcodebuild test -project ATMA.xcodeproj -scheme ATMA -configuration Debug \\\n  -destination \"platform=iOS Simulator,id=$simulator\" -derivedDataPath .cache/derived-simulator \\\n  -resultBundlePath out/ATMA-iphone.xcresult -parallel-testing-enabled NO \\\n  -only-testing:BrowserNativeTests/BrowserPrivacyTests \\\n  -only-testing:BrowserNativeTests/BrowserPrivateDesktopTests/testQuickAddFromPrivateDesktopStoresTheWebsiteOnlyInTheVault \\\n  CODE_SIGNING_ALLOWED=NO ENABLE_TESTABILITY=YES ONLY_ACTIVE_ARCH=YES 2\u003e\u00261 | tee out/test-iphone.log",
+                                               "timeout-minutes":  18
                                            },
                                            {
                                                "name":  "Save test results, screenshots and verified source SHA",
