@@ -116,7 +116,7 @@ export default {
  'Сайты не найдены':'No websites found','Данных сайтов нет':'No website data','Удалить данные':'Delete data','Удалить данные всех сайтов':'Delete all website data',
  'Подтвердить удаление':'Confirm deletion','Удалить все cookie':'Delete all cookies',
  'ATMA не хранит пароли сайтов':'ATMA does not store website passwords',
- 'ATMA не сохраняет пароли, введённые на сайтах. При входе они передаются самому сайту. Cookie и токены входа здесь не показываются как пароли.':'ATMA does not save passwords entered on websites. When you sign in, they are sent to that website. Cookies and sign-in tokens are not shown as passwords here.',
+  "Пароли, сохранённые через автозаполнение iOS, доступны в приложении «Пароли» или в «Настройки → Пароли» на iOS 17.": "Passwords saved with iOS AutoFill are available in the Passwords app or in Settings → Passwords on iOS 17.",
  'Локальное хранилище':'Local storage','Хранилище сеанса':'Session storage','Базы данных сайта':'Website databases','Кеш':'Cache','Кеш в памяти':'Memory cache','Фоновые сценарии сайта':'Website background scripts','Кеш сайта':'Website cache',
  'Выбрать все':'Select all','Удалить выбранные':'Delete selected','Удалить все':'Delete all','Выбрать cookie':'Select cookie','Cookie не найдены':'No cookies found',
  'Сохранённых cookie нет':'No saved cookies','Сайт':'Website','Имя':'Name','Значение':'Value','Путь':'Path','Срок':'Expires',
@@ -170,4 +170,7 @@ export default {
  "Входы на сайты хранятся отдельно в браузере.": "Website sign-ins are stored separately in the browser.",
  "Замок скрывает ярлыки, но не историю и входы на сайты. При входе только по биометрии ключ нельзя перенести на другое устройство.": "The lock hides shortcuts. Website history and sign-ins are stored separately. With biometric-only access, your key stays on this device.",
  "Если биометрия изменена или код устройства отключён, ключ на этом устройстве станет недоступен.": "If your enrolled biometrics change or you turn off the device passcode, the key on this device becomes unavailable.",
+  "Открыть через Face ID": "Unlock with Face ID",
+  "Подтвердите Face ID, чтобы открыть раздел «Пароли» в ATMA.": "Confirm Face ID to open Passwords in ATMA.",
+  "Для доступа к паролям нужен настроенный Face ID.": "Set up Face ID to access Passwords.",
 };

@@ -1,3 +1,4 @@
 "NSCameraUsageDescription" = "ATMA bittet um Kamerazugriff, wenn du der geöffneten Website die Verwendung erlaubst.";
 "NSPhotoLibraryAddUsageDescription" = "ATMA bittet um Erlaubnis, ausgewählte Fotos und Videos in „Fotos“ zu sichern.";
 "NSMicrophoneUsageDescription" = "ATMA bittet um Mikrofonzugriff, wenn du der geöffneten Website die Verwendung erlaubst.";
+"NSFaceIDUsageDescription" = "Face ID schützt „Passwörter“ und kann deinen privaten Startbildschirm in ATMA schützen.";

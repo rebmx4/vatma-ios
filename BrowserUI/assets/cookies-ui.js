@@ -10,7 +10,7 @@ const TYPE_NAMES={
   WKWebsiteDataTypeFetchCache:'Кеш сайта',
 };
 
-export async function renderCookieBrowser(root,{api,onBack,reportError,t=value=>value,backLabel='Рабочий стол'}){
+export function renderCookieBrowser(root,{api,onBack,reportError,t=value=>value,backLabel='Рабочий стол'}){
   const make=(tag,className,text)=>{
     const node=document.createElement(tag);
     if(className)node.className=className;
@@ -38,6 +38,7 @@ export async function renderCookieBrowser(root,{api,onBack,reportError,t=value=>
   label.append(search);tools.append(label);
   root.append(back,heading,explanation,profile,tabs,controls,list,tools);
   let cookies=[],records=[],selected=new Set(),busy=false,active='sites',confirmAll=false,confirmTimer;
+  let passwordsUnlocked=false,passwordAttempt=null;
   const current=()=>list.isConnected;
   const filteredCookies=()=>cookies.filter(row=>`${row.domain} ${row.name}`.toLocaleLowerCase().includes(search.value.toLocaleLowerCase()));
   const filteredSites=()=>records.filter(row=>row.name.toLocaleLowerCase().includes(search.value.toLocaleLowerCase()));
@@ -92,7 +93,18 @@ export async function renderCookieBrowser(root,{api,onBack,reportError,t=value=>
   }
   function renderPasswords(){
     const card=make('div','site-data-card');
-    card.append(make('strong','','ATMA не хранит пароли сайтов'),make('p','','ATMA не сохраняет пароли, введённые на сайтах. При входе они передаются самому сайту. Cookie и токены входа здесь не показываются как пароли.'));
+    if(passwordsUnlocked){
+      card.append(make('strong','','ATMA не хранит пароли сайтов'),make('p','','Пароли, сохранённые через автозаполнение iOS, доступны в приложении «Пароли» или в «Настройки → Пароли» на iOS 17.'));
+    }else{
+      const mask=make('div','password-mask');
+      mask.textContent='••••••••';
+      mask.setAttribute('aria-hidden','true');
+      const unlock=make('button','secondary-button','Открыть через Face ID');
+      unlock.id='unlock-cookie-passwords';
+      unlock.disabled=passwordAttempt!==null;
+      unlock.addEventListener('click',authenticatePasswords);
+      card.append(mask,unlock);
+    }
     list.append(card);
   }
   function render(){
@@ -117,7 +129,37 @@ export async function renderCookieBrowser(root,{api,onBack,reportError,t=value=>
     try{await api('site-data/delete',selection);selected.clear();await refresh();}
     catch(error){if(current())reportError(error.message);}finally{busy=false;if(current())resetConfirmation();}
   }
-  function switchTab(value){active=value;resetConfirmation();render();}
+  function lockPasswords(){
+    passwordAttempt=null;
+    passwordsUnlocked=false;
+    if(active==='passwords'&&current())render();
+  }
+  async function authenticatePasswords(){
+    if(passwordAttempt||passwordsUnlocked||active!=='passwords')return;
+    const attempt={};
+    passwordAttempt=attempt;
+    reportError('');
+    render();
+    const result=await api('cookies/passwords/authenticate',{reason:t('Подтвердите Face ID, чтобы открыть раздел «Пароли» в ATMA.')}).catch(()=> 'cancelled');
+    if(!current()||passwordAttempt!==attempt)return;
+    passwordAttempt=null;
+    passwordsUnlocked=result==='unlocked'&&!document.hidden;
+    render();
+    if(result==='unavailable')reportError(t('Для доступа к паролям нужен настроенный Face ID.'));
+  }
+  function switchTab(value){
+    if(active===value)return;
+    active=value;
+    passwordAttempt=null;
+    passwordsUnlocked=false;
+    reportError('');
+    resetConfirmation();
+    render();
+    if(value==='passwords')void authenticatePasswords();
+  }
+  const lockWhenHidden=()=>{if(document.hidden&&passwordsUnlocked)lockPasswords();};
+  document.addEventListener('visibilitychange',lockWhenHidden);
+  window.addEventListener('atma-lock-cookie-passwords',lockPasswords);
   siteTab.addEventListener('click',()=>switchTab('sites'));
   cookieTab.addEventListener('click',()=>switchTab('cookies'));
   passwordTab.addEventListener('click',()=>switchTab('passwords'));
@@ -129,5 +171,16 @@ export async function renderCookieBrowser(root,{api,onBack,reportError,t=value=>
     if(active==='cookies')removeCookies({all:true});else removeSites({all:true});
   });
   updateControls();
-  try{await refresh();}catch(error){if(current()){list.replaceChildren(make('p','files-empty',error.message));profile.textContent='';}}
+  void refresh().catch(error=>{
+    if(!current())return;
+    profile.textContent='';
+    if(active!=='passwords')list.replaceChildren(make('p','files-empty',error.message));
+  });
+  return ()=>{
+    passwordAttempt=null;
+    passwordsUnlocked=false;
+    clearTimeout(confirmTimer);
+    document.removeEventListener('visibilitychange',lockWhenHidden);
+    window.removeEventListener('atma-lock-cookie-passwords',lockPasswords);
+  };
 }

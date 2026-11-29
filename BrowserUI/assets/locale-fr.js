@@ -269,7 +269,7 @@ export default {
   "Подтвердить удаление": "Confirmer la suppression",
   "Удалить все cookie": "Supprimer tous les cookies",
   "ATMA не хранит пароли сайтов": "ATMA ne conserve pas les mots de passe des sites",
-  "ATMA не сохраняет пароли, введённые на сайтах. При входе они передаются самому сайту. Cookie и токены входа здесь не показываются как пароли.": "ATMA ne conserve pas les mots de passe saisis sur les sites. Lorsque vous vous connectez, le mot de passe est transmis au site concerné. Les cookies et les jetons de connexion ne sont pas présentés ici comme des mots de passe.",
+  "Пароли, сохранённые через автозаполнение iOS, доступны в приложении «Пароли» или в «Настройки → Пароли» на iOS 17.": "Les mots de passe enregistrés avec le remplissage automatique d’iOS se trouvent dans l’app Mots de passe ou dans Réglages → Mots de passe sous iOS 17.",
   "Локальное хранилище": "Stockage local",
   "Хранилище сеанса": "Stockage de session",
   "Базы данных сайта": "Bases de données des sites",
@@ -349,4 +349,7 @@ export default {
  "Входы на сайты хранятся отдельно в браузере.": "Les connexions aux sites sont conservées séparément dans le navigateur.",
  "Замок скрывает ярлыки, но не историю и входы на сайты. При входе только по биометрии ключ нельзя перенести на другое устройство.": "Le verrouillage masque les raccourcis. L’historique et les connexions aux sites sont conservés séparément. Avec un accès uniquement biométrique, la clé reste sur cet appareil.",
  "Если биометрия изменена или код устройства отключён, ключ на этом устройстве станет недоступен.": "Si vous modifiez les données biométriques enregistrées ou désactivez le code de l’appareil, la clé de cet appareil devient indisponible.",
+  "Открыть через Face ID": "Déverrouiller avec Face ID",
+  "Подтвердите Face ID, чтобы открыть раздел «Пароли» в ATMA.": "Confirmez votre identité avec Face ID pour ouvrir Mots de passe dans ATMA.",
+  "Для доступа к паролям нужен настроенный Face ID.": "Configurez Face ID pour accéder à Mots de passe.",
 };

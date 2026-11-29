@@ -124,4 +124,17 @@ final class BrowserPrivacyTests: XCTestCase {
         XCTAssertEqual(BrowserModel(defaults: defaults).preferences.searchEngine, "google")
     }
 
+    func testCookieDataRemainsAvailableWithoutUnlockingPasswords() async throws {
+        let fixture = try BrowserControllerFixture(); defer { fixture.close() }
+        _ = try await fixture.start()
+        let result = try await fixture.rpc("cookies/passwords/authenticate", body: ["reason": "Open Passwords"])
+        XCTAssertEqual(result as? String, "cancelled")
+        XCTAssertNil(fixture.controller.panel)
+        _ = try await fixture.rpc("panel", body: ["panel": "cookies"])
+        let cookies = try await fixture.rpc("cookies") as? [String: Any]
+        let sites = try await fixture.rpc("site-data") as? [String: Any]
+        XCTAssertNotNil(cookies?["cookies"] as? [[String: Any]])
+        XCTAssertNotNil(sites?["records"] as? [[String: Any]])
+    }
+
 }

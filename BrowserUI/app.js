@@ -341,6 +341,7 @@ async function api(action, body) {
     return {url:response.url,dataUrl};
   }
 
+  if(action==='cookies/passwords/authenticate')return 'unavailable';
   if(action==='cookies'||action==='cookies/delete')return previewCookieRequest(action,body);
   if(action==='site-data'||action==='site-data/delete')return {records:[],preview:true};
   if(action.startsWith('media/'))return previewMediaRequest(action,body);
@@ -1512,7 +1513,9 @@ async function setPanel(name, options = {}) {
     }
   }
 }
+let disposeCookiePanel;
 function renderPanel() {
+  disposeCookiePanel?.();disposeCookiePanel=null;
   closeShortcutMenu();
   $('sheet-saved-heading').hidden=true;
   const error = $('sheet-error');
@@ -1548,7 +1551,7 @@ function renderPanel() {
   else if(panel==='app-icon')renderAppIconPicker();
   else if(panel==='tabs')renderTabs();
   else if(panel==='private-device')renderPrivateDevices();
-  else if(panel==='cookies')renderCookieBrowser($('sheet-content'),{api,onBack:()=>setPanel(null),reportError,t:localization.t,backLabel:'Рабочий стол'});
+  else if(panel==='cookies')disposeCookiePanel=renderCookieBrowser($('sheet-content'),{api,onBack:()=>setPanel(null),reportError,t:localization.t,backLabel:'Рабочий стол'});
   else if (panel === 'files') {$('sheet-title').textContent='Загрузки';renderFiles();}
   else if (panel === 'wallpaper') renderWallpapers();
   else if (panel === 'add') renderAppForm();

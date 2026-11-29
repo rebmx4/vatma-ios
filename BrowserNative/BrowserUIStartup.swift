@@ -84,6 +84,7 @@ final class BrowserUIStartup {
 
     private func load(_ rootURL: URL) {
         clearAttempt()
+        browser.cookiePasswordAccess.invalidate()
         browser.ui.stopLoading()
         let id = UUID().uuidString
         let url = rootURL.appending(queryItems: [
