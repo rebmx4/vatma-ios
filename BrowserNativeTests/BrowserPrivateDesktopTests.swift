@@ -75,12 +75,8 @@ final class BrowserPrivateDesktopTests: XCTestCase {
         let fixture = try BrowserControllerFixture(); defer { fixture.close() }
         let url = try await fixture.start().appendingPathComponent("a").absoluteString
         let ui = try XCTUnwrap(fixture.controller.ui)
-        _ = try await fixture.rpc("open", body: ["url": url, "privateDesktop": true])
-        XCTAssertEqual(fixture.controller.state()["privateDesktop"] as? Bool, true)
-        try await fixture.wait("document.title === 'Page-a' && document.readyState === 'complete'",
-                               in: XCTUnwrap(fixture.controller.currentRenderer))
-        try await fixture.wait("!document.getElementById('pin-site').hidden && !document.getElementById('pin-site').disabled", in: ui)
-        _ = try await fixture.script("document.getElementById('pin-site').click(); return true;", in: ui)
+        try await fixture.wait("!!document.querySelector('[data-app=atma-private-desktop] .app-tile')", in: ui)
+        _ = try await fixture.script("document.querySelector('[data-app=atma-private-desktop] .app-tile').click(); return true;", in: ui)
         try await fixture.wait("!!document.querySelector('[data-vault-choice=pin]')", in: ui)
         _ = try await fixture.script("document.querySelector('[data-vault-choice=pin]').click(); return true;", in: ui)
         let enterCode = """
@@ -90,6 +86,13 @@ final class BrowserPrivateDesktopTests: XCTestCase {
         _ = try await fixture.script(enterCode, in: ui)
         try await fixture.wait("document.querySelector('.pin-keypad button[data-pin=\"1\"]')?.disabled === false", in: ui)
         _ = try await fixture.script(enterCode, in: ui)
+        try await fixture.wait("!document.getElementById('private-incognito-shortcut').hidden", in: ui)
+        XCTAssertEqual(fixture.controller.state()["privateDesktop"] as? Bool, true)
+        _ = try await fixture.rpc("open", body: ["url": url, "privateDesktop": true])
+        try await fixture.wait("document.title === 'Page-a' && document.readyState === 'complete'",
+                               in: XCTUnwrap(fixture.controller.currentRenderer))
+        try await fixture.wait("!document.getElementById('pin-site').hidden && !document.getElementById('pin-site').disabled", in: ui)
+        _ = try await fixture.script("document.getElementById('pin-site').click(); return true;", in: ui)
         try await fixture.wait("document.getElementById('pin-site').dataset.saved === 'true'", in: ui)
         let saved = try await fixture.script("""
             const {openVault} = await import('/vault.js');
@@ -101,5 +104,11 @@ final class BrowserPrivateDesktopTests: XCTestCase {
         XCTAssertEqual(saved?["inVault"] as? Bool, true)
         XCTAssertEqual(saved?["onDesktop"] as? Bool, false)
         XCTAssertEqual(saved?["mode"] as? String, "browse")
+        _ = try await fixture.script("document.getElementById('go-home').click(); return true;", in: ui)
+        try await fixture.wait("document.body.dataset.surface === 'home' && !document.getElementById('private-incognito-shortcut').hidden", in: ui)
+        _ = try await fixture.script("document.getElementById('private-incognito-shortcut').click(); return true;", in: ui)
+        try await fixture.wait("document.body.dataset.surface === 'incognito'", in: ui)
+        XCTAssertEqual(fixture.controller.state()["privateDesktop"] as? Bool, true)
+        XCTAssertEqual(fixture.controller.state()["privateBrowsing"] as? Bool, true)
     }
 }
