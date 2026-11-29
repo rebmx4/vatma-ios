@@ -81,7 +81,7 @@ def initialize(state, host, port, openssl, qr=False, *, remote=False):
     encoded = base64.urlsafe_b64encode(
         json.dumps(pairing, separators=(",", ":")).encode("utf-8")
     ).decode("ascii").rstrip("=")
-    link = "bfa7diag://pair/" + encoded
+    link = "gagadiag://pair/" + encoded
     qr_markup = ""
     if qr:
         import segno

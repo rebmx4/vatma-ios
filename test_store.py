@@ -4,57 +4,90 @@ from unittest.mock import Mock, patch
 import store
 
 
-def group(group_id, name, *, internal=False):
+def group(group_id, name, *, internal=False, **settings):
     return {
         "type": "betaGroups",
         "id": group_id,
-        "attributes": {"name": name, "isInternalGroup": internal},
+        "attributes": {"name": name, "isInternalGroup": internal, **settings},
     }
 
 
 class TestFlightGroupsTest(unittest.TestCase):
-    def test_selects_only_the_two_named_external_groups(self):
-        response = {"data": [
-            group("internal", "Test", internal=True),
-            group("unrelated", "Other"),
-            group("disk", "Мой диск"),
-            group("test", "Test1"),
-        ]}
+    def test_first_build_targets_the_new_app(self):
+        app = {"data": {"attributes": {
+            "bundleId": store.BUNDLE_ID, "name": store.DISPLAY_NAME, "sku": store.APP_SKU,
+        }}}
+        internal = {"data": [group("internal", store.INTERNAL_GROUP, internal=True)]}
+        read = Mock(side_effect=[app, internal, {"data": []}, {"data": []}])
+        with patch.object(store, "read", read):
+            self.assertEqual(store.preflight(), ("1.0.0", 1))
+        self.assertEqual(read.call_args_list[0].args, (f"/v1/apps/{store.APP_ID}",))
+        self.assertEqual(read.call_args_list[-1].kwargs["filter[app]"], store.APP_ID)
+
+    def test_rejects_mismatched_app_record(self):
+        wrong = {"data": {"attributes": {"bundleId": "ru.atma.app", "name": "ATMA", "sku": "ATMA"}}}
+        with patch.object(store, "read", return_value=wrong) as read:
+            with self.assertRaisesRegex(RuntimeError, "standalone"):
+                store.preflight()
+        self.assertEqual(read.call_count, 1)
+
+    def test_creates_external_group_on_the_new_app_only(self):
+        created = group("public", store.EXTERNAL_GROUP)
+        read = Mock(side_effect=[{"data": []}, {"data": created}, {"data": [created]}])
+        with patch.object(store, "read", read):
+            self.assertEqual(store.ensure_external_group(), "public")
+            self.assertEqual(store.ensure_external_group(), "public")
+        mutations = [call for call in read.call_args_list if "payload" in call.kwargs]
+        self.assertEqual(len(mutations), 1)
+        self.assertEqual(mutations[0].kwargs["payload"]["data"]["relationships"]["app"]["data"]["id"],
+                         store.APP_ID)
+
+    def test_internal_group_with_matching_name_cannot_be_made_public(self):
+        response = {"data": [group("internal", store.EXTERNAL_GROUP, internal=True)]}
         with patch.object(store, "read", return_value=response) as read:
-            self.assertEqual(store.required_external_groups(), {"Мой диск": "disk", "Test1": "test"})
-            self.assertEqual(read.call_args.kwargs["filter[app]"], store.APP_ID)
+            with self.assertRaisesRegex(RuntimeError, "unexpected TestFlight group"):
+                store.ensure_external_group()
+        self.assertEqual(read.call_count, 1)
 
-    def test_internal_group_with_matching_name_does_not_replace_an_external_group(self):
-        response = {"data": [group("disk", "Мой диск"), group("test", "Test1", internal=True)]}
-        with patch.object(store, "read", return_value=response):
-            with self.assertRaisesRegex(RuntimeError, "Test1"):
-                store.required_external_groups()
-
-    def test_adds_missing_group_then_checks_both_assignments(self):
-        initial = {"included": [group("disk", "Мой диск")]}
-        linked = {"included": [group("disk", "Мой диск"), group("test", "Test1")]}
+    def test_adds_the_group_once_and_checks_it(self):
+        initial = {"included": []}
+        linked = {"included": [group("public", store.EXTERNAL_GROUP)]}
         read = Mock(side_effect=[initial, None, linked, linked])
-        desired = {"Мой диск": "disk", "Test1": "test"}
+        desired = {store.EXTERNAL_GROUP: "public"}
         with patch.object(store, "read", read), patch.object(store.time, "sleep"):
             store.assign_external_groups("new-build", desired)
             store.assign_external_groups("new-build", desired)
         posts = [call for call in read.call_args_list if "payload" in call.kwargs]
         self.assertEqual(len(posts), 1)
         self.assertEqual(posts[0].args, ("/v1/builds/new-build/relationships/betaGroups",))
-        self.assertEqual(posts[0].kwargs["payload"], {"data": [{"type": "betaGroups", "id": "test"}]})
+        self.assertEqual(posts[0].kwargs["payload"], {"data": [{"type": "betaGroups", "id": "public"}]})
+
+    def test_enables_and_checks_the_open_public_link(self):
+        original = group("public", store.EXTERNAL_GROUP, publicLinkEnabled=False)
+        enabled = group("public", store.EXTERNAL_GROUP, publicLinkEnabled=True, publicLinkLimitEnabled=False,
+                        publicLink="https://testflight.apple.com/join/example")
+        read = Mock(side_effect=[{"data": original}, {"data": enabled}, {"data": enabled}, {"data": enabled}])
+        with patch.object(store, "read", read):
+            self.assertIs(store.enable_public_link("public"), True)
+            self.assertIs(store.enable_public_link("public"), True)
+        patches = [call for call in read.call_args_list if call.kwargs.get("method") == "PATCH"]
+        self.assertEqual(len(patches), 1)
+        self.assertEqual(patches[0].args, ("/v1/betaGroups/public",))
+        self.assertEqual(patches[0].kwargs["payload"]["data"]["attributes"],
+                         {"publicLinkEnabled": True, "publicLinkLimitEnabled": False})
 
     def test_rejects_internal_only_build_before_assigning_groups(self):
         response = {
             "data": [{
                 "id": "new-build",
-                "attributes": {"version": "21", "processingState": "VALID", "buildAudienceType": "INTERNAL_ONLY"},
+                "attributes": {"version": "1", "processingState": "VALID", "buildAudienceType": "INTERNAL_ONLY"},
                 "relationships": {"preReleaseVersion": {"data": {"id": "release"}}},
             }],
             "included": [{"id": "release", "attributes": {"version": "1.0.0", "platform": "IOS"}}],
         }
         with patch.object(store, "read", return_value=response):
             with self.assertRaisesRegex(RuntimeError, "internal TestFlight"):
-                store.wait_for_build("1.0.0", "21")
+                store.wait_for_build("1.0.0", "1")
 
 
 if __name__ == "__main__":

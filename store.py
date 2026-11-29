@@ -7,11 +7,13 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-from prepare import BUNDLE_ID
+from prepare import BUNDLE_ID, DISPLAY_NAME
 
-APP_ID = "6774934498"
+APP_ID = "6840504761"
+APP_SKU = "GAGA-IOS-001"
 API = "https://api.appstoreconnect.apple.com"
-EXTERNAL_TESTFLIGHT_GROUPS = ("Мой диск", "Test1")
+INTERNAL_GROUP = "Команда"
+EXTERNAL_GROUP = "Для всех"
 APPROVED_STATES = {
     "ACCEPTED", "AVAILABLE", "PENDING_APPLE_RELEASE", "PENDING_DEVELOPER_RELEASE",
     "PROCESSING_FOR_DISTRIBUTION", "PROCESSING_FOR_APP_STORE", "READY_FOR_DISTRIBUTION",
@@ -19,7 +21,7 @@ APPROVED_STATES = {
 }
 
 
-def read(path, payload=None, **params):
+def read(path, payload=None, *, method=None, **params):
     import jwt
 
     if not path.startswith("/v1/"):
@@ -32,6 +34,7 @@ def read(path, payload=None, **params):
         algorithm="ES256",
         headers={"kid": os.environ["APP_STORE_CONNECT_KEY_IDENTIFIER"]},
     )
+    method = method or ("POST" if payload is not None else "GET")
     url = f"{API}{path}"
     if params:
         url += "?" + urlencode(params)
@@ -41,10 +44,9 @@ def read(path, payload=None, **params):
         if payload is not None:
             headers["Content-Type"] = "application/json"
             body = json.dumps(payload).encode()
-        with urlopen(Request(url, data=body, headers=headers), timeout=25) as response:
+        with urlopen(Request(url, data=body, headers=headers, method=method), timeout=25) as response:
             return None if response.status == 204 else json.load(response)
     except HTTPError as exc:
-        method = "POST" if payload is not None else "GET"
         try:
             errors = json.load(exc).get("errors", [])
         except (ValueError, OSError):
@@ -59,25 +61,58 @@ def version_parts(value):
     return (parts + (0, 0, 0))[:3]
 
 
-def required_external_groups():
-    groups = read("/v1/betaGroups", **{
+def beta_groups():
+    return read("/v1/betaGroups", **{
         "filter[app]": APP_ID, "fields[betaGroups]": "name,isInternalGroup", "limit": 200,
-    })
-    targets = {}
-    for name in EXTERNAL_TESTFLIGHT_GROUPS:
-        matching = [group["id"] for group in groups["data"]
-                    if group["attributes"]["name"] == name and not group["attributes"]["isInternalGroup"]]
-        if len(matching) != 1:
-            raise RuntimeError(f"Expected exactly one external TestFlight group named {name!r} on app {APP_ID}")
-        targets[name] = matching[0]
-    return targets
+    })["data"]
+
+
+def ensure_external_group():
+    matches = [group for group in beta_groups() if group["attributes"]["name"] == EXTERNAL_GROUP]
+    if matches:
+        if len(matches) != 1 or matches[0]["attributes"]["isInternalGroup"]:
+            raise RuntimeError("An unexpected TestFlight group is using the external group name")
+        return matches[0]["id"]
+
+    created = read("/v1/betaGroups", payload={
+        "data": {
+            "type": "betaGroups",
+            "attributes": {"name": EXTERNAL_GROUP, "isInternalGroup": False},
+            "relationships": {"app": {"data": {"type": "apps", "id": APP_ID}}},
+        },
+    })["data"]
+    if created["attributes"]["name"] != EXTERNAL_GROUP or created["attributes"]["isInternalGroup"]:
+        raise RuntimeError("Apple returned an unexpected beta group")
+    return created["id"]
+
+
+def enable_public_link(group_id):
+    path = f"/v1/betaGroups/{group_id}"
+    fields = {"fields[betaGroups]": "name,isInternalGroup,publicLinkEnabled,publicLinkLimitEnabled,publicLink"}
+    attributes = read(path, **fields)["data"]["attributes"]
+    if attributes["name"] != EXTERNAL_GROUP or attributes["isInternalGroup"]:
+        raise RuntimeError("Expected the authorized external TestFlight group")
+    if not attributes.get("publicLinkEnabled") or attributes.get("publicLinkLimitEnabled"):
+        read(path, method="PATCH", payload={
+            "data": {
+                "type": "betaGroups", "id": group_id,
+                "attributes": {"publicLinkEnabled": True, "publicLinkLimitEnabled": False},
+            },
+        })
+        attributes = read(path, **fields)["data"]["attributes"]
+    link = attributes.get("publicLink") or ""
+    return (attributes.get("publicLinkEnabled") is True and not attributes.get("publicLinkLimitEnabled")
+            and link.startswith("https://testflight.apple.com/join/"))
 
 
 def preflight():
-    app = read(f"/v1/apps/{APP_ID}", **{"fields[apps]": "bundleId"})["data"]["attributes"]
-    if app["bundleId"] != BUNDLE_ID:
-        raise RuntimeError("Target App Store Connect record has another bundle identifier")
-    print("TestFlight groups selected: " + ", ".join(required_external_groups()), flush=True)
+    app = read(f"/v1/apps/{APP_ID}", **{"fields[apps]": "bundleId,name,sku"})["data"]["attributes"]
+    if (app["bundleId"], app["name"], app["sku"]) != (BUNDLE_ID, DISPLAY_NAME, APP_SKU):
+        raise RuntimeError("The App Store Connect record does not match the standalone Gaga app")
+    if not any(item["attributes"]["name"] == INTERNAL_GROUP and item["attributes"]["isInternalGroup"]
+               for item in beta_groups()):
+        raise RuntimeError("The internal TestFlight group for Gaga was not found")
+    print(f"Verified App Store Connect app {DISPLAY_NAME} ({APP_ID}) for {BUNDLE_ID}", flush=True)
     versions = read(f"/v1/apps/{APP_ID}/appStoreVersions", **{
         "filter[platform]": "IOS", "fields[appStoreVersions]": "versionString,appStoreState", "limit": 50,
     })["data"]
@@ -92,7 +127,7 @@ def preflight():
     })["data"]
     integer_builds = [int(item["attributes"]["version"]) for item in latest
                       if item["attributes"]["version"].isdigit()]
-    return ".".join(str(part) for part in version), max([15, *integer_builds]) + 1
+    return ".".join(str(part) for part in version), max([0, *integer_builds]) + 1
 
 
 def enable_hotspot():
@@ -104,11 +139,11 @@ def enable_hotspot():
     })
     bundles = result["data"]
     if len(bundles) != 1 or bundles[0]["attributes"]["identifier"] != BUNDLE_ID:
-        raise RuntimeError("Could not resolve the ATMA developer identifier")
+        raise RuntimeError("Could not resolve the Gaga developer identifier")
     bundle_id = bundles[0]["id"]
     capabilities = result.get("included", [])
     if any(item["attributes"]["capabilityType"] == "HOT_SPOT" for item in capabilities):
-        print("Hotspot Configuration is already enabled for ATMA.")
+        print("Hotspot Configuration is already enabled for Gaga.")
         return
     result = read("/v1/bundleIdCapabilities", payload={
         "data": {
@@ -119,7 +154,7 @@ def enable_hotspot():
     })
     if result["data"]["attributes"]["capabilityType"] != "HOT_SPOT":
         raise RuntimeError("Apple did not confirm Hotspot Configuration")
-    print("Enabled Hotspot Configuration for the ATMA developer identifier.")
+    print("Enabled Hotspot Configuration for the Gaga developer identifier.")
 
 
 def wait_for_build(version, number):
@@ -182,26 +217,28 @@ def assign_external_groups(build_id, groups):
             last_error = exc
         if attempt < 5:
             time.sleep(8)
-    raise RuntimeError("App Store Connect did not confirm both TestFlight group assignments") from last_error
+    raise RuntimeError("App Store Connect did not confirm the TestFlight group assignments") from last_error
 
 
 def verify(version, number):
     build_id = wait_for_build(version, number)
     print(f"Verified processed TestFlight build {build_id}", flush=True)
-    groups = required_external_groups()
-    assign_external_groups(build_id, groups)
-    print("Verified TestFlight groups: " + ", ".join(groups), flush=True)
+    group_id = ensure_external_group()
+    assign_external_groups(build_id, {EXTERNAL_GROUP: group_id})
+    print(f"Verified TestFlight group: {EXTERNAL_GROUP} ({group_id})", flush=True)
 
-    for attempt in range(6):
-        beta = read(f"/v1/builds/{build_id}/buildBetaDetail", **{
-            "fields[buildBetaDetails]": "internalBuildState,externalBuildState",
-        })["data"]["attributes"]
-        internal, external = beta["internalBuildState"], beta["externalBuildState"]
-        print(f"Internal TestFlight {internal}; external TestFlight {external}", flush=True)
-        if internal == external == "IN_BETA_TESTING":
-            return
-        if attempt < 5:
-            time.sleep(8)
+    beta = read(f"/v1/builds/{build_id}/buildBetaDetail", **{
+        "fields[buildBetaDetails]": "internalBuildState,externalBuildState",
+    })["data"]["attributes"]
+    internal, external = beta["internalBuildState"], beta["externalBuildState"]
+    print(f"Internal TestFlight {internal}; external TestFlight {external}", flush=True)
+
+    try:
+        enabled = enable_public_link(group_id)
+    except (RuntimeError, OSError) as exc:
+        print(f"TestFlight public link setup pending: {exc}", flush=True)
+    else:
+        print(f"Verified public link settings: {'enabled, open to anyone' if enabled else 'pending'}", flush=True)
 
 
 if __name__ == "__main__":

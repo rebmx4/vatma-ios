@@ -11,9 +11,9 @@ from subprocess import run
 SOURCE_REVISION = "58e322d7ae76c8a727aa58aedca8b59a17c60540"
 SOURCE_SHA256 = "ce9dc33682e7a900c9dc8c11bb15277b3531136b618746d7f5d657c037a4443e"
 SOURCE_URL = f"https://codeload.github.com/mraxeart-svg/BFA7Bridge/zip/{SOURCE_REVISION}"
-BUNDLE_ID = "ru.atma.app"
+BUNDLE_ID = "ru.atma.gaga"
 TEAM_ID = "GR3WB4Z646"
-DISPLAY_NAME = "АТМА - браузер"
+DISPLAY_NAME = "Гага"
 HOTSPOT_ENTITLEMENT = "com.apple.developer.networking.HotspotConfiguration"
 PACKAGING_DIR = Path(__file__).resolve().parent
 APP_ICON = PACKAGING_DIR / "ios" / "AppIcon.png"
@@ -52,7 +52,7 @@ def configure_project(project):
         f"\t\t\t\tDEVELOPMENT_TEAM = {TEAM_ID};\n"
         "\t\t\t\tCODE_SIGN_STYLE = Automatic;\n"
         "\t\t\t\tASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;\n"
-        "\t\t\t\tCURRENT_PROJECT_VERSION = 16;\n"
+        "\t\t\t\tCURRENT_PROJECT_VERSION = 1;\n"
         "\t\t\t\tMARKETING_VERSION = 1.0.0;"
     )
     project = replace(project, "PRODUCT_BUNDLE_IDENTIFIER = com.mraxeart.BFA7Bridge;", settings, 2)
@@ -175,6 +175,10 @@ def prepare(source_bytes, icon, output):
     project_file.write_text(project, encoding="utf-8", newline="\n")
     for name in GAGARKA_SOURCES:
         (resources / name).write_bytes((PACKAGING_DIR / "ios" / name).read_bytes())
+
+    # This file is already in the upstream Xcode target.
+    cipher = "MIWBTAESCTR.swift"
+    (resources / cipher).write_bytes((PACKAGING_DIR / "ios" / cipher).read_bytes())
 
 
 if __name__ == "__main__":

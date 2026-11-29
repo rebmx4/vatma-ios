@@ -74,7 +74,7 @@ diff --git a/BFA7Bridge/BFA7Diagnostics.swift b/BFA7Bridge/BFA7Diagnostics.swift
 new file mode 100644
 --- /dev/null
 +++ b/BFA7Bridge/BFA7Diagnostics.swift
-@@ -0,0 +1,337 @@
+@@ -0,0 +1,338 @@
 +import Foundation
 +import Combine
 +import CryptoKit
@@ -85,7 +85,7 @@ new file mode 100644
 +    let fingerprint: String?
 +    let token: String
 +
-+    private static let key = "ru.atma.app.BFA7Bridge.Diagnostics"
++    private static let key = "ru.atma.gaga.BFA7Bridge.Diagnostics"
 +    private static let remoteHost = "vatma.ru"
 +    private static let remotePath = "/bfa7-diagnostics/v1/events"
 +
@@ -95,8 +95,9 @@ new file mode 100644
 +
 +    static func decode(code: String) -> Self? {
 +        var encoded = code.trimmingCharacters(in: .whitespacesAndNewlines)
-+        let prefix = "bfa7diag://pair/"
-+        if encoded.hasPrefix(prefix) { encoded.removeFirst(prefix.count) }
++        if let prefix = ["gagadiag://pair/", "bfa7diag://pair/"].first(where: encoded.hasPrefix) {
++            encoded.removeFirst(prefix.count)
++        }
 +        guard encoded.count <= 1500 else { return nil }
 +        encoded = encoded.replacingOccurrences(of: "-", with: "+")
 +            .replacingOccurrences(of: "_", with: "/")
@@ -328,7 +329,7 @@ new file mode 100644
 +    }
 +
 +    func handlePairingLink(_ url: URL) {
-+        guard url.scheme == "bfa7diag", url.host == "pair",
++        guard ["gagadiag", "bfa7diag"].contains(url.scheme ?? ""), url.host == "pair",
 +              BFA7DiagnosticConfiguration.decode(code: url.absoluteString) != nil else { return }
 +        offeredCode = url.absoluteString
 +        showsSettings = true
@@ -1606,10 +1607,10 @@ index 0ebfd41..2602524 100644
 +	<array>
 +		<dict>
 +			<key>CFBundleURLName</key>
-+			<string>ru.atma.app.BFA7Diagnostics</string>
++			<string>ru.atma.gaga.BFA7Diagnostics</string>
 +			<key>CFBundleURLSchemes</key>
 +			<array>
-+				<string>bfa7diag</string>
++				<string>gagadiag</string>
 +			</array>
 +		</dict>
 +	</array>

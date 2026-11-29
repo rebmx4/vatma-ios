@@ -12,7 +12,7 @@ struct DiagnosticsDeliveryTest {
         try checkRemotePairing()
         guard CommandLine.arguments.count == 4 else { throw DiagnosticsTestError.invalidSetup }
         let page = try String(contentsOfFile: CommandLine.arguments[1], encoding: .utf8)
-        guard let start = page.range(of: "bfa7diag://pair/"),
+        guard let start = page.range(of: "gagadiag://pair/"),
               let end = page[start.lowerBound...].firstIndex(of: "<"),
               let setup = BFA7DiagnosticConfiguration.decode(code: String(page[start.lowerBound..<end])) else {
             throw DiagnosticsTestError.invalidSetup

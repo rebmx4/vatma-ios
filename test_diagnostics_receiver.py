@@ -18,7 +18,7 @@ from diagnostics_receiver import LocalServer, initialize, read_events
 
 def pairing(state):
     page = (state / "Подключение.html").read_text(encoding="utf-8")
-    code = re.search(r"bfa7diag://pair/([A-Za-z0-9_-]+)", page)[1]
+    code = re.search(r"gagadiag://pair/([A-Za-z0-9_-]+)", page)[1]
     return json.loads(base64.urlsafe_b64decode(code + "=" * (-len(code) % 4)))
 
 
