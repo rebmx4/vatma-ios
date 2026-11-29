@@ -1463,7 +1463,7 @@ function renderFolder() {
 }
 async function launch(url,scope='public',options={}) {
   setEditing(false);
-  try { await action('open', { url, webApp:state?.mode==='browse'&&Boolean(state.webApp), ...(scope==='private'?{privateDesktop:true}:{}), ...options }); $('address').blur(); } catch {}
+  try { await action('open', { url, webApp:state?.mode==='browse'&&Boolean(state.webApp), privateDesktop:scope==='private', ...options }); $('address').blur(); } catch {}
 }
 async function launchShortcut(app,scope='public') {
   if(scope==='private'&&!vaultKey)return;

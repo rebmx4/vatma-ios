@@ -238,9 +238,8 @@ final class BrowserController: UIViewController {
         return renderer
     }
 
-    func open(_ input: String, webApp: Bool? = nil, privateDesktop: Bool = false) throws {
+    func open(_ input: String, webApp: Bool? = nil) throws {
         let url = try AddressResolver.resolve(input, engine: model.preferences.searchEngine)
-        if privateDesktop && !model.active.isPrivateDesktop { returnHome(privateDesktop: true) }
         if mode == "home", !model.active.url.isEmpty || currentRenderer != nil {
             newTab(privateBrowsing: model.active.isPrivate)
         }

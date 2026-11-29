@@ -87,8 +87,10 @@ extension BrowserController: WKScriptMessageHandlerWithReply {
             guard body["privateDesktop"] == nil || body["privateDesktop"] is Bool else {
                 throw BrowserFailure.invalid("Invalid private desktop scope.")
             }
-            try open(try string("url", body), webApp: body["webApp"] as? Bool,
-                     privateDesktop: body["privateDesktop"] as? Bool == true)
+            if let expectedDesktop = body["privateDesktop"] as? Bool, expectedDesktop != model.active.isPrivateDesktop {
+                throw BrowserFailure.invalid("Desktop changed.")
+            }
+            try open(try string("url", body), webApp: body["webApp"] as? Bool)
         case "shortcut/open":
             try openShortcut(try string("url", body), shortcutId: try string("shortcutId", body))
         case "home": returnHome()
