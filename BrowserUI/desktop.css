@@ -136,12 +136,12 @@ body[data-theme][data-wallpaper=solid] :is(.home, .drag-ghost) .app-name {
   color: var(--desktop-label);
 }
 
-body[data-wallpaper-tone=light] :is(.desktop-pages, .desktop-controls, .drag-ghost) .app-name {
+body[data-wallpaper-tone=light] :is(.desktop-pages, .drag-ghost) .app-name {
   color: #181818;
   text-shadow: 0 1px 4px #fff8;
 }
 
-body[data-wallpaper-tone=dark] :is(.desktop-pages, .desktop-controls, .drag-ghost) .app-name {
+body[data-wallpaper-tone=dark] :is(.desktop-pages, .drag-ghost) .app-name {
   color: #f7f7f7;
   text-shadow: 0 1px 4px #000b;
 }
@@ -364,34 +364,16 @@ body[data-theme] .desktop-controls .page-dots button.active {
   background: none;
 }
 
-.desktop-controls:has(.private-incognito-shortcut:not([hidden])) {
-  --private-shortcut-width: clamp(56px, 20vw, 76px);
-}
-
 .private-incognito-shortcut {
-  position: absolute;
-  inset-inline-start: 0;
-  inset-block-start: 50%;
-  transform: translateY(-50%);
-  display: grid;
-  justify-items: center;
-  gap: 4px;
-  width: var(--private-shortcut-width);
-  padding: 0;
-  background: none;
-  color: inherit;
-  touch-action: manipulation;
+  position:absolute; left:0; top:50%; transform:translateY(-50%);
+  width:44px; height:44px; display:grid; place-items:center; border-radius:50%;
+  background:var(--desktop-surface); color:var(--desktop-contrast);
+  box-shadow:inset 0 1px 3px var(--desktop-glass-shine),0 3px 11px var(--desktop-glass-shadow);
+  touch-action:manipulation;
 }
-
-.home .private-incognito-shortcut .app-tile {
-  width: 44px;
-  pointer-events: none;
-  animation: none;
-}
-
+.private-incognito-shortcut svg { width:23px; height:23px; }
 .desktop-controls:has(.private-incognito-shortcut:not([hidden])) .page-dots {
-  height: calc(44px + 4px + var(--desktop-label-height));
-  margin-inline: var(--private-shortcut-width);
+  height:44px; margin-inline:46px;
 }
 
 .desktop-controls .page-dots button:not(.private-dot)::before {

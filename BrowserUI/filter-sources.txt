@@ -25,3 +25,14 @@ Data license: CC BY 3.0, https://creativecommons.org/licenses/by/3.0/ .
 
 The data authors do not endorse ATMA. Their license notices and rights remain
 with the original data. The independently written ATMA browser code is separate.
+
+Additional network and cosmetic filters adapted from EasyList, commit
+01524e1e2832541fa9d7c69f6e816c6d1f74154c (CC BY-SA 3.0):
+https://github.com/easylist/easylist/tree/01524e1e2832541fa9d7c69f6e816c6d1f74154c/easylist_adult
+https://github.com/easylist/easylist/blob/01524e1e2832541fa9d7c69f6e816c6d1f74154c/easylist/easylist_adservers.txt
+Reference for the promo CDN path and player-page ad container identifiers:
+https://github.com/uBlockOrigin/uAssets/blob/master/filters/filters-2026.txt
+References for Kinopoisk ad container identifiers and advertising paths:
+https://github.com/easylist/ruadlist/blob/cd28a032a664c19ab32f917de30824aaa7ae26ae/css-fixes-experimental.txt
+https://github.com/AdguardTeam/AdguardFilters/blob/master/CyrillicFilters/common-sections/specific.txt
+https://github.com/AdguardTeam/FiltersRegistry/blob/master/filters/filter_1_Russian/filter.txt

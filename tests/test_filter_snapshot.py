@@ -16,9 +16,9 @@ class FilterSnapshotTests(unittest.TestCase):
         hosts = json.loads(HOSTS.read_text(encoding="utf-8"))["hosts"]
         rules = json.loads(build())
         self.assertEqual(len(hosts), 82498)
-        self.assertEqual(len(rules), 27 + len(hosts) + 5)
-        self.assertEqual(rules[-3]["trigger"]["resource-type"], ["top-document"])
-        self.assertEqual(rules[-3]["action"]["type"], "ignore-previous-rules")
+        self.assertEqual(len(rules), 27 + len(hosts) + 19)
+        self.assertEqual(rules[-8]["trigger"]["resource-type"], ["top-document"])
+        self.assertEqual(rules[-8]["action"]["type"], "ignore-previous-rules")
         self.assertEqual(rules[-2]["trigger"]["if-domain"], ["*rutube.ru"])
         self.assertEqual(rules[-1]["trigger"]["if-domain"], ["*vkvideo.ru"])
 
@@ -33,6 +33,33 @@ class FilterSnapshotTests(unittest.TestCase):
             self.assertRegex("https://sub." + hostname + "/ad.js", pattern)
             self.assertNotRegex("https://" + hostname + ".example/ad.js", pattern)
             self.assertNotRegex("https://not" + hostname + "/ad.js", pattern)
+
+    def test_shared_media_cdn_rule_matches_only_promo_assets(self):
+        rules = json.loads(build())
+        cdn_rules = [rule for rule in rules if r"phncdn\.com" in rule["trigger"]["url-filter"]]
+        self.assertEqual(len(cdn_rules), 1)
+        self.assertEqual(cdn_rules[0]["action"]["type"], "block")
+        pattern = cdn_rules[0]["trigger"]["url-filter"]
+        self.assertRegex("https://cdn.phncdn.com/pics/promobanners/image.jpg", pattern)
+        self.assertNotRegex("https://cdn.phncdn.com/pics/thumbnails/image.jpg", pattern)
+        self.assertNotRegex("https://cdn.phncdn.com/videos/movie.mp4", pattern)
+        self.assertNotRegex("https://phncdn.com.example/pics/promobanners/image.jpg", pattern)
+
+    def test_video_site_network_filters_target_ad_urls(self):
+        network_rules = json.loads(build())[-12:-8]
+        cases = [
+            ("https://www.youporn.com/_xa/ads?slot=1", "https://www.youporn.com/watch/123/", None),
+            ("https://yandex.ru/ads/adfox/slot", "https://passport.yandex.ru/auth", ["*kinopoisk.ru"]),
+            ("https://ya.ru/adfox/slot", "https://ya.ru/video", ["*kinopoisk.ru"]),
+            ("https://deltarockme.com/services/?id=174265", "https://playcdnfb.top/kinobox.js", ["*gimobrimo.cfd"]),
+        ]
+        for rule, (ad_url, page_url, domains) in zip(network_rules, cases):
+            with self.subTest(url=ad_url):
+                trigger = rule["trigger"]
+                self.assertEqual(rule["action"]["type"], "block")
+                self.assertEqual(trigger.get("if-domain"), domains)
+                self.assertRegex(ad_url, trigger["url-filter"])
+                self.assertNotRegex(page_url, trigger["url-filter"])
 
 
 if __name__ == "__main__":

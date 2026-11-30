@@ -67,7 +67,7 @@ test('three wrong PINs throttle further PIN attempts and offer enrolled biometri
   const start=source.indexOf('async function submitPIN()'),end=source.indexOf('async function createBiometricVault()',start);
   assert.ok(start>0&&end>start);
   const saved=new Map(),notices=[];let attempted=0;
-  const context={pinEpoch:1,pinDigits:'123456',pinBusy:false,firstPin:null,
+  const context={pinEpoch:1,pinDigits:'123456',pinBusy:false,firstPin:null,vaultWrite:Promise.resolve(),
     vaultRecord:{biometric:true},biometricStatus:{available:true},renderPIN(){},
     localStorage:{getItem:key=>saved.get(key)||null,setItem:(key,value)=>saved.set(key,value),removeItem:key=>saved.delete(key)},
     openVault:async()=>{attempted++;throw new Error('bad key');},reportError:message=>notices.push(message),

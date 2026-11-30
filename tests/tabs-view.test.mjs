@@ -181,10 +181,15 @@ test('ordinary and private desktops each show only their own tabs and Incognito 
  assert.equal(f.root.querySelector('#tabs-group-private').children.at(-1).textContent,'Инкогнито');
  f.root.querySelector('#tabs-group-private').dispatchEvent(new Event('click'));
  assert.equal(f.root.querySelector('.tab-title').textContent,'Public Incognito');
- f.render({privateDesktop:true,activeTabId:vault.id});await settle();
+ f.render({privateDesktop:true,activeTabId:vault.id,loadPreviews:async()=>({previews:{vault:'data:image/jpeg;base64,vault'}})});await settle();
  assert.equal(f.root.querySelector('.tab-title').textContent,'Vault page');
  assert.equal(f.root.querySelectorAll('[data-tab-id]').length,1);
+ assert.equal(f.root.querySelector('.tab-shot')?.src,'data:image/jpeg;base64,vault');
  f.root.querySelector('#tabs-group-private').dispatchEvent(new Event('click'));
  assert.equal(f.root.querySelector('.tab-title').textContent,'Vault Incognito');
  assert.equal(f.root.querySelectorAll('[data-tab-id]').length,1);
+ assert.equal(f.root.querySelector('.tab-shot'),null);
+ f.render({privateDesktop:false,activeTabId:ordinary.id});await settle();
+ assert.equal(f.root.querySelector('.tab-title').textContent,'One');
+ assert.equal(f.root.querySelector('.tab-shot'),null);
 });

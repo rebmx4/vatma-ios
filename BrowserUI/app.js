@@ -82,6 +82,7 @@ $('go-home').innerHTML=`<span class="home-glyph">${icon('home')}</span>`;
 for (const [id, name] of Object.entries({ 'edit-apps': 'edit', 'search-symbol': 'search', 'address-go': 'arrow', 'go-back': 'left', 'go-forward': 'right', 'refresh': 'refresh', 'tabs-button': 'plus', 'new-tab-button': 'plus', 'settings': 'dots', 'sheet-close': 'close' })) $(id).innerHTML = icon(name);
 
 const SYSTEM_APPS=[{id:'atma-incognito',type:'system',action:'incognito',name:'Инкогнито',color:'#fff'},{id:'atma-settings',type:'system',action:'settings',name:'Настройки',color:'#c4c7ce'},{id:'atma-cookies',type:'system',action:'cookies',name:'Куки',color:'#fff'},{id:'atma-private-desktop',type:'system',action:'private-desktop',name:'Приватный стол',color:'#183747'}];
+const PRIVATE_INCOGNITO_APP={...SYSTEM_APPS.find(app=>app.action==='incognito'),id:'atma-private-incognito'};
 const RETIRED_DEFAULTS=new Map([
   ['ozonbank',['Ozon Банк','https://finance.ozon.ru/']],
   ['ozon',['Ozon','https://www.ozon.ru/']],
@@ -282,7 +283,7 @@ function renderAppIconPicker() {
 function brand(app, useStoredIcon = false, fallbackOnly = false) {
   if(app.id==='atma-private-desktop')return '<span class="private-desktop-artwork" aria-hidden="true"><span class="private-desktop-keyhole"></span></span>';
   if(app.id==='atma-home')return appIconArtwork(appearance.icon,brandLogoSource);
-  if(app.id==='atma-incognito')return `<span class="incognito-artwork" aria-hidden="true">
+  if(app.type==='system'&&app.action==='incognito')return `<span class="incognito-artwork" aria-hidden="true">
     <span class="incognito-glyph">
       <span class="incognito-crown"></span>
       <span class="incognito-brim"></span>
@@ -638,7 +639,7 @@ function renderTabs(){
   onHome:()=>$('go-home').click(),
   onSettings:()=>setPanel('settings'),
   onError:reportError,
-  loadPreviews:()=>api('tab-previews'),
+  loadPreviews:()=>api('tab-previews',{privateDesktop}),
   loadIcon:native?async url=>(await api('site-resource',{kind:'image',url})).dataUrl:null,
   loadHistory:native?()=>api('tabs/history'):null,
   onOpenHistory:async ({tabId,url})=>{
@@ -761,7 +762,6 @@ function activate(app,scope='public') {
 function renderApps() {
   const privateWorkspace=hasPrivateWorkspace();
   $('lock-private').hidden=!privateWorkspace;
-  $('private-incognito-shortcut').hidden=!privateWorkspace;
   // A save can arrive while the native toolbar is still only footer-height.
   // Redraw when the home viewport returns, even if it matches its previous size.
   renderedDesktopViewport=null;
@@ -2141,6 +2141,7 @@ async function submitPIN() {
       }
       localStorage.setItem('atma-preview-vault',JSON.stringify(created.record));vaultRecord=created.record;vaultKey=created.key;vaultApps=[];
     } else {
+      await vaultWrite.catch(()=>{});if(epoch!==pinEpoch)return;
       let opened;
       try{opened=await openVault(pin,vaultRecord);}catch {
         if(epoch!==pinEpoch)return;
@@ -2190,6 +2191,10 @@ async function unlockWithBiometry(){
 }
 async function finishVaultUnlock() {
   const key=vaultKey,site=pendingVaultSite;
+  if(!findEntry(vaultApps,PRIVATE_INCOGNITO_APP.id)){
+    vaultApps=[...vaultApps,{...PRIVATE_INCOGNITO_APP}];
+    void saveApps('private',{render:false}).catch(()=>{});
+  }
   privateSwipeUntil=0;
   pendingVaultSite=null;
   if(site){
@@ -2226,7 +2231,7 @@ function lockVault() {
   closeShortcutMenu();
   const wasActive=state?.privateDesktop===true;
   vaultKey=null;vaultApps=[];privateSwipeUntil=0;
-  $('lock-private').hidden=true;$('private-incognito-shortcut').hidden=true;
+  $('lock-private').hidden=true;
   for(const page of $('apps').querySelectorAll('.private-page'))page.remove();
   if($('desktop-dock').dataset.scope==='private')renderDesktopDock('public');
   if($('desktop-focus-dock').dataset.scope==='private'){
@@ -2250,8 +2255,6 @@ function lockVault() {
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)resumeArtworkLoads();});
 $('lock-private').addEventListener('click',lockVault);
-$('private-incognito-shortcut').querySelector('.app-tile').innerHTML=brand({id:'atma-incognito'});
-$('private-incognito-shortcut').addEventListener('click',()=>newIncognitoTab());
 window.addEventListener('storage',event=>{
   if(event.key===APPEARANCE_KEY){appearance=parseAppearance(event.newValue);applyAppearance();renderApps();if(panel==='folder')renderFolder();if(panel==='appearance')updateAppearanceControls();if(panel==='app-icon')renderAppIconPicker();}
   if(event.key==='atma-preview-apps'&&event.newValue&&!gesture){try{apps=JSON.parse(event.newValue);renderApps();updateQuickAdd();}catch{}}

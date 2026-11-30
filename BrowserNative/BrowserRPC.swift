@@ -205,7 +205,11 @@ extension BrowserController: WKScriptMessageHandlerWithReply {
                 reply(result, nil)
             }
             return
-        case "tab-previews": previews(reply); return
+        case "tab-previews":
+            guard let scope = body["privateDesktop"] as? Bool, scope == model.active.isPrivateDesktop else {
+                throw BrowserFailure.invalid("Desktop changed.")
+            }
+            previews(privateDesktop: scope, reply); return
         case "cookies", "cookies/delete":
             let profileId = model.active.profileId
             let profile = model.profile(profileId) ?? ["id": profileId, "name": profileId]
@@ -289,11 +293,12 @@ extension BrowserController: WKScriptMessageHandlerWithReply {
         model.preferences = preferences; changed()
     }
 
-    private func previews(_ reply: @escaping (Any?, String?) -> Void) {
+    private func previews(privateDesktop: Bool, _ reply: @escaping (Any?, String?) -> Void) {
         // The UI may request previews before its panel RPC arrives. Join the
         // current visible capture so the first overview receives the new image.
         captureCurrentPreview { [weak self] in
             guard let self else { reply(nil, "Browser closed."); return }
+            guard self.model.active.isPrivateDesktop == privateDesktop else { reply(nil, "Desktop changed."); return }
             let result = self.model.workspaceTabs.reduce(into: [String: String]()) { result, tab in
                 result[tab.id] = self.tabPreviewSource(for: tab)
             }

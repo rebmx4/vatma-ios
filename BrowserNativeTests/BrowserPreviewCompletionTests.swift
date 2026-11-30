@@ -90,6 +90,27 @@ final class BrowserPreviewCompletionTests: XCTestCase {
         XCTAssertEqual(controller.tabPreviews[id]?.url, page.previewURL)
     }
 
+    func testPrivateDesktopPreviewsStayInMemoryAndAreClearedOnExit() throws {
+        controller.model.tabs[0].privateDesktopBrowsing = true
+        let tab = controller.model.active
+        controller.captureCurrentPreview {}
+        XCTAssertEqual(page.replies.count, 1)
+        page.replies[0](image(.red), nil)
+        XCTAssertNotNil(controller.tabPreviewSource(for: tab))
+        var ordinary = tab
+        ordinary.privateDesktopBrowsing = nil
+        XCTAssertNil(controller.tabPreviewStore.preview(for: ordinary))
+
+        controller.captureCurrentPreview {}
+        XCTAssertEqual(page.replies.count, 2)
+        controller.returnHome(privateDesktop: false)
+        XCTAssertFalse(controller.model.active.isPrivateDesktop)
+        XCTAssertNil(controller.tabPreviewSource(for: tab))
+        page.replies[1](image(.blue), nil)
+        controller.returnHome(privateDesktop: true)
+        XCTAssertNil(controller.tabPreviewSource(for: tab))
+    }
+
     private func image(_ color: UIColor) -> UIImage {
         UIGraphicsImageRenderer(size: CGSize(width: 20, height: 20)).image { context in
             color.setFill(); context.fill(CGRect(x: 0, y: 0, width: 20, height: 20))

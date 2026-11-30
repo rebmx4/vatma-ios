@@ -13,7 +13,7 @@
         "test_scope": {
           "description": "Native test coverage for this run",
           "type": "choice",
-          "options": ["full", "shortcut-rename"],
+          "options": ["full", "shortcut-rename", "browser-fixes"],
           "default": "full"
         }
       }

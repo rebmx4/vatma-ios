@@ -88,14 +88,23 @@ extension BrowserController {
     }
 
     func tabPreviewSource(for tab: BrowserTab) -> String? {
-        guard !tab.isPrivate, !tab.isPrivateDesktop else { return nil }
+        guard !tab.isPrivate, tab.isPrivateDesktop == model.active.isPrivateDesktop else { return nil }
         if let preview = tabPreviews[tab.id], preview.url.absoluteString == tab.url { return preview.source }
+        guard !tab.isPrivateDesktop else { return nil }
         return tabPreviewStore.preview(for: tab)?.source
     }
 
+    func clearPrivateDesktopPreviews() {
+        for tab in model.tabs where tab.isPrivateDesktop && (tabPreviews[tab.id] != nil || previewCaptures[tab.id] != nil) {
+            invalidatePreview(for: tab.id)
+        }
+    }
+
     func captureCurrentPreview(completion: @escaping () -> Void) {
-        let id = model.activeTabId
-        guard !model.active.isPrivate, !model.active.isPrivateDesktop, mode == "browse", panel == nil,
+        let active = model.active
+        let id = active.id
+        let privateDesktop = active.isPrivateDesktop
+        guard !active.isPrivate, mode == "browse", panel == nil,
               let page = currentRenderer, !page.isHidden,
               page.window != nil, page.bounds.width > 0, page.bounds.height > 0, let url = page.url,
               ["http", "https"].contains(url.scheme ?? "") else {
@@ -121,7 +130,8 @@ extension BrowserController {
         page.takeSnapshot(with: config) { [weak self, weak page] image, _ in
             guard let self, self.previewCaptures[id] === pending else { return }
             if let page, self.renderers[id] === page, page.url == url,
-               let tab = self.model.tabs.first(where: { $0.id == id && !$0.isPrivate && !$0.isPrivateDesktop && $0.url == url.absoluteString }),
+               (!privateDesktop || self.model.active.isPrivateDesktop),
+               let tab = self.model.tabs.first(where: { $0.id == id && !$0.isPrivate && $0.isPrivateDesktop == privateDesktop && $0.url == url.absoluteString }),
                let image, image.size.width > 0, image.size.height > 0 {
                 let width = min(280, image.size.width)
                 let size = CGSize(width: width, height: max(1, image.size.height * width / max(1, image.size.width)))
@@ -129,7 +139,7 @@ extension BrowserController {
                 let bounded = UIGraphicsImageRenderer(size: size, format: format).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
                 if let data = bounded.jpegData(compressionQuality: 0.65) {
                     self.tabPreviews[id] = TabPreview(url: url, source: "data:image/jpeg;base64," + data.base64EncodedString(), captured: Date())
-                    self.tabPreviewStore.save(data, url: url, for: tab)
+                    if !privateDesktop { self.tabPreviewStore.save(data, url: url, for: tab) }
                     while self.tabPreviews.count > TabPreviewStore.limit, let oldest = self.tabPreviews.min(by: { $0.value.captured < $1.value.captured })?.key {
                         self.tabPreviews.removeValue(forKey: oldest)
                     }

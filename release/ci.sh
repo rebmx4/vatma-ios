@@ -67,7 +67,7 @@ case "${1:?Expected gate, prepare, smoke or archive}" in
   smoke)
     test -d ATMA.xcodeproj
     scope="${ATMA_TEST_SCOPE:-full}"
-    case "$scope" in full|shortcut-rename) ;; *) echo "Unknown test scope: $scope" >&2; exit 1 ;; esac
+    case "$scope" in full|shortcut-rename|browser-fixes) ;; *) echo "Unknown test scope: $scope" >&2; exit 1 ;; esac
     printf '{"scope":"%s"}\n' "$scope" > out/native-test-scope.json
     trap 'capture_ui_diagnostics; export_screenshots' EXIT
     simulator_sdk="$(xcrun --sdk iphonesimulator --show-sdk-version)"
@@ -88,12 +88,23 @@ case "${1:?Expected gate, prepare, smoke or archive}" in
           -only-testing:BrowserNativeTests/BrowserPrivateDesktopTests/testShortcutRenameUsesFocusedFieldAndPersistsToDesktop
           -only-testing:BrowserNativeUITests/BrowserPrivacyUITests/testRenameShortcutFromHome
         )
+      elif [[ "$scope" = browser-fixes ]]; then
+        test_command+=(
+          -only-testing:BrowserNativeTests/BrowserContentBlockerTests/testBundledContentRulesCompile
+          -only-testing:BrowserNativeTests/BrowserPreviewCompletionTests
+          -only-testing:BrowserNativeTests/BrowserPrivacyTests/testPrivateDesktopHasSeparateTabsAndWebsiteDataInBothModes
+          -only-testing:BrowserNativeUITests/BrowserPrivacyUITests/testIncognitoDesktopIconOpensPrivateSearchScreen
+        )
       elif [[ "$device" = ipad ]]; then
         test_command+=(-only-testing:BrowserNativeUITests)
       fi
       "${test_command[@]}" 2>&1 | tee "$task_root/out/test-$device.log"
       if [[ "$scope" = shortcut-rename ]]; then
         for name in testShortcutRenameUsesFocusedFieldAndPersistsToDesktop testRenameShortcutFromHome; do
+          grep -Eq "Test Case .*${name}.* passed" "$task_root/out/test-$device.log" || { echo "Missing passing test: $name" >&2; exit 1; }
+        done
+      elif [[ "$scope" = browser-fixes ]]; then
+        for name in testBundledContentRulesCompile testPrivateDesktopPreviewsStayInMemoryAndAreClearedOnExit testPrivateDesktopHasSeparateTabsAndWebsiteDataInBothModes testIncognitoDesktopIconOpensPrivateSearchScreen; do
           grep -Eq "Test Case .*${name}.* passed" "$task_root/out/test-$device.log" || { echo "Missing passing test: $name" >&2; exit 1; }
         done
       fi

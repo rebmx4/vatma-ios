@@ -18,15 +18,15 @@ test('download offers a direct media file and skips live, protected or manifest 
  video.querySelectorAll=()=>[];video.mediaKeys={};
  assert.equal(api.downloadURL(),null);
 });
-function setup({queuedMediaEvents=false,mediaDevices}={}){
+function setup({queuedMediaEvents=false,mediaDevices,hostname='example.invalid'}={}){
  const listeners=new Map(),pendingMediaEvents=[];
  const emit=(target,type)=>{const fire=()=>target.dispatchEvent(new Event(type));if(queuedMediaEvents)pendingMediaEvents.push(fire);else fire();};
  class Media extends EventTarget {addEventListener(type,callback,...args){if(!listeners.has(type))listeners.set(type,[]);listeners.get(type).push(callback);super.addEventListener(type,callback,...args);}play(){const changed=this.paused;this.paused=false;if(changed)emit(this,'play');return Promise.resolve();}pause(){if(this.paused)return;this.paused=true;emit(this,'pause');}}
  const video=new Media();Object.assign(video,{tagName:'VIDEO',paused:true,ended:false,currentTime:20,duration:100,readyState:4,videoWidth:640,videoHeight:360,webkitPresentationMode:'inline',getBoundingClientRect:()=>({width:640,height:360}),webkitSupportsPresentationMode:()=>true,webkitSetPresentationMode(mode){this.webkitPresentationMode=mode;}});
  const inputs=new Map(),document=new EventTarget(),addInput=document.addEventListener.bind(document);document.addEventListener=(type,callback,...args)=>{if(!inputs.has(type))inputs.set(type,[]);inputs.get(type).push(callback);addInput(type,callback,...args);};Object.assign(document,{title:'Fixture video',readyState:'complete',querySelectorAll:()=>[video],pictureInPictureEnabled:false});
- const context={document,HTMLMediaElement:Media,DOMException,navigator:{userActivation:{isActive:false},mediaDevices},location:{hostname:'example.invalid'},MutationObserver:class{observe(){}disconnect(){}},setInterval:()=>1,clearInterval(){},setTimeout,clearTimeout,Event,URL,console};context.window=context;context.addEventListener=()=>{};context.removeEventListener=()=>{};
+ const context={document,HTMLMediaElement:Media,DOMException,navigator:{userActivation:{isActive:false},mediaDevices},location:{hostname},MutationObserver:class{observe(){}disconnect(){}},setInterval:()=>1,clearInterval(){},setTimeout,clearTimeout,Event,URL,console};context.window=context;context.addEventListener=()=>{};context.removeEventListener=()=>{};
  vm.createContext(context);if(fs.existsSync(path))vm.runInContext(`(${fs.readFileSync(path,'utf8')})({background:true})`,context);
- return{context,document,video,api:context.__atmaMediaPage,trustedInput(){for(const callback of inputs.get('pointerup')||[])callback({isTrusted:true});},nativePlay(){video.paused=false;const fire=()=>{for(const callback of listeners.get('play')||[])callback({isTrusted:true});};if(queuedMediaEvents)pendingMediaEvents.push(fire);else fire();},nativePause(){video.paused=true;emit(video,'pause');},flushNextMediaEvent(){pendingMediaEvents.shift()?.();},flushMediaEvents(){let count=0;while(pendingMediaEvents.length){if(++count>30)throw Error('Media event loop did not settle');pendingMediaEvents.shift()();}} };
+ return{context,document,video,api:context.__atmaMediaPage,trustedInput(target){for(const callback of inputs.get('pointerup')||[])callback({isTrusted:true,target});},nativePlay(){video.paused=false;const fire=()=>{for(const callback of listeners.get('play')||[])callback({isTrusted:true});};if(queuedMediaEvents)pendingMediaEvents.push(fire);else fire();},nativePause(){video.paused=true;emit(video,'pause');},flushNextMediaEvent(){pendingMediaEvents.shift()?.();},flushMediaEvents(){let count=0;while(pendingMediaEvents.length){if(++count>30)throw Error('Media event loop did not settle');pendingMediaEvents.shift()();}} };
 }
 test('media commands use the original element, preserve position and honor deliberate pause',async()=>{
  const f=setup();assert.ok(f.api,'Media controller must be installed');
@@ -146,4 +146,29 @@ test('a newly permitted camera can reuse an element that was deliberately paused
 });
 test('a user pause of a granted camera preview cannot be undone automatically',async()=>{
  const f=captureFixture();const permission=f.context.navigator.mediaDevices.getUserMedia({video:true});f.advance(5000);f.finish();f.video.srcObject=await permission;await f.video.play();f.nativePause();await assert.rejects(()=>f.video.play(),{name:'NotAllowedError'});f.trustedInput();await f.video.play();assert.equal(f.video.paused,false);
+});
+
+test('the first YouTube player tap starts video before the site reveals the video element',async()=>{
+ const f=setup({hostname:'m.youtube.com'});
+ const player={contains:video=>video===f.video,getBoundingClientRect:()=>({width:360,height:220})};
+ const play={closest:()=>player};
+ f.video.getBoundingClientRect=()=>({width:0,height:0});
+ await assert.rejects(()=>f.video.play(),{name:'NotAllowedError'});
+ f.trustedInput(play);
+ await f.video.play();
+ assert.equal(f.video.paused,false);
+});
+
+test('a tap away from the YouTube player cannot start hidden video',async()=>{
+ const f=setup({hostname:'m.youtube.com'});
+ const player={contains:()=>false,getBoundingClientRect:()=>({width:360,height:220})};
+ f.video.getBoundingClientRect=()=>({width:0,height:0});
+ f.trustedInput({closest:()=>player});
+ await assert.rejects(()=>f.video.play(),{name:'NotAllowedError'});
+ const offscreenPlayer={contains:()=>true,getBoundingClientRect:()=>({width:360,height:220,bottom:0})};
+ f.trustedInput({closest:()=>offscreenPlayer});
+ await assert.rejects(()=>f.video.play(),{name:'NotAllowedError'});
+ f.api.setPageVisible(false);
+ f.trustedInput({closest:()=>({...player,contains:()=>true})});
+ await assert.rejects(()=>f.video.play(),{name:'NotAllowedError'});
 });

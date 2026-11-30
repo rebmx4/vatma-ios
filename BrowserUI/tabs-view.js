@@ -162,7 +162,7 @@ function filterTabs(view) {
  view.selected.clear();
  view.deck.scrollTop = 0;
  updateGroup(view);
- if (view.group === 0 && view.visible.some(tab => tab.url && !tab.privatePreview && !view.cards.get(tab.id).src)) refreshPreviews(view);
+ if (view.group === 0 && view.visible.some(tab => tab.url && !view.cards.get(tab.id).src)) refreshPreviews(view);
 }
 
 function switchGroup(view, group) {
@@ -188,11 +188,11 @@ function tabDetails(tab, view, devices) {
  let host = '';
  try { host = new URL(tab.url).hostname; } catch {}
  const privateBrowsing = tab.privateBrowsing === true;
- const protectedShortcut = tab.privateDesktop === true && !privateBrowsing;
+ const protectedIdentity = privateBrowsing || tab.privateDesktop === true;
  const name = tab.title || tab.siteName || host || label(view, 'Новая вкладка');
  const device = privateBrowsing ? devices.get(tab.profileId) || label(view, 'Это устройство') : '';
  return {id:tab.id, name, device, group:privateBrowsing ? 1 : 0, url:tab.url,
-  host:protectedShortcut ? '' : host, privatePreview:privateBrowsing || protectedShortcut,
+  host:tab.privateDesktop === true && !privateBrowsing ? '' : host, protectedIdentity,
   iconUrl:tab.iconUrl, document:tab.previewDocument};
 }
 
@@ -245,19 +245,19 @@ function updateCard(view, entry, tab) {
  const {close, title, device, initial, preview} = entry;
  const prior = entry.tab;
  entry.tab = tab;
- if (!prior || prior.url !== tab.url || prior.document !== tab.document || prior.privatePreview !== tab.privatePreview) {
+ if (!prior || prior.url !== tab.url || prior.document !== tab.document || prior.group !== tab.group) {
   entry.src = null;
   const fallback = element('span', 'tab-fallback');
   const mark = element('span', 'tab-fallback-mark');
   mark.innerHTML = glyph(view, tab.group === 1 ? 'incognito' : 'blank');
   fallback.append(mark);
-  if (!tab.privatePreview && tab.host) fallback.append(element('span', 'tab-fallback-host', tab.host));
+  if (!tab.protectedIdentity && tab.host) fallback.append(element('span', 'tab-fallback-host', tab.host));
   setText(initial, (tab.name[0] || 'A').toUpperCase());
   preview.replaceChildren(fallback);
  }
- if (!prior || prior.iconUrl !== tab.iconUrl || prior.name !== tab.name || prior.privatePreview !== tab.privatePreview) {
+ if (!prior || prior.iconUrl !== tab.iconUrl || prior.name !== tab.name || prior.protectedIdentity !== tab.protectedIdentity) {
   setText(initial, (tab.name[0] || 'A').toUpperCase());
-  if (tab.privatePreview) initial.innerHTML = glyph(view, 'incognito');
+  if (tab.protectedIdentity) initial.innerHTML = glyph(view, 'incognito');
   updateFavicon(view, entry, tab);
  }
  setText(title, tab.name);
@@ -268,7 +268,7 @@ function updateCard(view, entry, tab) {
 
 function updateFavicon(view, entry, tab) {
  const {favicon, initial} = entry;
- const key = tab.privatePreview || !tab.url ? '' : tab.iconUrl;
+ const key = tab.protectedIdentity || !tab.url ? '' : tab.iconUrl;
  if (key === entry.iconKey) return;
  entry.iconKey = key;
  favicon.replaceChildren(initial);
@@ -535,7 +535,7 @@ function handleKeyboard(view, event) {
 
 function refreshPreviews(view) {
  const request = ++view.request;
- const candidates = view.visible.filter(tab => !tab.privatePreview && tab.url);
+ const candidates = view.visible.filter(tab => tab.group === 0 && tab.url);
  if (!candidates.length || !view.options.loadPreviews) return;
  const isCurrent = () => view.shell.isConnected && view.group === 0 && view.request === request;
 
@@ -544,7 +544,7 @@ function refreshPreviews(view) {
   if (!isCurrent()) return;
   const decoded = await Promise.all(candidates.map(async tab => {
    const entry = view.cards.get(tab.id);
-   if (!entry || entry.tab.privatePreview) return true;
+   if (!entry || entry.tab.group !== 0) return true;
    const source = previews?.[tab.id];
    if (!source) return Boolean(entry.src);
    if (source === entry.src) return true;

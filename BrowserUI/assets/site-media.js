@@ -3,6 +3,7 @@ function installAtmaMediaPage(options = {}) {
   let background = options.background !== false, lastSent = 0, current, interval;
   let pageVisible = options.visible !== false, screenLocked = options.screenLocked === true;
   let gesture = 0, gestureUntil = 0, playWrapped = false;
+  let gesturePlayer = null;
   const approved = new WeakSet(), requested = new WeakSet(), blockedAt = new WeakMap(), presentations = new WeakMap();
   let visibilityOriginal, hiddenOriginal, visibilityPatched = false;
   const watched = new WeakSet(), playIntents = new WeakMap(), guardPauses = new WeakMap();
@@ -57,15 +58,16 @@ function installAtmaMediaPage(options = {}) {
     try { window.webkit?.messageHandlers?.atmaMedia?.postMessage({version:1, ...state()}); } catch {}
   }
   function inPiP(video) { return video.webkitPresentationMode === 'picture-in-picture' || document.pictureInPictureElement === video; }
-  function inlineVisible(video) {
-    if (!pageVisible || realHidden()) return false;
-    if(video.tagName==='AUDIO')return true;
-    const r=video.getBoundingClientRect();
+  function elementOnScreen(element) {
+    const r=element.getBoundingClientRect();
     if (r.width<=0 || r.height<=0 || (r.bottom??1)<=0 || (r.right??1)<=0 || (r.top??0)>=(window.innerHeight??Infinity) || (r.left??0)>=(window.innerWidth??Infinity)) return false;
-    if (typeof getComputedStyle==='function') for(let node=video;node;node=node.parentElement){
+    if (typeof getComputedStyle==='function') for(let node=element;node;node=node.parentElement){
       const style=getComputedStyle(node);if(style.display==='none'||style.visibility==='hidden'||Number(style.opacity)===0)return false;
     }
     return true;
+  }
+  function inlineVisible(video) {
+    return pageVisible && !realHidden() && (video.tagName==='AUDIO' || elementOnScreen(video));
   }
   function approve(video) { approved.add(video);requested.add(video);blockedAt.delete(video);playIntents.set(video,{}); }
   function revoke(video) { approved.delete(video);blockedAt.set(video,gesture); }
@@ -91,7 +93,12 @@ function installAtmaMediaPage(options = {}) {
     const firstCapture=localCapture && seenCaptures.get(video)!==stream;
     // A permission dialog can outlast the short playback gesture. A granted local
     // capture may start once while visible; later user pauses still require Play.
-    if (!approved.has(video) && inlineVisible(video) && (freshGesture || firstCapture)) approve(video);
+    if (!approved.has(video) && (freshGesture || firstCapture)) {
+      // YouTube can call play() from its visible poster before revealing the video.
+      const tappedPlayer = freshGesture && video.tagName==='VIDEO' && pageVisible && !realHidden() &&
+        gesturePlayer?.contains(video) && elementOnScreen(gesturePlayer);
+      if (tappedPlayer || inlineVisible(video)) approve(video);
+    }
     if (approved.has(video) && localCapture) seenCaptures.set(video,stream);
     return approved.has(video);
   }
@@ -119,12 +126,18 @@ function installAtmaMediaPage(options = {}) {
   }
   function setPageVisible(visible) {
     const next=visible===true;if(next===pageVisible)return;pageVisible=next;
-    if(!pageVisible)for(const video of document.querySelectorAll('video,audio'))if(!inPiP(video))stop(video);
+    if(!pageVisible){
+      gesturePlayer=null;
+      for(const video of document.querySelectorAll('video,audio'))if(!inPiP(video))stop(video);
+    }
     report(true);
   }
   function setScreenLocked(locked) { screenLocked=locked===true; }
   for(const event of ['pointerdown','pointerup','mousedown','touchend','click','keydown'])document.addEventListener(event,e=>{
-    if(e.isTrusted&&pageVisible){gesture++;gestureUntil=Date.now()+2000;}
+    if(!e.isTrusted||!pageVisible)return;
+    gesture++;
+    gestureUntil=Date.now()+2000;
+    gesturePlayer=youtube ? e.target?.closest?.('ytm-player,#player-container-id,.player-container,#player,#movie_player,.html5-video-player') : null;
   },true);
   function scan() {
     for (const video of document.querySelectorAll('video,audio')) if (!watched.has(video)) {
