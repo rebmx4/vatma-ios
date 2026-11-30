@@ -4,6 +4,7 @@ import XCTest
 @MainActor
 final class ATMAAccountTests: XCTestCase {
     func testAccountSheetOpensOnlyFromRegularSettings() async throws {
+        XCTAssertTrue(GoogleAccount.isConfigured)
         let fixture = try BrowserControllerFixture()
         defer { fixture.close() }
         _ = try await fixture.start()

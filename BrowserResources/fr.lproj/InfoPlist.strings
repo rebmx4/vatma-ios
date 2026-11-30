@@ -1,4 +1,4 @@
 "NSCameraUsageDescription" = "ATMA demande l’accès à la caméra lorsque vous autorisez le site ouvert à l’utiliser.";
 "NSPhotoLibraryAddUsageDescription" = "ATMA demande votre autorisation pour enregistrer les photos et vidéos de votre choix dans Photos.";
 "NSMicrophoneUsageDescription" = "ATMA demande l’accès au microphone lorsque vous autorisez le site ouvert à l’utiliser.";
-"NSFaceIDUsageDescription" = "Face ID protège les mots de passe des sites et l’écran d’accueil privé dans ATMA.";
+"NSFaceIDUsageDescription" = "Face ID protège l’accès au bureau privé d’ATMA.";

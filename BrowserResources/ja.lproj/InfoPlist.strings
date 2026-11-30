@@ -1,4 +1,4 @@
 "NSCameraUsageDescription" = "開いているサイトにカメラの使用を許可すると、ATMA がカメラへのアクセスを求めます。";
 "NSPhotoLibraryAddUsageDescription" = "ATMAは、選択した写真やビデオを写真ライブラリに保存する許可を求めます。";
 "NSMicrophoneUsageDescription" = "開いているサイトにマイクの使用を許可すると、ATMA がマイクへのアクセスを求めます。";
-"NSFaceIDUsageDescription" = "Face IDはウェブサイトのパスワードとATMAのプライベートホームを保護します。";
+"NSFaceIDUsageDescription" = "Face ID は ATMA のプライベートデスクトップへのアクセスを保護します。";
