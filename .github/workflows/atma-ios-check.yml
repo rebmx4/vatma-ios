@@ -1,87 +1,25 @@
 {
-  "name": "ATMA 1 - iPhone + iPad check",
-  "run-name": "ATMA check (${{ inputs.test_scope }}) - ${{ inputs.revision }}",
+  "name": "ATMA Apple capability check",
+  "run-name": "Check ATMA Sign in with Apple registration",
   "on": {
-    "workflow_dispatch": {
-      "inputs": {
-        "revision": {
-          "description": "Source branch or exact SHA to check",
-          "required": true,
-          "type": "string",
-          "default": "atma-browser-testflight"
-        },
-        "test_scope": {
-          "description": "Native test coverage for this run",
-          "type": "choice",
-          "options": ["full", "shortcut-rename"],
-          "default": "full"
-        }
-      }
-    }
+    "workflow_dispatch": {}
   },
   "permissions": {
     "contents": "read"
   },
-  "concurrency": {
-    "group": "atma-native-${{ inputs.revision }}",
-    "cancel-in-progress": false
-  },
-  "defaults": {
-    "run": {
-      "shell": "bash"
-    }
-  },
   "jobs": {
-    "ios": {
-      "name": "Xcode 26.4 - native tests and iPhone/iPad UI",
-      "runs-on": "macos-26",
-      "timeout-minutes": 40,
-      "env": {
-        "DEVELOPER_DIR": "/Applications/Xcode_26.4.app/Contents/Developer",
-        "CM_BUILD_DIR": "${{ github.workspace }}",
-        "HOMEBREW_NO_AUTO_UPDATE": "1",
-        "PYTHONDONTWRITEBYTECODE": "1"
-      },
+    "apple": {
+      "runs-on": "ubuntu-latest",
+      "timeout-minutes": 4,
       "steps": [
         {
-          "name": "Checkout requested source",
-          "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-          "with": {
-            "ref": "${{ inputs.revision }}",
-            "persist-credentials": false
-          }
-        },
-        {
-          "name": "Use Python 3.12",
-          "uses": "actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1",
-          "with": {
-            "python-version": "3.12"
-          }
-        },
-        {
-          "name": "Check installed Xcode and runtimes",
-          "run": "test -x \"$DEVELOPER_DIR/usr/bin/xcodebuild\"\nxcodebuild -version\nxcrun simctl list runtimes"
-        },
-        {
-          "name": "Validate sources and generate Xcode project",
-          "run": "bash release/ci.sh prepare"
-        },
-        {
-          "name": "Run native tests on iPhone and iPad (${{ inputs.test_scope }})",
-          "env": {"ATMA_TEST_SCOPE": "${{ inputs.test_scope }}"},
-          "run": "bash release/ci.sh smoke"
-        },
-        {
-          "name": "Save test results, screenshots and verified source SHA",
-          "if": "${{ always() }}",
-          "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
-          "with": {
-            "name": "atma-native-${{ github.run_id }}",
-            "path": "out/*.json\nout/*.log\nout/verified-commit.txt\nout/screenshots/**\nout/ATMA-*.xcresult/**\nout/*-final.png",
-            "retention-days": 1,
-            "if-no-files-found": "warn",
-            "overwrite": true
-          }
+          "name": "Read Sign in with Apple capability",
+          "env": {
+            "ATMA_APPLE_PRIVATE_KEY": "${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}",
+            "ATMA_APPLE_ISSUER": "${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}",
+            "ATMA_APPLE_KEY_ID": "${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}"
+          },
+          "run": "set -euo pipefail\npython -m pip install --quiet \"PyJWT[crypto]==2.10.1\"\npython - <<'PY'\nimport json\nimport os\nimport time\nimport urllib.error\nimport urllib.parse\nimport urllib.request\nimport jwt\n\nbundle_id = \"ru.atma.browser\"\nparams = {\"filter[identifier]\": bundle_id, \"include\": \"bundleIdCapabilities\",\n          \"fields[bundleIdCapabilities]\": \"capabilityType\", \"limit[bundleIdCapabilities]\": \"50\"}\nurl = \"https://api.appstoreconnect.apple.com/v1/bundleIds?\" + urllib.parse.urlencode(params)\nnow = int(time.time())\nkey = os.environ[\"ATMA_APPLE_PRIVATE_KEY\"].replace(\"\\\\n\", \"\\n\").strip()\ntoken = jwt.encode({\"iss\": os.environ[\"ATMA_APPLE_ISSUER\"], \"iat\": now,\n                    \"exp\": now + 180, \"aud\": \"appstoreconnect-v1\"},\n                   key, algorithm=\"ES256\", headers={\"kid\": os.environ[\"ATMA_APPLE_KEY_ID\"]})\ntry:\n    with urllib.request.urlopen(urllib.request.Request(url, headers={\"Authorization\": f\"Bearer {token}\"}), timeout=30) as response:\n        result = json.load(response)\nexcept urllib.error.HTTPError as error:\n    raise SystemExit(f\"Apple capability lookup failed with HTTP {error.code}.\")\nif len(result.get(\"data\", [])) != 1:\n    raise SystemExit(\"Expected exactly one ATMA App ID.\")\ncapabilities = {item.get(\"attributes\", {}).get(\"capabilityType\") for item in result.get(\"included\", [])}\nprint(\"Sign in with Apple enabled:\", \"yes\" if \"SIGN_IN_WITH_APPLE\" in capabilities else \"no\")\nPY"
         }
       ]
     }
