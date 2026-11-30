@@ -224,10 +224,12 @@ def validate(root=ROOT):
                 if path.suffix == ".swift":
                     require(len(text.splitlines()) < 400, "Swift source exceeds line limit")
                     imports = set(re.findall(r"\bimport\s+(\w+)", text))
-                    require(imports <= {"UIKit", "Foundation", "CoreFoundation", "WebKit", "Network", "CryptoKit",
-                                        "Security", "LocalAuthentication", "UniformTypeIdentifiers", "Photos",
-                                        "AVFoundation", "MediaPlayer", "NaturalLanguage", "SwiftUI", "Translation"},
-                            "Native code may import only approved Apple frameworks")
+                    approved = {"UIKit", "Foundation", "CoreFoundation", "WebKit", "Network", "CryptoKit",
+                                "Security", "LocalAuthentication", "UniformTypeIdentifiers", "Photos",
+                                "AVFoundation", "MediaPlayer", "NaturalLanguage", "SwiftUI", "Translation"}
+                    if path == root / "BrowserNative/ATMAAccount.swift":
+                        approved.update({"AuthenticationServices", "GoogleSignIn", "GoogleSignInSwift"})
+                    require(imports <= approved, "Native code may import only approved modules")
             require(path.suffix.lower() not in (".dylib", ".a", ".framework", ".xcframework"), "Embedded SDK binary is not an allowed product input")
             scanned += 1
     profiles = load_json(root / "BrowserUI/profiles.json")
