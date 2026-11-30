@@ -18,7 +18,7 @@ HOTSPOT_ENTITLEMENT = "com.apple.developer.networking.HotspotConfiguration"
 PACKAGING_DIR = Path(__file__).resolve().parent
 APP_ICON = PACKAGING_DIR / "ios" / "AppIcon.png"
 GAGARKA_SOURCES = ("GagarkaConnection.swift", "GagarkaHome.swift", "GagarkaDesign.swift", "GagarkaDashboard.swift",
-                   "XiaomiWearProtocol.swift", "XiaomiGlassesSession.swift", "XiaomiKeyScanner.swift")
+                   "XiaomiWearProtocol.swift", "XiaomiGlassesSession.swift", "GagarkaQRCodeScanner.swift")
 GAGARKA_DASHBOARD = "GagarkaDashboard.html"
 META_CAMERA_SOURCES = ("GagarkaMetaCamera.swift", "GagarkaMetaCameraStartup.swift")
 META_PACKAGE_URL = "https://github.com/meta/meta-wearables-dat-ios"
@@ -243,7 +243,7 @@ def prepare(source_bytes, icon, output, *, meta_dat=False, leo_journal=False):
     for key in plist:
         if key.endswith("UsageDescription") and isinstance(plist[key], str):
             plist[key] = plist[key].replace("BFA7 Bridge", DISPLAY_NAME)
-    plist["NSCameraUsageDescription"] = "Гага использует камеру для сканирования QR-кода с ключом очков и работы с изображениями."
+    plist["NSCameraUsageDescription"] = "Гага использует камеру для сканирования QR-кодов подключения очков и Obsidian, а также для работы с изображениями."
     if meta_dat:
         configure_meta_app(plist, resources)
     if leo_journal:

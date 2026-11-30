@@ -1,5 +1,6 @@
 import AVFoundation
 import SwiftUI
+import VisionKit
 
 @available(iOS 26.0, *)
 @MainActor
@@ -13,6 +14,7 @@ final class GagarkaLeoJournal: ObservableObject {
     @Published private(set) var pending = 0
     @Published private(set) var inputName: String?
     @Published private(set) var pairingStatus: String?
+    @Published private(set) var pairingInProgress = false
 
     private let processor = GagarkaLeoVoiceProcessing()
     private let delivery = GagarkaLeoNotesDelivery.shared
@@ -31,25 +33,33 @@ final class GagarkaLeoJournal: ObservableObject {
         pending = await delivery.pendingCount()
     }
 
-    func pair(_ pairing: String) async {
-        guard !running, !busy, let receiver = GagarkaLeoReceiver(pairing: pairing) else {
-            pairingStatus = "Код подключения не распознан"
-            return
+    func pair(_ pairing: String) async -> Bool {
+        guard !running, !busy, !pairingInProgress else { return false }
+        guard let receiver = GagarkaLeoReceiver(pairing: pairing) else {
+            pairingStatus = "Код неполный или содержит лишние символы. Отсканируй QR с ПК или вставь код целиком."
+            return false
         }
-        busy = true
-        defer { busy = false }
+        pairingInProgress = true
+        pairingStatus = "Проверяю подключение к Obsidian…"
+        defer { pairingInProgress = false }
         do {
             try await delivery.configure(receiver)
             paired = true
             pairingStatus = "Приёмник Obsidian подключён"
             await sendPending()
+            return true
+        } catch GagarkaLeoDeliveryError.rejected {
+            pairingStatus = "Приёмник ответил, но отклонил подключение. Используй актуальный QR с ПК."
+        } catch GagarkaLeoDeliveryError.storage {
+            pairingStatus = "iPhone не смог сохранить подключение. Повтори после разблокировки."
         } catch {
             pairingStatus = "Приёмник недоступен. Проверь Tailscale и ПК."
         }
+        return false
     }
 
     func start(enrollment: Bool = false) {
-        guard !running, !busy else { return }
+        guard !running, !busy, !pairingInProgress else { return }
         if !enrollment, !profile {
             status = "Сначала запиши образец голоса"
             return
@@ -261,8 +271,17 @@ final class GagarkaLeoJournal: ObservableObject {
 @available(iOS 26.0, *)
 struct GagarkaLeoJournalView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var journal = GagarkaLeoJournal.shared
     @State private var pairing = ""
+    @State private var showsPairingCode = false
+    @State private var scansPairingCode = false
+    @State private var scannerMessage: String?
+    @FocusState private var editingPairingCode: Bool
+
+    private var pairingDisabled: Bool {
+        journal.running || journal.busy || journal.pairingInProgress
+    }
 
     var body: some View {
         NavigationStack {
@@ -277,7 +296,7 @@ struct GagarkaLeoJournalView: View {
                         Button("Остановить", role: .destructive) { journal.stop() }
                     } else {
                         Button("Включить дневник") { journal.start() }
-                            .disabled(!journal.profile || !journal.paired)
+                            .disabled(!journal.profile || !journal.paired || journal.pairingInProgress)
                     }
                 } footer: {
                     Text("Дневник может работать при заблокированном экране после включения. Расшифровка и проверка голоса выполняются на iPhone. В Obsidian отправляется текст.")
@@ -286,7 +305,7 @@ struct GagarkaLeoJournalView: View {
                     Button(journal.profile ? "Обновить образец голоса" : "Записать образец голоса") {
                         journal.start(enrollment: true)
                     }
-                    .disabled(journal.running || journal.busy)
+                    .disabled(pairingDisabled)
                     Text("В тихом месте надень очки и говори своим обычным голосом 14 секунд.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -297,15 +316,7 @@ struct GagarkaLeoJournalView: View {
                     } else {
                         Text(journal.paired ? "Приёмник подключён" : "Нужен код приёмника с ПК")
                     }
-                    SecureField("Код приёмника", text: $pairing)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    Button("Связать с Obsidian") {
-                        let code = pairing
-                        pairing = ""
-                        Task { await journal.pair(code) }
-                    }
-                    .disabled(pairing.isEmpty || journal.running || journal.busy)
+                    pairingControls
                     Button("Отправить ожидающие") {
                         Task { await journal.sendPending() }
                     }
@@ -315,6 +326,93 @@ struct GagarkaLeoJournalView: View {
             .navigationTitle("Дневник Ле")
             .toolbar { Button("Готово") { dismiss() } }
             .task { await journal.refresh() }
+            .onChange(of: scenePhase) { _, phase in
+                if phase != .active {
+                    editingPairingCode = false
+                    showsPairingCode = false
+                }
+            }
+            .sheet(isPresented: $scansPairingCode) {
+                NavigationStack {
+                    GagarkaQRCodeScanner(importCode: { payload in
+                        GagarkaLeoReceiver(pairing: payload) == nil ? nil : payload
+                    }) { code in
+                        scansPairingCode = false
+                        submit(code)
+                    } unavailable: {
+                        scansPairingCode = false
+                        scannerMessage = "Камера недоступна. Можно вставить код."
+                    }
+                    .ignoresSafeArea(edges: .bottom)
+                    .navigationTitle("QR для Obsidian")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar { Button("Отмена") { scansPairingCode = false } }
+                }
+            }
+        }
+    }
+
+    private var pairingControls: some View {
+        Group {
+            if DataScannerViewController.isSupported {
+                Button("Сканировать QR с ПК", systemImage: "qrcode.viewfinder") {
+                    editingPairingCode = false
+                    showsPairingCode = false
+                    scannerMessage = nil
+                    Task {
+                        if await AVCaptureDevice.requestAccess(for: .video) {
+                            if !pairingDisabled { scansPairingCode = true }
+                        } else {
+                            scannerMessage = "Разреши камеру в настройках iPhone или вставь код."
+                        }
+                    }
+                }
+            }
+            if let scannerMessage {
+                Text(scannerMessage).font(.footnote).foregroundStyle(.secondary)
+            }
+            HStack {
+                Group {
+                    if showsPairingCode {
+                        TextField("Код приёмника", text: $pairing)
+                    } else {
+                        SecureField("Код приёмника", text: $pairing)
+                    }
+                }
+                .font(.system(.body, design: .monospaced))
+                .keyboardType(.asciiCapable)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .privacySensitive()
+                .focused($editingPairingCode)
+                .onSubmit { submit(pairing) }
+                Button(showsPairingCode ? "Скрыть" : "Показать код") {
+                    editingPairingCode = false
+                    showsPairingCode.toggle()
+                }
+                .buttonStyle(.borderless)
+            }
+            PasteButton(payloadType: String.self) { values in
+                if let code = values.first { submit(code) }
+            }
+            .labelStyle(.titleOnly)
+            .accessibilityLabel("Вставить код и подключиться")
+            Button("Связать с Obsidian") { submit(pairing) }
+                .disabled(pairing.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+        .disabled(pairingDisabled)
+    }
+
+    private func submit(_ code: String) {
+        guard !pairingDisabled, !code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        editingPairingCode = false
+        pairing = code
+        scannerMessage = nil
+        Task {
+            if await journal.pair(code) {
+                pairing = ""
+                showsPairingCode = false
+            }
         }
     }
 }

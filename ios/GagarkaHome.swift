@@ -93,7 +93,7 @@ struct GagarkaHome: View {
         }
         #endif
         .sheet(isPresented: $scansXiaomiKey) {
-            XiaomiKeyScanner { key in
+            GagarkaQRCodeScanner(importCode: XiaomiGlassesSession.importedKey) { key in
                 importXiaomiKey(key)
                 scansXiaomiKey = false
             } unavailable: {

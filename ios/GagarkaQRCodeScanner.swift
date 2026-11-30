@@ -1,11 +1,14 @@
 import SwiftUI
 import VisionKit
 
-struct XiaomiKeyScanner: UIViewControllerRepresentable {
-    let onKey: (String) -> Void
+struct GagarkaQRCodeScanner: UIViewControllerRepresentable {
+    let importCode: (String) -> String?
+    let onCode: (String) -> Void
     let unavailable: () -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator(onKey: onKey, unavailable: unavailable) }
+    func makeCoordinator() -> Coordinator {
+        Coordinator(importCode: importCode, onCode: onCode, unavailable: unavailable)
+    }
 
     func makeUIViewController(context: Context) -> DataScannerViewController {
         let scanner = DataScannerViewController(
@@ -31,12 +34,15 @@ struct XiaomiKeyScanner: UIViewControllerRepresentable {
     }
 
     @MainActor final class Coordinator: NSObject, DataScannerViewControllerDelegate {
-        let onKey: (String) -> Void
+        let importCode: (String) -> String?
+        let onCode: (String) -> Void
         let unavailable: () -> Void
         private var completed = false
 
-        init(onKey: @escaping (String) -> Void, unavailable: @escaping () -> Void) {
-            self.onKey = onKey
+        init(importCode: @escaping (String) -> String?, onCode: @escaping (String) -> Void,
+             unavailable: @escaping () -> Void) {
+            self.importCode = importCode
+            self.onCode = onCode
             self.unavailable = unavailable
         }
 
@@ -45,10 +51,10 @@ struct XiaomiKeyScanner: UIViewControllerRepresentable {
             guard !completed else { return }
             for item in items {
                 guard case .barcode(let code) = item, let payload = code.payloadStringValue,
-                      let key = XiaomiGlassesSession.importedKey(payload) else { continue }
+                      let value = importCode(payload) else { continue }
                 completed = true
                 scanner.stopScanning()
-                onKey(key)
+                onCode(value)
                 return
             }
         }
