@@ -1,36 +1,36 @@
 {
-  "name": "ATMA TestFlight internal availability",
-  "run-name": "Verify ATMA build ${{ inputs.build }} in TestFlight",
-  "on": {
-    "workflow_dispatch": {
-      "inputs": {
-        "build": {
-          "description": "ATMA iOS build number from the verified upload",
-          "required": true,
-          "type": "string"
-        }
-      }
-    }
-  },
-  "permissions": {
-    "contents": "read"
-  },
-  "jobs": {
-    "testflight": {
-      "runs-on": "ubuntu-latest",
-      "timeout-minutes": 17,
-      "steps": [
-        {
-          "name": "Wait for Apple and verify internal TestFlight access",
-          "env": {
-            "ATMA_BUILD_NUMBER": "${{ inputs.build }}",
-            "APP_STORE_CONNECT_PRIVATE_KEY": "${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}",
-            "APP_STORE_CONNECT_ISSUER_ID": "${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}",
-            "APP_STORE_CONNECT_KEY_IDENTIFIER": "${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}"
-          },
-          "run": "node - <<'JS'\nconst {createPrivateKey, sign} = require('node:crypto');\nconst env = process.env, buildNumber = env.ATMA_BUILD_NUMBER, app = '6826668990';\nconst groupId = 'c1231ead-b3b9-41f5-9729-1eb911c94c97';\nif (!/^[1-9][0-9]{0,8}$/.test(buildNumber)) throw Error('Invalid build number');\nconst key = createPrivateKey(env.APP_STORE_CONNECT_PRIVATE_KEY.replace(/\\\\n/g, '\\n'));\nconst encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');\nfunction bearer() {\n  const now = Math.floor(Date.now() / 1000);\n  const signed = encode({alg: 'ES256', kid: env.APP_STORE_CONNECT_KEY_IDENTIFIER, typ: 'JWT'}) + '.' +\n    encode({iss: env.APP_STORE_CONNECT_ISSUER_ID, iat: now, exp: now + 540, aud: 'appstoreconnect-v1'});\n  return 'Bearer ' + signed + '.' + sign('sha256', Buffer.from(signed), {key, dsaEncoding: 'ieee-p1363'}).toString('base64url');\n}\nasync function request(path, body) {\n  const r = await fetch('https://api.appstoreconnect.apple.com/v1' + path, {\n    headers: {Authorization: bearer(), Accept: 'application/json', ...(body ? {'Content-Type': 'application/json'} : {})},\n    method: body ? 'POST' : 'GET', body: body && JSON.stringify(body),\n    redirect: 'error', signal: AbortSignal.timeout(20000)\n  });\n  if (r.status === 204) return null;\n  const response = await r.json();\n  if (!r.ok) {\n    const err = Error('Apple HTTP ' + r.status + ' ' + (response.errors || []).map(e => e.code).join(', '));\n    err.http = r.status;\n    throw err;\n  }\n  return response;\n}\nconst sleep = () => new Promise(resolve => setTimeout(resolve, 25000));\nconst builds = '/builds?' + new URLSearchParams({\n  'filter[app]': app, 'filter[version]': buildNumber, include: 'preReleaseVersion,buildBetaDetail,betaGroups', limit: '25'\n});\n(async () => {\n  let attached = false, last = '';\n  for (let attempt = 0; attempt < 34; attempt++) {\n    try {\n      const result = await request(builds);\n      const byId = new Map((result.included || []).map(row => [row.type + '/' + row.id, row.attributes]));\n      const resolve = rel => rel?.data && byId.get(rel.data.type + '/' + rel.data.id);\n      const row = result.data.find(row => {\n        const version = resolve(row.relationships.preReleaseVersion);\n        return row.attributes.version === buildNumber && version?.version === '1.0.2' && version?.platform === 'IOS';\n      });\n      const state = {build: buildNumber, processing: row?.attributes.processingState || 'NOT_LISTED'};\n      if (row) {\n        const detail = resolve(row.relationships.buildBetaDetail);\n        state.internal = detail?.internalBuildState;\n        const ids = (row.relationships.betaGroups?.data || []).map(item => item.id);\n        state.group = ids.includes(groupId) ? 'Test' : null;\n        if (row.attributes.expired) throw Error('Apple lists this build as expired.');\n        if (['INVALID', 'FAILED'].includes(state.processing)) throw Error('Apple rejected processing: ' + state.processing);\n        if (state.processing === 'VALID') {\n          const group = (await request('/betaGroups/' + groupId + '?fields[betaGroups]=name,isInternalGroup,hasAccessToAllBuilds')).data;\n          if (group.attributes.name !== 'Test' || group.attributes.isInternalGroup !== true) throw Error('The known internal Test group does not match.');\n          if (group.attributes.hasAccessToAllBuilds) state.group = 'Test (automatic)';\n          if (!state.group && !attached && ['READY_FOR_BETA_TESTING', 'IN_BETA_TESTING'].includes(state.internal)) {\n            await request('/builds/' + row.id + '/relationships/betaGroups', {data: [{type:'betaGroups', id: groupId}]});\n            attached = true;\n            console.log('Attached to the existing internal Test group.');\n          }\n          if (state.group && ['READY_FOR_BETA_TESTING', 'IN_BETA_TESTING'].includes(state.internal)) {\n            console.log('ATMA_TESTFLIGHT_READY ' + JSON.stringify(state));\n            return;\n          }\n          if (['MISSING_EXPORT_COMPLIANCE', 'IN_EXPORT_COMPLIANCE_REVIEW', 'PROCESSING_EXCEPTION'].includes(state.internal)) {\n            throw Error('TestFlight is blocked by ' + state.internal);\n          }\n        }\n      }\n      const next = JSON.stringify(state);\n      if (next !== last) console.log('ATMA_TESTFLIGHT_STATUS ' + next);\n      last = next;\n    } catch (e) {\n      if (![429, 500, 502, 503, 504].includes(e.http)) throw e;\n      console.log('Retrying temporary Apple HTTP ' + e.http);\n    }\n    if (attempt < 33) await sleep();\n  }\n  throw Error('Apple has not yet made the build available to the internal Test group.');\n})().catch(err => { console.error(err.message); process.exitCode = 1; });\nJS"
-        }
-      ]
-    }
-  }
+    "name":  "ATMA TestFlight internal availability",
+    "run-name":  "Verify ATMA build ${{ inputs.build }} in TestFlight",
+    "on":  {
+               "workflow_dispatch":  {
+                                         "inputs":  {
+                                                        "build":  {
+                                                                      "description":  "ATMA iOS build number from the verified upload",
+                                                                      "required":  true,
+                                                                      "type":  "string"
+                                                                  }
+                                                    }
+                                     }
+           },
+    "permissions":  {
+                        "contents":  "read"
+                    },
+    "jobs":  {
+                 "testflight":  {
+                                    "runs-on":  "ubuntu-latest",
+                                    "timeout-minutes":  17,
+                                    "steps":  [
+                                                  {
+                                                      "name":  "Wait for Apple and verify internal TestFlight access",
+                                                      "env":  {
+                                                                  "ATMA_BUILD_NUMBER":  "${{ inputs.build }}",
+                                                                  "APP_STORE_CONNECT_PRIVATE_KEY":  "${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}",
+                                                                  "APP_STORE_CONNECT_ISSUER_ID":  "${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}",
+                                                                  "APP_STORE_CONNECT_KEY_IDENTIFIER":  "${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}"
+                                                              },
+                                                      "run":  "node - \u003c\u003c\u0027JS\u0027\nconst {createPrivateKey, sign} = require(\u0027node:crypto\u0027);\nconst env = process.env, buildNumber = env.ATMA_BUILD_NUMBER, app = \u00276826668990\u0027;\nconst groupId = \u0027c1231ead-b3b9-41f5-9729-1eb911c94c97\u0027;\nif (!/^[1-9][0-9]{0,8}$/.test(buildNumber)) throw Error(\u0027Invalid build number\u0027);\nconst key = createPrivateKey(env.APP_STORE_CONNECT_PRIVATE_KEY.replace(/\\\\n/g, \u0027\\n\u0027));\nconst encode = value =\u003e Buffer.from(JSON.stringify(value)).toString(\u0027base64url\u0027);\nfunction bearer() {\n  const now = Math.floor(Date.now() / 1000);\n  const signed = encode({alg: \u0027ES256\u0027, kid: env.APP_STORE_CONNECT_KEY_IDENTIFIER, typ: \u0027JWT\u0027}) + \u0027.\u0027 +\n    encode({iss: env.APP_STORE_CONNECT_ISSUER_ID, iat: now, exp: now + 540, aud: \u0027appstoreconnect-v1\u0027});\n  return \u0027Bearer \u0027 + signed + \u0027.\u0027 + sign(\u0027sha256\u0027, Buffer.from(signed), {key, dsaEncoding: \u0027ieee-p1363\u0027}).toString(\u0027base64url\u0027);\n}\nasync function request(path, body) {\n  const r = await fetch(\u0027https://api.appstoreconnect.apple.com/v1\u0027 + path, {\n    headers: {Authorization: bearer(), Accept: \u0027application/json\u0027, ...(body ? {\u0027Content-Type\u0027: \u0027application/json\u0027} : {})},\n    method: body ? \u0027POST\u0027 : \u0027GET\u0027, body: body \u0026\u0026 JSON.stringify(body),\n    redirect: \u0027error\u0027, signal: AbortSignal.timeout(20000)\n  });\n  if (r.status === 204) return null;\n  const response = await r.json();\n  if (!r.ok) {\n    const err = Error(\u0027Apple HTTP \u0027 + r.status + \u0027 \u0027 + (response.errors || []).map(e =\u003e e.code).join(\u0027, \u0027));\n    err.http = r.status;\n    throw err;\n  }\n  return response;\n}\nconst sleep = () =\u003e new Promise(resolve =\u003e setTimeout(resolve, 25000));\nconst builds = \u0027/builds?\u0027 + new URLSearchParams({\n  \u0027filter[app]\u0027: app, \u0027filter[version]\u0027: buildNumber, include: \u0027preReleaseVersion,buildBetaDetail,betaGroups\u0027, limit: \u002725\u0027\n});\n(async () =\u003e {\n  let attached = false, last = \u0027\u0027;\n  for (let attempt = 0; attempt \u003c 34; attempt++) {\n    try {\n      const result = await request(builds);\n      const byId = new Map((result.included || []).map(row =\u003e [row.type + \u0027/\u0027 + row.id, row.attributes]));\n      const resolve = rel =\u003e rel?.data \u0026\u0026 byId.get(rel.data.type + \u0027/\u0027 + rel.data.id);\n      const row = result.data.find(row =\u003e {\n        const version = resolve(row.relationships.preReleaseVersion);\n        return row.attributes.version === buildNumber \u0026\u0026 version?.version === \u00271.0.2\u0027 \u0026\u0026 version?.platform === \u0027IOS\u0027;\n      });\n      const state = {build: buildNumber, processing: row?.attributes.processingState || \u0027NOT_LISTED\u0027};\n      if (row) {\n        const detail = resolve(row.relationships.buildBetaDetail);\n        state.internal = detail?.internalBuildState;\n        const ids = (row.relationships.betaGroups?.data || []).map(item =\u003e item.id);\n        state.group = ids.includes(groupId) ? \u0027Test\u0027 : null;\n        if (row.attributes.expired) throw Error(\u0027Apple lists this build as expired.\u0027);\n        if ([\u0027INVALID\u0027, \u0027FAILED\u0027].includes(state.processing)) throw Error(\u0027Apple rejected processing: \u0027 + state.processing);\n        if (state.processing === \u0027VALID\u0027) {\n          const group = (await request(\u0027/betaGroups/\u0027 + groupId + \u0027?fields[betaGroups]=name,isInternalGroup,hasAccessToAllBuilds\u0027)).data;\n          if (group.attributes.name !== \u0027Test\u0027 || group.attributes.isInternalGroup !== true) throw Error(\u0027The known internal Test group does not match.\u0027);\n          if (group.attributes.hasAccessToAllBuilds) state.group = \u0027Test (automatic)\u0027;\n          if (!state.group \u0026\u0026 !attached \u0026\u0026 [\u0027READY_FOR_BETA_TESTING\u0027, \u0027IN_BETA_TESTING\u0027].includes(state.internal)) {\n            await request(\u0027/builds/\u0027 + row.id + \u0027/relationships/betaGroups\u0027, {data: [{type:\u0027betaGroups\u0027, id: groupId}]});\n            attached = true;\n            console.log(\u0027Attached to the existing internal Test group.\u0027);\n          }\n          if (state.group \u0026\u0026 state.internal === \u0027IN_BETA_TESTING\u0027) {\n            console.log(\u0027ATMA_TESTFLIGHT_READY \u0027 + JSON.stringify(state));\n            return;\n          }\n          if ([\u0027MISSING_EXPORT_COMPLIANCE\u0027, \u0027IN_EXPORT_COMPLIANCE_REVIEW\u0027, \u0027PROCESSING_EXCEPTION\u0027].includes(state.internal)) {\n            throw Error(\u0027TestFlight is blocked by \u0027 + state.internal);\n          }\n        }\n      }\n      const next = JSON.stringify(state);\n      if (next !== last) console.log(\u0027ATMA_TESTFLIGHT_STATUS \u0027 + next);\n      last = next;\n    } catch (e) {\n      if (![429, 500, 502, 503, 504].includes(e.http)) throw e;\n      console.log(\u0027Retrying temporary Apple HTTP \u0027 + e.http);\n    }\n    if (attempt \u003c 33) await sleep();\n  }\n  throw Error(\u0027Apple has not yet made the build available to the internal Test group.\u0027);\n})().catch(err =\u003e { console.error(err.message); process.exitCode = 1; });\nJS"
+                                                  }
+                                              ]
+                                }
+             }
 }
