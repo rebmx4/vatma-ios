@@ -17,7 +17,8 @@ DISPLAY_NAME = "Гага"
 HOTSPOT_ENTITLEMENT = "com.apple.developer.networking.HotspotConfiguration"
 PACKAGING_DIR = Path(__file__).resolve().parent
 APP_ICON = PACKAGING_DIR / "ios" / "AppIcon.png"
-GAGARKA_SOURCES = ("GagarkaConnection.swift", "GagarkaHome.swift", "GagarkaDesign.swift", "GagarkaDashboard.swift")
+GAGARKA_SOURCES = ("GagarkaConnection.swift", "GagarkaHome.swift", "GagarkaDesign.swift", "GagarkaDashboard.swift",
+                   "XiaomiWearProtocol.swift", "XiaomiGlassesSession.swift")
 GAGARKA_DASHBOARD = "GagarkaDashboard.html"
 
 
@@ -158,7 +159,7 @@ def prepare(source_bytes, icon, output):
         scheme_path.write_bytes(scheme)
         (output / project_path).write_text(project, encoding="utf-8", newline="\n")
 
-    for name in ("diagnostics.patch", "gagarka.patch"):
+    for name in ("diagnostics.patch", "gagarka.patch", "xiaomi_ble.patch"):
         patch = (PACKAGING_DIR / name).read_bytes().replace(b"\r\n", b"\n")
         run(["git", "-c", "core.autocrlf=false", "apply", "--whitespace=error", "-"],
             input=patch, cwd=output, check=True)

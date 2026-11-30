@@ -1,0 +1,181 @@
+--- a/BFA7Bridge/GlassesTransport.swift
++++ b/BFA7Bridge/GlassesTransport.swift
+@@ -9,6 +9,16 @@
+     @Published private(set) var isScanning = false
+     @Published private(set) var log: [String] = []
+     @Published private(set) var linkState = GlassesLinkState.idle
++    @Published private(set) var xiaomiLink = XiaomiLinkState.idle
++    @Published private(set) var xiaomiChannelReady = false
++    @Published private(set) var xiaomiHasSavedKey = false
++    @Published private(set) var xiaomiBattery: Int?
++    @Published private(set) var xiaomiBatteryTimedOut = false
++    @Published private(set) var xiaomiSaveFailed = false
++    private var xiaomiSession = XiaomiGlassesSession()
++    private var xiaomiTimeout: Task<Void, Never>?
++    private var xiaomiPendingKey: Data?
++    private var xiaomiFrames = [Data]()
+     var connectionState: String { linkState.title }
+     @Published private(set) var serviceCount = 0
+     @Published private(set) var svServiceState = "Не проверено"
+@@ -507,7 +517,109 @@
+         connectionTimeoutTask = nil
+     }
+ 
++    private static let xiaomiService = CBUUID(string: "FE95")
++    private static let xiaomiRX = CBUUID(string: "005E")
++    private static let xiaomiTX = CBUUID(string: "005F")
++
++    private func xiaomiChannel(_ peripheral: CBPeripheral) -> (rx: CBCharacteristic, tx: CBCharacteristic)? {
++        guard let characteristics = peripheral.services?
++            .first(where: { $0.uuid == Self.xiaomiService })?.characteristics,
++              let rx = characteristics.first(where: { $0.uuid == Self.xiaomiRX && $0.isNotifying }),
++              let tx = characteristics.first(where: {
++                  $0.uuid == Self.xiaomiTX && $0.properties.contains(.writeWithoutResponse)
++              })
++        else { return nil }
++        return (rx, tx)
++    }
++
++    func connectXiaomi(with input: String) {
++        guard let peripheral = currentPeripheral, linkState == .connected,
++              xiaomiChannel(peripheral) != nil, !xiaomiLink.busy, xiaomiLink != .ready
++        else { return }
++
++        let key = input.isEmpty ? XiaomiKeychain.load(for: peripheral.identifier)
++                                : XiaomiGlassesSession.parseKey(input)
++        guard let key else {
++            xiaomiLink = .failed(input.isEmpty ? "Введи ключ очков" : "Нужен ключ из 32 шестнадцатеричных символов")
++            return
++        }
++
++        xiaomiFrames.removeAll()
++        xiaomiBattery = nil
++        xiaomiSaveFailed = false
++        xiaomiBatteryTimedOut = false
++        let request = xiaomiSession.start(key: key)
++        xiaomiLink = xiaomiSession.state
++        guard let request else { return }
++        xiaomiPendingKey = input.isEmpty ? nil : key
++        sendXiaomi([request], to: peripheral)
++        scheduleXiaomiTimeout(for: peripheral.identifier)
++    }
++
++    private func finishXiaomiTransition(_ previous: XiaomiLinkState, peripheral: CBPeripheral) {
++        xiaomiLink = xiaomiSession.state
++        xiaomiBattery = xiaomiSession.battery
++        if xiaomiLink != previous {
++            xiaomiTimeout?.cancel()
++            if xiaomiLink == .ready {
++                if let key = xiaomiPendingKey {
++                    xiaomiSaveFailed = !XiaomiKeychain.save(key, for: peripheral.identifier)
++                    xiaomiHasSavedKey = !xiaomiSaveFailed || xiaomiHasSavedKey
++                }
++                xiaomiPendingKey = nil
++                scheduleXiaomiTimeout(for: peripheral.identifier)
++            } else if xiaomiLink.busy {
++                scheduleXiaomiTimeout(for: peripheral.identifier)
++            } else {
++                xiaomiPendingKey = nil
++                xiaomiFrames.removeAll()
++            }
++        }
++        if xiaomiBattery != nil { xiaomiTimeout?.cancel() }
++    }
++
++    private func scheduleXiaomiTimeout(for device: UUID) {
++        xiaomiTimeout?.cancel()
++        xiaomiTimeout = Task { @MainActor [weak self] in
++            do { try await Task.sleep(for: .seconds(8)) } catch { return }
++            guard let self, !Task.isCancelled, currentPeripheral?.identifier == device else { return }
++            if xiaomiLink == .ready {
++                xiaomiBatteryTimedOut = xiaomiBattery == nil
++                return
++            }
++            xiaomiSession.timeout()
++            xiaomiLink = xiaomiSession.state
++            xiaomiPendingKey = nil
++            xiaomiFrames.removeAll()
++        }
++    }
++
++    private func sendXiaomi(_ frames: [Data], to peripheral: CBPeripheral) {
++        guard let channel = xiaomiChannel(peripheral) else { return }
++        let mtu = peripheral.maximumWriteValueLength(for: .withoutResponse)
++        guard mtu > 0 else { return }
++        for frame in frames {
++            for offset in stride(from: 0, to: frame.count, by: mtu) {
++                xiaomiFrames.append(frame.subdata(in: offset..<min(offset + mtu, frame.count)))
++            }
++        }
++        while !xiaomiFrames.isEmpty, peripheral.canSendWriteWithoutResponse {
++            peripheral.writeValue(xiaomiFrames.removeFirst(), for: channel.tx, type: .withoutResponse)
++        }
++    }
++
+     private func resetGATTState(clearPeripheral: Bool) {
++        xiaomiTimeout?.cancel()
++        xiaomiTimeout = nil
++        xiaomiSession = XiaomiGlassesSession()
++        xiaomiPendingKey = nil
++        xiaomiFrames.removeAll()
++        xiaomiLink = .idle
++        xiaomiChannelReady = false
++        xiaomiHasSavedKey = false
++        xiaomiBattery = nil
++        xiaomiBatteryTimedOut = false
++        xiaomiSaveFailed = false
+         if clearPeripheral {
+             currentPeripheral = nil
+         }
+@@ -795,6 +907,7 @@
+                 return
+             }
+ 
++            guard currentPeripheral === peripheral else { return }
+             appendLog("Service \(service.uuid.uuidString): характеристик \(characteristics.count)", kind: .discovery)
+             let discovered = characteristics.map { characteristic in
+                 BFA7GATTCharacteristic(
+@@ -820,6 +933,13 @@
+                                  didUpdateNotificationStateFor characteristic: CBCharacteristic,
+                                  error: Error?) {
+         Task { @MainActor in
++            guard currentPeripheral === peripheral else { return }
++            if characteristic.service?.uuid == Self.xiaomiService, characteristic.uuid == Self.xiaomiRX {
++                xiaomiChannelReady = xiaomiChannel(peripheral) != nil
++                if xiaomiChannelReady {
++                    xiaomiHasSavedKey = XiaomiKeychain.load(for: peripheral.identifier) != nil
++                }
++            }
+             if let error {
+                 appendLog("Notify ERROR \(characteristic.uuid.uuidString): \(error.localizedDescription)", kind: .error)
+             } else {
+@@ -833,12 +953,29 @@
+         }
+     }
+ 
++    nonisolated func peripheralIsReady(toSendWriteWithoutResponse peripheral: CBPeripheral) {
++        Task { @MainActor in
++            guard currentPeripheral === peripheral, !xiaomiFrames.isEmpty else { return }
++            sendXiaomi([], to: peripheral)
++        }
++    }
++
+     nonisolated func peripheral(_ peripheral: CBPeripheral,
+                                  didUpdateValueFor characteristic: CBCharacteristic,
+                                  error: Error?) {
+         let data = characteristic.value
+ 
+         Task { @MainActor in
++            if characteristic.service?.uuid == Self.xiaomiService,
++               characteristic.uuid == Self.xiaomiRX || characteristic.uuid == Self.xiaomiTX {
++                guard currentPeripheral === peripheral, characteristic.uuid == Self.xiaomiRX,
++                      error == nil, let data else { return }
++                let previous = xiaomiSession.state
++                let replies = xiaomiSession.receive(data)
++                finishXiaomiTransition(previous, peripheral: peripheral)
++                sendXiaomi(replies, to: peripheral)
++                return
++            }
+             BFA7Diagnostics.shared.record(
+                 "ble.value", result: error == nil ? "received" : "error",
+                 count: data?.count, characteristic: characteristic.uuid.uuidString

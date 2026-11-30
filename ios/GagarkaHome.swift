@@ -8,6 +8,7 @@ struct GagarkaHome: View {
     @EnvironmentObject private var voice: VoiceIO
     @EnvironmentObject private var diagnostics: BFA7Diagnostics
     @State private var hasSearched = false
+    @State private var xiaomiKey = ""
 
     let showBluetoothDetails: () -> Void
 
@@ -56,6 +57,7 @@ struct GagarkaHome: View {
             if glasses.linkState == .connected {
                 Label("Bluetooth LE подключён", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.green)
+                xiaomiConnection
                 Button("Отключить очки") {
                     diagnostics.record("ui.device.disconnect")
                     glasses.disconnect()
@@ -118,6 +120,36 @@ struct GagarkaHome: View {
         default:
             Text("Bluetooth пока недоступен.")
                 .foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder private var xiaomiConnection: some View {
+        if glasses.xiaomiChannelReady {
+            Text(glasses.xiaomiLink.title)
+                .foregroundStyle(glasses.xiaomiLink == .ready ? Color.green : Color.secondary)
+                .accessibilityIdentifier("xiaomiSessionStatus")
+            if let battery = glasses.xiaomiBattery {
+                Label("Заряд очков \(battery)%", systemImage: "battery.75percent")
+            } else if glasses.xiaomiLink == .ready {
+                Text(glasses.xiaomiBatteryTimedOut ? "Ответ о заряде не получен" : "Читаю заряд очков…")
+                    .font(.footnote)
+            }
+            if glasses.xiaomiSaveFailed {
+                Text("Ключ не удалось сохранить в Связке ключей iPhone")
+                    .font(.footnote)
+            }
+            if glasses.xiaomiLink != .ready {
+                SecureField("Ключ очков", text: $xiaomiKey)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .disabled(glasses.xiaomiLink.busy)
+                Button(xiaomiKey.isEmpty && glasses.xiaomiHasSavedKey
+                       ? "Подключиться сохранённым ключом" : "Открыть сессию управления") {
+                    glasses.connectXiaomi(with: xiaomiKey)
+                    if glasses.xiaomiLink.busy { xiaomiKey = "" }
+                }
+                .disabled(glasses.xiaomiLink.busy || (xiaomiKey.isEmpty && !glasses.xiaomiHasSavedKey))
+            }
         }
     }
 
