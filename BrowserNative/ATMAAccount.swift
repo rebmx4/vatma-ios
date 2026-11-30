@@ -163,6 +163,10 @@ private struct ATMAAccountView: View {
 }
 
 enum GoogleAccount {
+    static func handleCallback(_ url: URL) -> Bool {
+        isConfigured && GIDSignIn.sharedInstance.handle(url)
+    }
+
     static var isConfigured: Bool {
         guard let id = Bundle.main.object(forInfoDictionaryKey: "GIDClientID") as? String,
               id.hasSuffix(".apps.googleusercontent.com"),

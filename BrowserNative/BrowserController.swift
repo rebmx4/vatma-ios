@@ -1,4 +1,3 @@
-import GoogleSignIn
 import UIKit
 import WebKit
 
@@ -7,7 +6,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     var window: UIWindow?
 
     func application(_ app: UIApplication, open url: URL, options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
-        GoogleAccount.isConfigured && GIDSignIn.sharedInstance.handle(url)
+        GoogleAccount.handleCallback(url)
     }
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
