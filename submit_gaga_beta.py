@@ -3,7 +3,7 @@ import time
 import store
 
 
-VERSION, NUMBER = "1.0.0", "3"
+VERSION, NUMBER = "1.0.0", "4"
 SUBMITTED = {
     "WAITING_FOR_BETA_REVIEW", "IN_BETA_REVIEW", "READY_FOR_BETA_TESTING", "IN_BETA_TESTING",
 }
@@ -25,7 +25,7 @@ def submit():
     groups = [group for group in store.beta_groups() if group["attributes"]["name"] == store.EXTERNAL_GROUP
               and not group["attributes"]["isInternalGroup"]]
     if len(groups) != 1 or groups[0]["id"] not in store.linked_groups(build_id):
-        raise RuntimeError("The expected public group is not linked to build 3")
+        raise RuntimeError(f"The expected public group is not linked to build {NUMBER}")
     group_id = groups[0]["id"]
     group = store.read(f"/v1/betaGroups/{group_id}", **{
         "fields[betaGroups]": "publicLink,publicLinkEnabled",
