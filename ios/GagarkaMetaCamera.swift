@@ -12,8 +12,11 @@ final class GagarkaMetaCamera: ObservableObject {
     @Published private(set) var preview: UIImage?
     @Published private(set) var isStarting = false
     @Published private(set) var hasSession = false
+    @Published private(set) var hasEligibleDevice = false
+    @Published private(set) var discoveredDeviceCount = 0
 
     private let wearables: WearablesInterface?
+    private let deviceSelector: AutoDeviceSelector?
     private var session: DeviceSession?
     private var camera: MWDATCamera.Camera?
     private let sessionListeners = ListenerTokenBag()
@@ -25,10 +28,27 @@ final class GagarkaMetaCamera: ObservableObject {
             try Wearables.configure()
             let sdk = Wearables.shared
             wearables = sdk
+            deviceSelector = AutoDeviceSelector(wearables: sdk)
             registrationState = sdk.registrationState
         } catch {
             wearables = nil
+            deviceSelector = nil
             status = error.localizedDescription
+        }
+    }
+
+    func observeDeviceAvailability() async {
+        guard let deviceSelector else { return }
+        hasEligibleDevice = deviceSelector.activeDevice != nil
+        for await device in deviceSelector.activeDeviceStream() {
+            hasEligibleDevice = device != nil
+        }
+    }
+
+    func observeDiscoveredDevices() async {
+        guard let wearables else { return }
+        for await devices in wearables.devicesStream() {
+            discoveredDeviceCount = devices.count
         }
     }
 
@@ -55,7 +75,8 @@ final class GagarkaMetaCamera: ObservableObject {
     }
 
     func connectOrPreview() async {
-        guard let wearables, !isStarting, !hasSession, registrationState != .registering else { return }
+        guard let wearables, let deviceSelector, !isStarting, !hasSession,
+              registrationState != .registering else { return }
         let id = UUID()
         operationID = id
         isStarting = true
@@ -76,7 +97,18 @@ final class GagarkaMetaCamera: ObservableObject {
                 }
             }
             guard operationID == id else { return }
-            let nextSession = try wearables.createSession(deviceSelector: AutoDeviceSelector(wearables: wearables))
+            status = "Жду, пока Meta подключит очки"
+            let clock = ContinuousClock()
+            let deadline = clock.now + .seconds(12)
+            while deviceSelector.activeDevice == nil, clock.now < deadline {
+                try await Task.sleep(for: .milliseconds(250))
+                guard operationID == id else { return }
+            }
+            guard deviceSelector.activeDevice != nil else {
+                status = "Meta не открыла подключение к очкам для камеры"
+                return
+            }
+            let nextSession = try wearables.createSession(deviceSelector: deviceSelector)
             session = nextSession
             hasSession = true
             status = "Подключаюсь к Ray-Ban"
@@ -162,6 +194,11 @@ struct GagarkaMetaCameraView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     Text(camera.status)
                         .accessibilityIdentifier("meta-camera-status")
+                    if camera.registrationState == .registered {
+                        Text("Очков найдено: \(camera.discoveredDeviceCount) · Доступ к сеансу: \(camera.hasEligibleDevice ? "есть" : "ожидание")")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                     if let preview = camera.preview {
                         Image(uiImage: preview)
                             .resizable()
@@ -185,6 +222,8 @@ struct GagarkaMetaCameraView: View {
             .toolbar { Button("Готово") { dismiss() } }
         }
         .task { await camera.observeRegistration() }
+        .task { await camera.observeDeviceAvailability() }
+        .task { await camera.observeDiscoveredDevices() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background, camera.hasSession { camera.stop() }
         }
