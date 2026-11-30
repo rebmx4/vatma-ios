@@ -3,7 +3,7 @@ import time
 import store
 
 
-VERSION, NUMBER = "1.0.0", "5"
+VERSION, NUMBER = "1.0.0", "6"
 SUBMITTED = {
     "WAITING_FOR_BETA_REVIEW", "IN_BETA_REVIEW", "READY_FOR_BETA_TESTING", "IN_BETA_TESTING",
 }
