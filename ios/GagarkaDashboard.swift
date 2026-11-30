@@ -15,6 +15,7 @@ struct GagarkaDashboard: View {
     let open: (GagarkaDestination) -> Void
 
     private static let endpoint = URL(string: "https://vatma.ru/gaga/ios/index.html")!
+    private static let mirror = URL(string: "https://raw.githubusercontent.com/rebmx4/vatma-ios/gaga-ios-web/ios/GagarkaDashboard.html")!
     private static let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
@@ -58,24 +59,40 @@ struct GagarkaDashboard: View {
     }
 
     @MainActor private func updateDocument() async {
-        var request = URLRequest(url: Self.endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
+        for endpoint in [Self.endpoint, Self.mirror] {
+            guard !Task.isCancelled else { return }
+            guard let updated = await Self.fetchDocument(from: endpoint) else { continue }
+            guard !Task.isCancelled else { return }
+            if updated != document {
+                document = updated
+                webViewFailed = false
+            }
+            return
+        }
+    }
+
+    private static func fetchDocument(from endpoint: URL) async -> String? {
+        var location = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)
+        let revision = Int(Date().timeIntervalSince1970) / 30
+        location?.queryItems = [URLQueryItem(name: "v", value: String(revision))]
+        guard let url = location?.url else { return nil }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
         request.setValue("text/html", forHTTPHeaderField: "Accept")
         do {
             let (bytes, response) = try await Self.session.bytes(for: request)
-            guard let http = response as? HTTPURLResponse, http.url == Self.endpoint,
-                  http.statusCode == 200, http.mimeType == "text/html" else { return }
+            let mime = endpoint == Self.mirror ? "text/plain" : "text/html"
+            guard let http = response as? HTTPURLResponse, http.url == url,
+                  http.statusCode == 200, http.mimeType == mime else { return nil }
             let limit = 64 * 1024
             var data = Data()
             for try await byte in bytes {
-                guard data.count < limit else { return }
+                guard data.count < limit else { return nil }
                 data.append(byte)
             }
-            guard !Task.isCancelled, let html = String(data: data, encoding: .utf8),
-                  let updated = Self.validated(html), updated != document else { return }
-            document = updated
-            webViewFailed = false
+            guard let html = String(data: data, encoding: .utf8) else { return nil }
+            return Self.validated(html)
         } catch {
-            // Keep the last usable interface while the server is unavailable.
+            return nil
         }
     }
 }
@@ -132,6 +149,10 @@ private struct DashboardWebView: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            if (error as NSError).code != NSURLErrorCancelled { onFailure?() }
+        }
+
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
             if (error as NSError).code != NSURLErrorCancelled { onFailure?() }
         }
 
