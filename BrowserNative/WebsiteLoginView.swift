@@ -1,4 +1,3 @@
-import Combine
 import SwiftUI
 
 @MainActor
@@ -62,7 +61,13 @@ struct WebsiteLoginView: View {
                     route = .editor
                 }
             }
-            .onReceive(Timer.publish(every: 15, on: .main, in: .common).autoconnect()) { _ in vault.removeExpired() }
+            .task {
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for: .seconds(15)) }
+                    catch { return }
+                    vault.removeExpired()
+                }
+            }
         }
     }
 
