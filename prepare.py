@@ -22,7 +22,7 @@ GAGARKA_SOURCES = ("GagarkaConnection.swift", "GagarkaHome.swift", "GagarkaDesig
 GAGARKA_DASHBOARD = "GagarkaDashboard.html"
 META_CAMERA_SOURCES = ("GagarkaMetaCamera.swift", "GagarkaMetaCameraStartup.swift")
 META_PACKAGE_URL = "https://github.com/meta/meta-wearables-dat-ios"
-META_PACKAGE_VERSION = "1.1.0"
+META_PACKAGE_VERSION = "1.0.1"  # Ray-Ban Meta firmware V128 is supported.
 
 
 def verified_bytes(path, url, expected_hash):

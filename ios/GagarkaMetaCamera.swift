@@ -75,7 +75,7 @@ final class GagarkaMetaCamera: ObservableObject {
         for await state in wearables.registrationStateStream() {
             let changed = state != registrationState
             registrationState = state
-            if changed, startup.phase != .idle { record("registration", result: code(state)) }
+            if changed, startup.phase != .idle { reportRegistration(state) }
             advanceStartup()
         }
     }
@@ -120,8 +120,9 @@ final class GagarkaMetaCamera: ObservableObject {
         status = registered ? "Жду готовности Ray-Ban в Meta AI" : "Подтверди подключение в Meta AI"
         phaseStarted = clock.now
         record("attempt", result: "started")
-        record("registration", result: code(wearables.registrationState))
+        reportRegistration(wearables.registrationState)
         reportDevices()
+        guard operationID == id else { return }
         startMonitoring(operation: id)
         if registered {
             advanceStartup()
@@ -338,6 +339,15 @@ final class GagarkaMetaCamera: ObservableObject {
             record("link", result: state[0], count: index + 1)
             record("compatibility", result: state[1], count: index + 1)
         }
+        if startup.phase == .waitingForDevice, !selected, !states.isEmpty,
+           states.allSatisfy({ $0[1] == "deviceupdaterequired" }) {
+            stop(message: "Эта версия SDK Meta требует другую прошивку очков", reason: "firmware_required")
+        }
+    }
+
+    private func reportRegistration(_ state: RegistrationState) {
+        let result = state == .registered ? "registered" : state == .registering ? "registering" : "unregistered"
+        record("registration", result: result)
     }
 
     private func code(_ value: Any) -> String {
