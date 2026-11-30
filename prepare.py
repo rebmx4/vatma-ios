@@ -144,7 +144,7 @@ def configure_meta_app(plist, resources):
     })
     plist["MWDAT"] = dict(AppLinkURLScheme=f"{scheme}://", MetaAppID="0", ClientToken="", TeamID=TEAM_ID)
     plist["UIBackgroundModes"] = list(dict.fromkeys(plist.get("UIBackgroundModes", []) + [
-        "processing", "bluetooth-central", "bluetooth-peripheral",
+        "bluetooth-central", "bluetooth-peripheral",
     ]))
     plist["NSBonjourServices"] = list(dict.fromkeys(plist.get("NSBonjourServices", []) + ["_bonjour._tcp"]))
     plist["NSLocalNetworkUsageDescription"] = "Гага подключается к очкам по локальной сети для передачи видео."
