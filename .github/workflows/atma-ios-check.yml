@@ -1,87 +1,30 @@
 {
-  "name": "ATMA 1 - iPhone + iPad check",
-  "run-name": "ATMA check (${{ inputs.test_scope }}) - ${{ inputs.revision }}",
+  "name": "Enable Sign in with Apple for ATMA iOS",
+  "run-name": "Enable and verify Sign in with Apple for ATMA",
   "on": {
-    "workflow_dispatch": {
-      "inputs": {
-        "revision": {
-          "description": "Source branch or exact SHA to check",
-          "required": true,
-          "type": "string",
-          "default": "atma-browser-testflight"
-        },
-        "test_scope": {
-          "description": "Native test coverage for this run",
-          "type": "choice",
-          "options": ["full", "shortcut-rename"],
-          "default": "full"
-        }
-      }
-    }
+    "workflow_dispatch": {}
   },
   "permissions": {
     "contents": "read"
   },
   "concurrency": {
-    "group": "atma-native-${{ inputs.revision }}",
+    "group": "atma-apple-sign-in-registration",
     "cancel-in-progress": false
   },
-  "defaults": {
-    "run": {
-      "shell": "bash"
-    }
-  },
   "jobs": {
-    "ios": {
-      "name": "Xcode 26.4 - native tests and iPhone/iPad UI",
-      "runs-on": "macos-26",
-      "timeout-minutes": 40,
-      "env": {
-        "DEVELOPER_DIR": "/Applications/Xcode_26.4.app/Contents/Developer",
-        "CM_BUILD_DIR": "${{ github.workspace }}",
-        "HOMEBREW_NO_AUTO_UPDATE": "1",
-        "PYTHONDONTWRITEBYTECODE": "1"
-      },
+    "apple": {
+      "runs-on": "ubuntu-latest",
+      "timeout-minutes": 8,
       "steps": [
         {
-          "name": "Checkout requested source",
-          "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-          "with": {
-            "ref": "${{ inputs.revision }}",
-            "persist-credentials": false
-          }
-        },
-        {
-          "name": "Use Python 3.12",
-          "uses": "actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1",
-          "with": {
-            "python-version": "3.12"
-          }
-        },
-        {
-          "name": "Check installed Xcode and runtimes",
-          "run": "test -x \"$DEVELOPER_DIR/usr/bin/xcodebuild\"\nxcodebuild -version\nxcrun simctl list runtimes"
-        },
-        {
-          "name": "Validate sources and generate Xcode project",
-          "run": "bash release/ci.sh prepare"
-        },
-        {
-          "name": "Run native tests on iPhone and iPad (${{ inputs.test_scope }})",
-          "env": {"ATMA_TEST_SCOPE": "${{ inputs.test_scope }}"},
-          "run": "bash release/ci.sh smoke"
-        },
-        {
-          "name": "Save test results, screenshots and verified source SHA",
-          "if": "${{ always() }}",
-          "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
-          "with": {
-            "name": "atma-native-${{ github.run_id }}",
-            "path": "out/*.json\nout/*.log\nout/verified-commit.txt\nout/screenshots/**\nout/ATMA-*.xcresult/**\nout/*-final.png",
-            "retention-days": 1,
-            "if-no-files-found": "warn",
-            "overwrite": true
-          }
+          "name": "Enable capability and verify the signing profile",
+          "env": {
+            "ATMA_APPLE_PRIVATE_KEY": "${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}",
+            "ATMA_APPLE_ISSUER": "${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}",
+            "ATMA_APPLE_KEY_ID": "${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}",
+            "ATMA_DISTRIBUTION_KEY": "${{ secrets.CERT_KEY_B64 }}"
+          },
+          "run": "set -euo pipefail\npython -m pip install --quiet \"PyJWT[crypto]==2.10.1\"\npython - <<'PY'\nimport base64\nimport json\nimport os\nimport plistlib\nimport subprocess\nimport time\nimport urllib.error\nimport urllib.parse\nimport urllib.request\nfrom datetime import datetime, timezone\nfrom cryptography import x509\nfrom cryptography.hazmat.primitives.serialization import Encoding, PublicFormat, load_pem_private_key\nimport jwt\n\nbundle = \"ru.atma.browser\"\nteam = \"GR3WB4Z646\"\napi_root = \"https://api.appstoreconnect.apple.com\"\ncapability = \"APPLE_ID_AUTH\"\nkey = os.environ[\"ATMA_APPLE_PRIVATE_KEY\"].replace(\"\\\\n\", \"\\n\").strip()\nnow = int(time.time())\ntoken = jwt.encode({\"iss\": os.environ[\"ATMA_APPLE_ISSUER\"], \"iat\": now, \"exp\": now + 540,\n                    \"aud\": \"appstoreconnect-v1\"}, key, algorithm=\"ES256\",\n                   headers={\"kid\": os.environ[\"ATMA_APPLE_KEY_ID\"]})\n\ndef request(path, params=None, data=None):\n    url = api_root + path if path.startswith(\"/\") else path\n    if urllib.parse.urlsplit(url).netloc != \"api.appstoreconnect.apple.com\":\n        raise SystemExit(\"Unexpected Apple API hostname.\")\n    if params:\n        url += \"?\" + urllib.parse.urlencode(params)\n    post_body = json.dumps(data).encode() if data is not None else None\n    headers = {\"Authorization\": f\"Bearer {token}\", \"Accept\": \"application/json\"}\n    if post_body is not None:\n        headers[\"Content-Type\"] = \"application/json\"\n    req = urllib.request.Request(url, data=post_body, headers=headers)\n    try:\n        with urllib.request.urlopen(req, timeout=30) as result:\n            return json.load(result)\n    except urllib.error.HTTPError as error:\n        errors = json.load(error).get(\"errors\", [])\n        codes = \", \".join(str(entry.get(\"code\", \"\")) for entry in errors)\n        pointer = next(((entry.get(\"source\") or {}).get(\"pointer\") for entry in errors if entry.get(\"source\")), None)\n        raise SystemExit(f\"Apple API HTTP {error.code} {codes} {pointer or ''}\") from None\n\ndef collection(path, params=None):\n    while path:\n        result = request(path, params)\n        yield from result[\"data\"]\n        path, params = result.get(\"links\", {}).get(\"next\"), None\n\nrows = list(collection(\"/v1/bundleIds\", {\"filter[identifier]\": bundle}))\nif len(rows) != 1 or rows[0][\"attributes\"][\"identifier\"] != bundle:\n    raise SystemExit(\"Could not find exactly one registered ATMA bundle.\")\nbundle_id = rows[0][\"id\"]\n\ndef apple_sign_in():\n    return next((item for item in collection(f\"/v1/bundleIds/{bundle_id}/bundleIdCapabilities\")\n                 if item[\"attributes\"][\"capabilityType\"] == capability), None)\n\nexisting = apple_sign_in()\nif not existing:\n    payload = {\"data\": {\"type\": \"bundleIdCapabilities\",\n        \"attributes\": {\"capabilityType\": capability, \"settings\": [\n            {\"key\": \"APPLE_ID_AUTH_APP_CONSENT\", \"options\": [{\"key\": \"PRIMARY_APP_CONSENT\", \"enabled\": True}]}\n        ]},\n        \"relationships\": {\"bundleId\": {\"data\": {\"type\": \"bundleIds\", \"id\": bundle_id}}}}}\n    request(\"/v1/bundleIdCapabilities\", data=payload)\n    for attempt in range(6):\n        existing = apple_sign_in()\n        if existing:\n            break\n        time.sleep(3)\nif not existing:\n    raise SystemExit(\"Apple did not return the enabled capability.\")\nsettings = existing[\"attributes\"].get(\"settings\") or []\nprimary = [option.get(\"enabled\") for row in settings if row.get(\"key\") == \"APPLE_ID_AUTH_APP_CONSENT\"\n           for option in row.get(\"options\") or [] if option.get(\"key\") == \"PRIMARY_APP_CONSENT\"]\nprint(\"ATMA Sign in with Apple enabled:\", \"yes\")\nif primary != [True]:\n    raise SystemExit(\"Apple capability is present, but primary consent was not confirmed.\")\nprint(\"ATMA primary app consent confirmed.\")\n\nsigning_key = load_pem_private_key(base64.b64decode(os.environ[\"ATMA_DISTRIBUTION_KEY\"], validate=True), password=None)\ndef public_key(key):\n    return key.public_bytes(Encoding.DER, PublicFormat.SubjectPublicKeyInfo)\n\nsigning_public = public_key(signing_key.public_key())\ncerts = collection(\"/v1/certificates\", {\"filter[certificateType]\": \"DISTRIBUTION,IOS_DISTRIBUTION\", \"limit\": 200})\ncert = None\nfor item in certs:\n    encoded = item[\"attributes\"].get(\"certificateContent\")\n    if not encoded:\n        continue\n    certificate = x509.load_der_x509_certificate(base64.b64decode(encoded, validate=True))\n    if certificate.not_valid_after_utc > datetime.now(timezone.utc) and public_key(certificate.public_key()) == signing_public:\n        cert = item[\"id\"]\n        break\nif not cert:\n    raise SystemExit(\"No active distribution certificate matches the existing ATMA signing key.\")\n\ndef has_entitlement(item):\n    encoded = item[\"attributes\"].get(\"profileContent\")\n    if item[\"attributes\"].get(\"profileState\") != \"ACTIVE\" or not encoded:\n        return False\n    output = subprocess.run([\"openssl\", \"cms\", \"-verify\", \"-inform\", \"DER\", \"-noverify\"],\n                            input=base64.b64decode(encoded), capture_output=True, check=True).stdout\n    profile = plistlib.loads(output)\n    entitlements = profile.get(\"Entitlements\", {})\n    return (entitlements.get(\"com.apple.developer.applesignin\") == [\"Default\"]\n            and entitlements.get(\"application-identifier\") == f\"{team}.{bundle}\"\n            and any(public_key(x509.load_der_x509_certificate(data).public_key()) == signing_public\n                    for data in profile.get(\"DeveloperCertificates\", [])))\n\nprofiles = collection(f\"/v1/bundleIds/{bundle_id}/profiles\")\nif not any(item[\"attributes\"].get(\"profileType\") == \"IOS_APP_STORE\" and has_entitlement(item) for item in profiles):\n    name = f\"ATMA iOS App Store Apple Sign In {datetime.now(timezone.utc):%Y%m%d-%H%M%S}\"\n    payload = {\"data\": {\"type\": \"profiles\", \"attributes\": {\"name\": name, \"profileType\": \"IOS_APP_STORE\"},\n        \"relationships\": {\"bundleId\": {\"data\": {\"type\": \"bundleIds\", \"id\": bundle_id}},\n                          \"certificates\": {\"data\": [{\"type\": \"certificates\", \"id\": cert}]}}}}\n    profile_id = request(\"/v1/profiles\", data=payload)[\"data\"][\"id\"]\n    verified = request(f\"/v1/profiles/{profile_id}\")[\"data\"]\n    if not has_entitlement(verified):\n        raise SystemExit(\"New signing profile does not contain the expected ATMA Apple entitlement.\")\nprint(\"ATMA App Store provisioning profile verified with Sign in with Apple and the existing signing certificate.\")\nPY"
         }
       ]
     }
