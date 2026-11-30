@@ -12,7 +12,7 @@
     "contents": "read"
   },
   "concurrency": {
-    "group": "${{ github.ref == 'refs/heads/test/gaga-ios-web-verify' && 'gaga-ios-web-verify' || 'gaga-testflight-6840504761' }}",
+    "group": "${{ github.ref == 'refs/heads/test/gaga-ios-web-verify' && 'gaga-ios-web-verify' || 'gaga-release-6840504761' }}",
     "cancel-in-progress": "${{ github.ref == 'refs/heads/test/gaga-ios-web-verify' }}"
   },
   "jobs": {
@@ -96,7 +96,7 @@
           "run": "bash upload.sh"
         },
         {
-          "name": "Add the Gaga external TestFlight group and verify its public link",
+          "name": "Verify Gaga TestFlight groups and the public link",
           "if": "github.ref == 'refs/heads/test/gaga-standalone-20261129'",
           "env": {
             "APP_STORE_CONNECT_KEY_IDENTIFIER": "${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}",

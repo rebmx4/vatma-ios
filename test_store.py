@@ -49,18 +49,20 @@ class TestFlightGroupsTest(unittest.TestCase):
                 store.ensure_external_group()
         self.assertEqual(read.call_count, 1)
 
-    def test_adds_the_group_once_and_checks_it(self):
+    def test_adds_both_groups_once_and_checks_them(self):
         initial = {"included": []}
-        linked = {"included": [group("public", store.EXTERNAL_GROUP)]}
+        linked = {"included": [group("public", store.EXTERNAL_GROUP), group("team", store.INTERNAL_GROUP, internal=True)]}
         read = Mock(side_effect=[initial, None, linked, linked])
-        desired = {store.EXTERNAL_GROUP: "public"}
+        desired = {store.EXTERNAL_GROUP: "public", store.INTERNAL_GROUP: "team"}
         with patch.object(store, "read", read), patch.object(store.time, "sleep"):
-            store.assign_external_groups("new-build", desired)
-            store.assign_external_groups("new-build", desired)
+            store.assign_groups("new-build", desired)
+            store.assign_groups("new-build", desired)
         posts = [call for call in read.call_args_list if "payload" in call.kwargs]
         self.assertEqual(len(posts), 1)
         self.assertEqual(posts[0].args, ("/v1/builds/new-build/relationships/betaGroups",))
-        self.assertEqual(posts[0].kwargs["payload"], {"data": [{"type": "betaGroups", "id": "public"}]})
+        self.assertEqual(posts[0].kwargs["payload"], {"data": [
+            {"type": "betaGroups", "id": "public"}, {"type": "betaGroups", "id": "team"},
+        ]})
 
     def test_enables_and_checks_the_open_public_link(self):
         original = group("public", store.EXTERNAL_GROUP, publicLinkEnabled=False)

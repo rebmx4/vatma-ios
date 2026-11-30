@@ -63,8 +63,16 @@ def version_parts(value):
 
 def beta_groups():
     return read("/v1/betaGroups", **{
-        "filter[app]": APP_ID, "fields[betaGroups]": "name,isInternalGroup", "limit": 200,
+        "filter[app]": APP_ID, "fields[betaGroups]": "name,isInternalGroup,hasAccessToAllBuilds", "limit": 200,
     })["data"]
+
+
+def internal_group():
+    matches = [group for group in beta_groups() if group["attributes"]["name"] == INTERNAL_GROUP
+               and group["attributes"]["isInternalGroup"]]
+    if len(matches) != 1:
+        raise RuntimeError("The internal TestFlight group for Gaga was not found uniquely")
+    return matches[0]
 
 
 def ensure_external_group():
@@ -109,9 +117,7 @@ def preflight():
     app = read(f"/v1/apps/{APP_ID}", **{"fields[apps]": "bundleId,name,sku"})["data"]["attributes"]
     if (app["bundleId"], app["name"], app["sku"]) != (BUNDLE_ID, DISPLAY_NAME, APP_SKU):
         raise RuntimeError("The App Store Connect record does not match the standalone Gaga app")
-    if not any(item["attributes"]["name"] == INTERNAL_GROUP and item["attributes"]["isInternalGroup"]
-               for item in beta_groups()):
-        raise RuntimeError("The internal TestFlight group for Gaga was not found")
+    internal_group()
     print(f"Verified App Store Connect app {DISPLAY_NAME} ({APP_ID}) for {BUNDLE_ID}", flush=True)
     versions = read(f"/v1/apps/{APP_ID}/appStoreVersions", **{
         "filter[platform]": "IOS", "fields[appStoreVersions]": "versionString,appStoreState", "limit": 50,
@@ -199,7 +205,7 @@ def linked_groups(build_id):
     return {group["id"] for group in result.get("included", []) if group["type"] == "betaGroups"}
 
 
-def assign_external_groups(build_id, groups):
+def assign_groups(build_id, groups):
     targets = set(groups.values())
     requested = False
     last_error = None
@@ -223,15 +229,21 @@ def assign_external_groups(build_id, groups):
 def verify(version, number):
     build_id = wait_for_build(version, number)
     print(f"Verified processed TestFlight build {build_id}", flush=True)
+    team = internal_group()
     group_id = ensure_external_group()
-    assign_external_groups(build_id, {EXTERNAL_GROUP: group_id})
-    print(f"Verified TestFlight group: {EXTERNAL_GROUP} ({group_id})", flush=True)
+    groups = {EXTERNAL_GROUP: group_id}
+    if not team["attributes"].get("hasAccessToAllBuilds", False):
+        groups[INTERNAL_GROUP] = team["id"]
+    assign_groups(build_id, groups)
+    print(f"Verified TestFlight groups: {INTERNAL_GROUP}, {EXTERNAL_GROUP}", flush=True)
 
     beta = read(f"/v1/builds/{build_id}/buildBetaDetail", **{
         "fields[buildBetaDetails]": "internalBuildState,externalBuildState",
     })["data"]["attributes"]
     internal, external = beta["internalBuildState"], beta["externalBuildState"]
     print(f"Internal TestFlight {internal}; external TestFlight {external}", flush=True)
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        print(f"::notice title=Gaga TestFlight status::{version} ({number}) · {INTERNAL_GROUP}: {internal} · {EXTERNAL_GROUP}: {external}", flush=True)
 
     try:
         enabled = enable_public_link(group_id)
@@ -246,6 +258,8 @@ if __name__ == "__main__":
         app_version, build_number = preflight()
         Path(sys.argv[2]).write_text(f"{app_version}\n{build_number}\n", encoding="utf-8")
         print(f"Selected TestFlight {app_version} ({build_number})")
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            print(f"::notice title=Gaga TestFlight build::{app_version} ({build_number})", flush=True)
     elif sys.argv[1] == "enable-hotspot":
         enable_hotspot()
     elif sys.argv[1] == "verify":
