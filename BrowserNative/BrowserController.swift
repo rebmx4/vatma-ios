@@ -23,7 +23,6 @@ final class BrowserController: UIViewController {
     let model: BrowserModel
     let server = LocalUIServer()
     lazy var uiStartup = BrowserUIStartup(browser: self)
-    lazy var websiteLoginVault = WebsiteLoginVault(browser: self)
     let blocker = SiteBlocker()
     let downloads = DownloadService()
     let downloadCard = DownloadCard(material: .systemThickMaterial)

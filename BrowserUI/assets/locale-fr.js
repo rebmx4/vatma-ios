@@ -351,8 +351,6 @@ export default {
  "Замок скрывает ярлыки, но не историю и входы на сайты. При входе только по биометрии ключ нельзя перенести на другое устройство.": "Le verrouillage masque les raccourcis. L’historique et les connexions aux sites sont conservés séparément. Avec un accès uniquement biométrique, la clé reste sur cet appareil.",
  "Если биометрия изменена или код устройства отключён, ключ на этом устройстве станет недоступен.": "Si vous modifiez les données biométriques enregistrées ou désactivez le code de l’appareil, la clé de cet appareil devient indisponible.",
  "Для входа на сайты можно использовать автозаполнение iOS.": "Vous pouvez utiliser le remplissage automatique d’iOS pour vous connecter aux sites web.",
- "Сохранить данные входа": "Enregistrer les identifiants",
- "Открыть пароли": "Ouvrir les mots de passe",
  "Touch ID или код устройства": "Touch ID ou code de l’appareil",
  "Face ID или код устройства": "Face ID ou code de l’appareil",
  "Код устройства": "Code de l’appareil",

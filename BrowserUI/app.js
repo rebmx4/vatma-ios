@@ -1548,8 +1548,7 @@ function renderPanel() {
   else if(panel==='app-icon')renderAppIconPicker();
   else if(panel==='tabs')renderTabs();
   else if(panel==='private-device')renderPrivateDevices();
-  else if(panel==='cookies')renderCookieBrowser($('sheet-content'),{api,onBack:()=>setPanel(null),reportError,t:localization.t,backLabel:'Рабочий стол',
-    openPasswords:document.body.dataset.runtime==='ios'&&!state?.privateBrowsing?()=>api('website-logins/open'):null});
+  else if(panel==='cookies')renderCookieBrowser($('sheet-content'),{api,onBack:()=>setPanel(null),reportError,t:localization.t,backLabel:'Рабочий стол'});
   else if (panel === 'files') {$('sheet-title').textContent='Загрузки';renderFiles();}
   else if (panel === 'wallpaper') renderWallpapers();
   else if (panel === 'add') renderAppForm();
@@ -1803,9 +1802,6 @@ function renderSettings() {
   const cookiesButton=settingButton('Куки и данные сайтов','globe',()=>setPanel('cookies'));cookiesButton.id='open-cookies-settings';card.append(cookiesButton);
   const downloadsButton=settingButton('Загрузки','image',()=>setPanel('files'));downloadsButton.id='open-downloads';card.append(downloadsButton);
   if(document.body.dataset.runtime==='ios'&&state?.mode==='browse'&&/^https?:\/\//i.test(state.url??'')){
-    if(!state.privateBrowsing)card.append(settingButton('Сохранить данные входа','lock',async()=>{
-      try{await api('website-logins/add');}catch(error){reportError(error.message);}
-    }));
     card.append(settingButton(state?.canDownloadPDF?(state.downloadLabels?.downloadPDF||'Скачать PDF'):'Скачать по этому адресу','download',async()=>{
       try{await api('download-current');if(panel==='settings')await setPanel(null);}
       catch(error){reportError(error.message);}

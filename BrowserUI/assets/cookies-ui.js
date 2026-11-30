@@ -10,7 +10,7 @@ const TYPE_NAMES={
   WKWebsiteDataTypeFetchCache:'Кеш сайта',
 };
 
-export async function renderCookieBrowser(root,{api,onBack,reportError,t=value=>value,backLabel='Рабочий стол',openPasswords=null}){
+export async function renderCookieBrowser(root,{api,onBack,reportError,t=value=>value,backLabel='Рабочий стол'}){
   const make=(tag,className,text)=>{
     const node=document.createElement(tag);
     if(className)node.className=className;
@@ -27,12 +27,6 @@ export async function renderCookieBrowser(root,{api,onBack,reportError,t=value=>
   const siteTab=make('button','','Сайты'),cookieTab=make('button','','Cookie');
   siteTab.id='site-data-tab';cookieTab.id='cookie-data-tab';
   tabs.append(siteTab,cookieTab);
-  const passwordTab=openPasswords?make('button','','Пароли'):null;
-  if(passwordTab){
-    passwordTab.id='password-data-tab';
-    tabs.dataset.passwords='true';
-    tabs.append(passwordTab);
-  }
   const controls=make('div','cookie-actions');
   const selectAll=make('button','secondary-button','Выбрать все');selectAll.id='cookies-select-all';
   const removeSelected=make('button','secondary-button','Удалить выбранные');removeSelected.id='cookies-delete-selected';
@@ -43,7 +37,7 @@ export async function renderCookieBrowser(root,{api,onBack,reportError,t=value=>
   search.placeholder=t('Поиск cookie или сайта');search.setAttribute('aria-label',t('Поиск cookie или сайта'));search.id='cookie-search';
   label.append(search);tools.append(label);
   root.append(back,heading,explanation,profile,tabs,controls,list,tools);
-  let cookies=[],records=[],selected=new Set(),busy=false,active='sites',confirmAll=false,confirmTimer,openingPasswords=false;
+  let cookies=[],records=[],selected=new Set(),busy=false,active='sites',confirmAll=false,confirmTimer;
   const current=()=>list.isConnected;
   const filteredCookies=()=>cookies.filter(row=>`${row.domain} ${row.name}`.toLocaleLowerCase().includes(search.value.toLocaleLowerCase()));
   const filteredSites=()=>records.filter(row=>row.name.toLocaleLowerCase().includes(search.value.toLocaleLowerCase()));
@@ -51,7 +45,6 @@ export async function renderCookieBrowser(root,{api,onBack,reportError,t=value=>
   function resetConfirmation(){confirmAll=false;clearTimeout(confirmTimer);updateControls();}
   function updateControls(){
     const cookieMode=active==='cookies';
-    controls.hidden=tools.hidden=active==='passwords';
     selectAll.hidden=removeSelected.hidden=!cookieMode;
     selectAll.disabled=busy||!cookies.length;
     removeSelected.disabled=busy||!selected.size;
@@ -60,7 +53,6 @@ export async function renderCookieBrowser(root,{api,onBack,reportError,t=value=>
     removeAll.textContent=confirmAll?t('Подтвердить удаление'):t(cookieMode?'Удалить все cookie':'Удалить данные всех сайтов');
     siteTab.setAttribute('aria-selected',String(active==='sites'));
     cookieTab.setAttribute('aria-selected',String(cookieMode));
-    passwordTab?.setAttribute('aria-selected',String(active==='passwords'));
   }
   function detailRow(table,name,value){
     const row=make('div','cookie-detail-row'),key=make('span','',name),content=make('code','',String(value));
@@ -96,23 +88,9 @@ export async function renderCookieBrowser(root,{api,onBack,reportError,t=value=>
       card.append(name,types,remove);list.append(card);
     }
   }
-  async function unlockPasswords(){
-    if(!openPasswords||openingPasswords)return;
-    openingPasswords=true;reportError('');render();
-    try{await openPasswords();}
-    catch(error){if(current()&&active==='passwords')reportError(error.message);}
-    finally{openingPasswords=false;if(current()&&active==='passwords')render();}
-  }
-  function renderPasswords(){
-    const card=make('div','site-data-card'),mask=make('div','password-mask');
-    mask.textContent='••••••••';mask.setAttribute('aria-hidden','true');
-    const button=make('button','secondary-button','Открыть пароли');
-    button.disabled=openingPasswords;button.addEventListener('click',unlockPasswords);
-    card.append(mask,button);list.append(card);
-  }
   function render(){
     list.replaceChildren();
-    if(active==='sites')renderSites();else if(active==='cookies')renderCookies();else renderPasswords();
+    if(active==='sites')renderSites();else renderCookies();
     updateControls();
   }
   async function refresh(){
@@ -135,7 +113,6 @@ export async function renderCookieBrowser(root,{api,onBack,reportError,t=value=>
   function switchTab(value){active=value;resetConfirmation();render();}
   siteTab.addEventListener('click',()=>switchTab('sites'));
   cookieTab.addEventListener('click',()=>switchTab('cookies'));
-  passwordTab?.addEventListener('click',()=>{switchTab('passwords');void unlockPasswords();});
   search.addEventListener('input',render);
   selectAll.addEventListener('click',()=>{selected=new Set(filteredCookies().map(row=>row.id));render();});
   removeSelected.addEventListener('click',()=>removeCookies({ids:[...selected]}));
@@ -144,5 +121,5 @@ export async function renderCookieBrowser(root,{api,onBack,reportError,t=value=>
     if(active==='cookies')removeCookies({all:true});else removeSites({all:true});
   });
   updateControls();
-  try{await refresh();}catch(error){if(current()){if(active!=='passwords')list.replaceChildren(make('p','files-empty',error.message));profile.textContent='';}}
+  try{await refresh();}catch(error){if(current()){list.replaceChildren(make('p','files-empty',error.message));profile.textContent='';}}
 }

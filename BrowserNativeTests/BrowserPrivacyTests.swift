@@ -124,40 +124,4 @@ final class BrowserPrivacyTests: XCTestCase {
         XCTAssertEqual(BrowserModel(defaults: defaults).preferences.searchEngine, "google")
     }
 
-    func testWebsiteLoginRetentionAndOptIn() throws {
-        let start = Date(timeIntervalSince1970: 1_800_000_000)
-        var archive = WebsiteLoginArchive()
-        XCTAssertThrowsError(try archive.save(site: "example.org", username: "fixture", password: "sample", now: start))
-        archive.savingEnabled = true
-        XCTAssertThrowsError(try archive.save(site: "https://fixture:sample@example.org", username: "fixture", password: "sample", now: start))
-        try archive.save(site: "https://EXAMPLE.org/path", username: "fixture", password: "sample", now: start)
-        let update = start.addingTimeInterval(86_400)
-        try archive.save(site: "example.org", username: "fixture", password: "replacement", now: update)
-        XCTAssertEqual(archive.entries.map(\.site), ["example.org"])
-        XCTAssertEqual(archive.entries.first?.firstSaved, start)
-        XCTAssertEqual(archive.entries.first?.updated, update)
-        for policy in [WebsiteLoginRetention.threeDays, .fiveDays, .fourteenDays] {
-            var copy = archive
-            copy.retention = policy
-            let expiration = update.addingTimeInterval(TimeInterval(policy.rawValue * 86_400))
-            copy.expire(at: expiration.addingTimeInterval(-1))
-            XCTAssertEqual(copy.entries.count, 1)
-            copy.expire(at: expiration)
-            XCTAssertTrue(copy.entries.isEmpty)
-        }
-        XCTAssertEqual(archive.entries.count, 1)
-    }
-
-    func testWebsiteLoginRPCRejectsIncognitoAndOtherPanels() async throws {
-        let fixture = try BrowserControllerFixture(); defer { fixture.close() }
-        _ = try await fixture.start()
-        let outsideCookies = try await fixture.rpc("website-logins/open")
-        XCTAssertEqual(outsideCookies as? Bool, false)
-        _ = try await fixture.rpc("tabs/new", body: ["privateBrowsing": true])
-        _ = try await fixture.rpc("panel", body: ["panel": "cookies"])
-        let inIncognito = try await fixture.rpc("website-logins/open")
-        XCTAssertEqual(inIncognito as? Bool, false)
-        XCTAssertNil(fixture.controller.presentedViewController)
-    }
-
 }
