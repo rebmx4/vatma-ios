@@ -3,7 +3,7 @@ import time
 import store
 
 
-VERSION, NUMBER = "1.0.0", "4"
+VERSION, NUMBER = "1.0.0", "5"
 SUBMITTED = {
     "WAITING_FOR_BETA_REVIEW", "IN_BETA_REVIEW", "READY_FOR_BETA_TESTING", "IN_BETA_TESTING",
 }
@@ -11,9 +11,11 @@ SUBMITTED = {
 
 def external_state(build_id):
     result = store.read(f"/v1/builds/{build_id}/buildBetaDetail", **{
-        "fields[buildBetaDetails]": "externalBuildState",
+        "fields[buildBetaDetails]": "internalBuildState,externalBuildState",
     })
-    return result["data"]["attributes"]["externalBuildState"]
+    details = result["data"]["attributes"]
+    print(f"Internal TestFlight {details['internalBuildState']}; external TestFlight {details['externalBuildState']}", flush=True)
+    return details["externalBuildState"]
 
 
 def ensure_public_build(group_id, build_id):
@@ -47,6 +49,7 @@ def submit():
     link = group.get("publicLink")
     if not group.get("publicLinkEnabled") or link != "https://testflight.apple.com/join/XmvksERp":
         raise RuntimeError("App Store Connect did not confirm the existing public link")
+    external_state(build_id)
     ensure_public_build(group_id, build_id)
     print(f"::notice title=Gaga public TestFlight link::{link}", flush=True)
 

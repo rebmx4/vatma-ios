@@ -1,11 +1,11 @@
-name: Submit Gaga 1.0.0 (4) to TestFlight beta review
+name: Submit Gaga 1.0.0 (5) to TestFlight beta review
 on:
   push:
-    branches: [ops/gaga-beta-review-4]
+    branches: [ops/gaga-beta-review-5]
 permissions:
   contents: read
 concurrency:
-  group: gaga-beta-review-build-4
+  group: gaga-beta-review-build-5
   cancel-in-progress: false
 jobs:
   review:
@@ -21,7 +21,7 @@ jobs:
           python-version: '3.12'
       - name: Install the App Store Connect client dependencies
         run: python -m pip install --disable-pip-version-check 'PyJWT[crypto]==2.10.1'
-      - name: Confirm public access settings and submit build 4
+      - name: Confirm public access settings and submit build 5
         env:
           APP_STORE_CONNECT_KEY_IDENTIFIER: ${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
