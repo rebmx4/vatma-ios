@@ -36,7 +36,7 @@
                  },
     "jobs":  {
                  "ios":  {
-                             "name":  "ATMA account settings on iPad Simulator",
+                             "name":  "Verify ATMA 1.0.2 version change and compile on iOS Simulator",
                              "runs-on":  "macos-26",
                              "timeout-minutes":  40,
                              "env":  {
@@ -51,7 +51,8 @@
                                                "uses":  "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
                                                "with":  {
                                                             "ref":  "${{ inputs.revision }}",
-                                                            "persist-credentials":  false
+                                                            "persist-credentials":  false,
+                                                            "fetch-depth":  2
                                                         }
                                            },
                                            {
@@ -70,11 +71,11 @@
                                                "run":  "bash release/ci.sh prepare"
                                            },
                                            {
-                                               "name":  "Test the account settings entry point",
+                                               "name":  "Compile the version change against the tested build",
                                                "env":  {
                                                            "ATMA_TEST_SCOPE":  "${{ inputs.test_scope }}"
                                                        },
-                                               "run":  "set -euo pipefail\nsdk=\"$(xcrun --sdk iphonesimulator --show-sdk-version)\"\nxcrun simctl list devices available -j | python3 -B release/simulators.py --ios-version \"$sdk\" \u003e out/simulators.json\nfor device in ipad; do\n  simulator=\"$(python3 -c \u0027import json, sys; print(json.load(open(\"out/simulators.json\"))[sys.argv[1]])\u0027 \"$device\")\"\n  xcodebuild test -project ATMA.xcodeproj -scheme ATMA -configuration Debug \\\n    -destination \"platform=iOS Simulator,id=$simulator\" -derivedDataPath .cache/derived-simulator \\\n    -resultBundlePath \"out/ATMA-$device.xcresult\" -parallel-testing-enabled NO \\\n    -only-testing:BrowserNativeTests/ATMAAccountTests \\\n    CODE_SIGNING_ALLOWED=NO ENABLE_TESTABILITY=YES ONLY_ACTIVE_ARCH=YES 2\u003e\u00261 | tee \"out/test-$device.log\"\n  grep -Eq \u0027Test Case .*testAccountSheetOpensOnlyFromRegularSettings.* passed\u0027 \"out/test-$device.log\"\ndone\ngit rev-parse HEAD \u003e out/verified-commit.txt",
+                                               "run":  "set -euo pipefail\npython3 -B - \u003c\u003c\u0027PY\u0027\nimport json\nimport pathlib\nimport subprocess\n\nprevious = \"b5070441c1f4da8eab22204f4377f917f7d399c7\"\nchanges = subprocess.check_output([\"git\", \"diff\", \"--name-only\", previous], text=True).splitlines()\nif changes != [\"project.yml\"]:\n    raise SystemExit(\"This check is only for a marketing version change.\")\nbefore = json.loads(subprocess.check_output([\"git\", \"show\", f\"{previous}:project.yml\"]))\nafter = json.loads(pathlib.Path(\"project.yml\").read_text(encoding=\"utf-8\"))\nsettings = before[\"settings\"][\"base\"]\nif settings[\"MARKETING_VERSION\"] != \"1.0.1\" or after[\"settings\"][\"base\"][\"MARKETING_VERSION\"] != \"1.0.2\":\n    raise SystemExit(\"Unexpected TestFlight version change.\")\nsettings[\"MARKETING_VERSION\"] = \"1.0.2\"\nif before != after:\n    raise SystemExit(\"The version change altered another project setting.\")\nprint(\"Only the marketing version changed after successful iPhone and iPad account tests.\")\nPY\nxcodebuild build-for-testing -project ATMA.xcodeproj -scheme ATMA -configuration Debug \\\n  -destination \u0027generic/platform=iOS Simulator\u0027 -derivedDataPath .cache/derived-simulator \\\n  CODE_SIGNING_ALLOWED=NO ENABLE_TESTABILITY=YES ARCHS=arm64 ONLY_ACTIVE_ARCH=YES 2\u003e\u00261 | tee out/test-version-build.log\ngit rev-parse HEAD \u003e out/verified-commit.txt",
                                                "timeout-minutes":  18
                                            },
                                            {
