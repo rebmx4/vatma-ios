@@ -82,15 +82,15 @@ final class GagarkaMetaCamera: ObservableObject {
             status = "Подключаюсь к Ray-Ban"
             nextSession.statePublisher.listen { [weak self] state in
                 Task { @MainActor in
-                    guard let self, operationID == id else { return }
-                    if state == .started { startCamera(operation: id) }
-                    if state == .stopped { stop(message: "Сессия очков завершилась") }
+                    guard let self, self.operationID == id else { return }
+                    if state == .started { self.startCamera(operation: id) }
+                    if state == .stopped { self.stop(message: "Сессия очков завершилась") }
                 }
             }.store(in: sessionListeners)
             nextSession.errorPublisher.listen { [weak self] error in
                 Task { @MainActor in
-                    guard let self, operationID == id else { return }
-                    stop(message: error.localizedDescription)
+                    guard let self, self.operationID == id else { return }
+                    self.stop(message: error.localizedDescription)
                 }
             }.store(in: sessionListeners)
             try nextSession.start()
@@ -112,22 +112,22 @@ final class GagarkaMetaCamera: ObservableObject {
             nextCamera.stream.videoFramePublisher.listen { [weak self] frame in
                 guard let image = frame.makeUIImage() else { return }
                 Task { @MainActor in
-                    guard let self, operationID == id else { return }
-                    if preview == nil { status = "Камера Ray-Ban передаёт видео" }
-                    preview = image
+                    guard let self, self.operationID == id else { return }
+                    if self.preview == nil { self.status = "Камера Ray-Ban передаёт видео" }
+                    self.preview = image
                 }
             }.store(in: streamListeners)
             nextCamera.stream.errorPublisher.listen { [weak self] error in
                 Task { @MainActor in
-                    guard let self, operationID == id else { return }
-                    stop(message: error.localizedDescription)
+                    guard let self, self.operationID == id else { return }
+                    self.stop(message: error.localizedDescription)
                 }
             }.store(in: streamListeners)
             nextCamera.stream.statePublisher.listen { [weak self] state in
                 guard state == .stopped else { return }
                 Task { @MainActor in
-                    guard let self, operationID == id else { return }
-                    stop(message: "Поток с камеры очков завершился")
+                    guard let self, self.operationID == id else { return }
+                    self.stop(message: "Поток с камеры очков завершился")
                 }
             }.store(in: streamListeners)
             nextCamera.stream.start()
