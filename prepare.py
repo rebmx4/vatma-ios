@@ -249,8 +249,6 @@ def prepare(source_bytes, icon, output, *, meta_dat=False, leo_journal=False):
     if leo_journal:
         plist["UIBackgroundModes"] = list(dict.fromkeys(plist.get("UIBackgroundModes", []) + ["audio"]))
         plist["NSMicrophoneUsageDescription"] = "Дневник Ле распознаёт твою речь через Bluetooth-микрофон Ray-Ban."
-        security = plist.setdefault("NSAppTransportSecurity", {})
-        security.setdefault("NSExceptionDomains", {})["100.64.0.0/10"] = {"NSExceptionAllowsInsecureHTTPLoads": True}
     plist_path.write_bytes(plistlib.dumps(plist))
 
     project_file = output / project_path

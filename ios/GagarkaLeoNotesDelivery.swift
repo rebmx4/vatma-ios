@@ -1,13 +1,15 @@
+import CryptoKit
 import Foundation
 import Security
 
 struct GagarkaLeoReceiver: Codable, Sendable {
     let host: String
     let token: String
+    let certificate: String
 
     init?(pairing: String) {
         let parts = pairing.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: ":", omittingEmptySubsequences: false)
-        guard parts.count == 4, parts[0] == "leo", parts[1] == "v1",
+        guard parts.count == 5, parts[0] == "leo", parts[1] == "v2",
               parts[3].utf8.count == 43,
               parts[3].utf8.allSatisfy({
                   (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95
@@ -18,6 +20,11 @@ struct GagarkaLeoReceiver: Codable, Sendable {
               bytes.map({ String($0) }).joined(separator: ".") == parts[2] else { return nil }
         host = String(parts[2])
         token = String(parts[3])
+        let digest = parts[4].lowercased()
+        guard digest.utf8.count == 64, digest.utf8.allSatisfy({
+            (48...57).contains($0) || (97...102).contains($0)
+        }) else { return nil }
+        certificate = digest
     }
 
     private static var key: [String: Any] {
@@ -31,7 +38,7 @@ struct GagarkaLeoReceiver: Codable, Sendable {
         var value: CFTypeRef?
         guard SecItemCopyMatching(query as CFDictionary, &value) == errSecSuccess, let data = value as? Data,
               let decoded = try? JSONDecoder().decode(Self.self, from: data) else { return nil }
-        return Self(pairing: "leo:v1:\(decoded.host):\(decoded.token)")
+        return Self(pairing: "leo:v2:\(decoded.host):\(decoded.token):\(decoded.certificate)")
     }
 
     func save() throws {
@@ -52,7 +59,7 @@ struct GagarkaLeoReceiver: Codable, Sendable {
 
     func request() throws -> URLRequest {
         var parts = URLComponents()
-        parts.scheme = "http"
+        parts.scheme = "https"
         parts.host = host
         parts.port = 18765
         parts.path = "/v1/transcripts"
@@ -65,7 +72,32 @@ struct GagarkaLeoReceiver: Codable, Sendable {
 
 enum GagarkaLeoDeliveryError: Error { case storage, receiver, rejected }
 
-private final class GagarkaLeoNoRedirect: NSObject, URLSessionTaskDelegate {
+private final class GagarkaLeoReceiverTrust: NSObject, URLSessionTaskDelegate, Sendable {
+    private let receiver: GagarkaLeoReceiver
+
+    init(_ receiver: GagarkaLeoReceiver) { self.receiver = receiver }
+
+    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        let source = challenge.protectionSpace
+        guard source.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+              source.host == receiver.host, let trust = source.serverTrust,
+              let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate], let leaf = chain.first else {
+            completionHandler(.cancelAuthenticationChallenge, nil)
+            return
+        }
+        let fingerprint = SHA256.hash(data: SecCertificateCopyData(leaf) as Data)
+            .map { String(format: "%02x", $0) }.joined()
+        guard fingerprint == receiver.certificate,
+              SecTrustSetAnchorCertificates(trust, [leaf] as CFArray) == errSecSuccess,
+              SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess,
+              SecTrustEvaluateWithError(trust, nil) else {
+            completionHandler(.cancelAuthenticationChallenge, nil)
+            return
+        }
+        completionHandler(.useCredential, URLCredential(trust: trust))
+    }
+
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         completionHandler(nil)
@@ -81,18 +113,24 @@ actor GagarkaLeoNotesDelivery {
         let text: String
     }
 
-    private let http: URLSession
+    private var http: URLSession?
     private let encoder: JSONEncoder
     private var uploading = false
-    private var receiver = GagarkaLeoReceiver.stored()
+    private var receiver: GagarkaLeoReceiver?
 
     init() {
+        let saved = GagarkaLeoReceiver.stored()
+        receiver = saved
+        http = saved.map(Self.session)
+        encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+    }
+
+    private static func session(_ receiver: GagarkaLeoReceiver) -> URLSession {
         let settings = URLSessionConfiguration.ephemeral
         settings.httpShouldSetCookies = false
         settings.urlCredentialStorage = nil
-        http = URLSession(configuration: settings, delegate: GagarkaLeoNoRedirect(), delegateQueue: nil)
-        encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
+        return URLSession(configuration: settings, delegate: GagarkaLeoReceiverTrust(receiver), delegateQueue: nil)
     }
 
     private func queue() throws -> URL {
@@ -108,10 +146,18 @@ actor GagarkaLeoNotesDelivery {
     }
 
     func configure(_ receiver: GagarkaLeoReceiver) async throws {
-        let (_, response) = try await http.data(for: receiver.request())
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw GagarkaLeoDeliveryError.rejected }
-        try receiver.save()
-        self.receiver = receiver
+        let probe = Self.session(receiver)
+        do {
+            let (_, response) = try await probe.data(for: receiver.request())
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw GagarkaLeoDeliveryError.rejected }
+            try receiver.save()
+            http?.finishTasksAndInvalidate()
+            self.receiver = receiver
+            http = probe
+        } catch {
+            probe.invalidateAndCancel()
+            throw error
+        }
     }
 
     func enqueue(text: String, at time: Date) throws {
@@ -131,7 +177,7 @@ actor GagarkaLeoNotesDelivery {
 
     @discardableResult
     func flush() async -> Bool {
-        guard let receiver, !uploading else { return false }
+        guard let receiver, let http, !uploading else { return false }
         uploading = true
         defer { uploading = false }
         do {
