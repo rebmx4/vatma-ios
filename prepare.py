@@ -20,6 +20,9 @@ APP_ICON = PACKAGING_DIR / "ios" / "AppIcon.png"
 GAGARKA_SOURCES = ("GagarkaConnection.swift", "GagarkaHome.swift", "GagarkaDesign.swift", "GagarkaDashboard.swift",
                    "XiaomiWearProtocol.swift", "XiaomiGlassesSession.swift", "XiaomiKeyScanner.swift")
 GAGARKA_DASHBOARD = "GagarkaDashboard.html"
+META_CAMERA_SOURCE = "GagarkaMetaCamera.swift"
+META_PACKAGE_URL = "https://github.com/meta/meta-wearables-dat-ios"
+META_PACKAGE_VERSION = "1.1.0"
 
 
 def verified_bytes(path, url, expected_hash):
@@ -98,7 +101,66 @@ def add_project_files(project, files, start):
     return project
 
 
-def prepare(source_bytes, icon, output):
+def configure_meta_project(project):
+    package_id = "FA0000000000000000000001"
+    package = (
+        "/* Begin XCRemoteSwiftPackageReference section */\n"
+        f"\t\t{package_id} = {{isa = XCRemoteSwiftPackageReference; repositoryURL = \"{META_PACKAGE_URL}\"; "
+        f"requirement = {{kind = exactVersion; version = {META_PACKAGE_VERSION}; }}; }};\n"
+        "/* End XCRemoteSwiftPackageReference section */\n"
+    )
+    products = []
+    framework_entries = []
+    target_entries = []
+    for index, name in enumerate(("MWDATCore", "MWDATCamera"), start=2):
+        product_id = f"FA00000000000000000000{index:02X}"
+        build_id = f"FA00000000000000000000{index + 2:02X}"
+        products.append(f"\t\t{product_id} = {{isa = XCSwiftPackageProductDependency; package = {package_id}; productName = {name}; }};\n")
+        target_entries.append(f"\t\t\t\t{product_id},\n")
+        framework_entries.append(f"\t\t\t\t{build_id},\n")
+        anchor = "/* End PBXBuildFile section */"
+        project = replace(project, anchor, f"\t\t{build_id} = {{isa = PBXBuildFile; productRef = {product_id}; }};\n{anchor}")
+    sections = package + "/* Begin XCSwiftPackageProductDependency section */\n" + "".join(products)
+    sections += "/* End XCSwiftPackageProductDependency section */\n"
+    project = replace(project, "/* Begin XCBuildConfiguration section */", sections + "\n/* Begin XCBuildConfiguration section */")
+    project = replace(project, "\t\t\ttargets = (\n", f"\t\t\tpackageReferences = ({package_id},);\n\t\t\ttargets = (\n")
+    project = replace(project, "\t\t\tbuildRules = (\n",
+                      "\t\t\tpackageProductDependencies = (\n" + "".join(target_entries) + "\t\t\t);\n\t\t\tbuildRules = (\n")
+    start = project.index("/* Begin PBXFrameworksBuildPhase section */")
+    end = project.index("/* End PBXFrameworksBuildPhase section */")
+    phase = replace(project[start:end], "\t\t\tfiles = (\n", "\t\t\tfiles = (\n" + "".join(framework_entries))
+    return project[:start] + phase + project[end:]
+
+
+def configure_meta_app(plist, resources):
+    scheme = "gaga-meta-dat"
+    plist.setdefault("CFBundleURLTypes", []).append({
+        "CFBundleURLName": f"{BUNDLE_ID}.MetaWearables", "CFBundleURLSchemes": [scheme],
+    })
+    plist["MWDAT"] = dict(AppLinkURLScheme=f"{scheme}://", MetaAppID="0", ClientToken="", TeamID=TEAM_ID)
+    plist["UIBackgroundModes"] = list(dict.fromkeys(plist.get("UIBackgroundModes", []) + [
+        "processing", "bluetooth-central", "bluetooth-peripheral",
+    ]))
+    plist["NSBonjourServices"] = list(dict.fromkeys(plist.get("NSBonjourServices", []) + ["_bonjour._tcp"]))
+    plist["NSLocalNetworkUsageDescription"] = "Гага подключается к очкам по локальной сети для передачи видео."
+    entitlements_file = resources / "BFA7Bridge.entitlements"
+    entitlements = plistlib.loads(entitlements_file.read_bytes())
+    entitlements["com.apple.developer.networking.wifi-info"] = True
+    entitlements_file.write_bytes(plistlib.dumps(entitlements))
+
+    app_file = resources / "BFA7BridgeApp.swift"
+    app = app_file.read_text(encoding="utf-8")
+    app = replace(app, ".onOpenURL { diagnostics.handlePairingLink($0) }", """.onOpenURL { url in
+                    if url.scheme == "gaga-meta-dat" {
+                        Task { await GagarkaMetaCamera.shared.handleCallback(url) }
+                    } else {
+                        diagnostics.handlePairingLink(url)
+                    }
+                }""")
+    app_file.write_text(app, encoding="utf-8", newline="\n")
+
+
+def prepare(source_bytes, icon, output, *, meta_dat=False):
     import io
 
     prefix = f"BFA7Bridge-{SOURCE_REVISION}/"
@@ -170,14 +232,19 @@ def prepare(source_bytes, icon, output):
         if key.endswith("UsageDescription") and isinstance(plist[key], str):
             plist[key] = plist[key].replace("BFA7 Bridge", DISPLAY_NAME)
     plist["NSCameraUsageDescription"] = "Гага использует камеру для сканирования QR-кода с ключом очков и работы с изображениями."
+    if meta_dat:
+        configure_meta_app(plist, resources)
     plist_path.write_bytes(plistlib.dumps(plist))
 
     project_file = output / project_path
-    sources = [(name, "sourcecode.swift", "Sources") for name in GAGARKA_SOURCES]
+    source_names = GAGARKA_SOURCES + ((META_CAMERA_SOURCE,) if meta_dat else ())
+    sources = [(name, "sourcecode.swift", "Sources") for name in source_names]
     files = sources + [(GAGARKA_DASHBOARD, "text.html", "Resources")]
     project = add_project_files(project_file.read_text(encoding="utf-8"), files, start=2)
+    if meta_dat:
+        project = configure_meta_project(project)
     project_file.write_text(project, encoding="utf-8", newline="\n")
-    for name in (*GAGARKA_SOURCES, GAGARKA_DASHBOARD):
+    for name in (*source_names, GAGARKA_DASHBOARD):
         (resources / name).write_bytes((PACKAGING_DIR / "ios" / name).read_bytes())
 
     # This file is already in the upstream Xcode target.
@@ -190,10 +257,12 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--source", type=Path)
     parser.add_argument("--icon", type=Path, default=APP_ICON)
+    parser.add_argument("--meta-dat", action="store_true", help="Include the Ray-Ban Meta developer test screen")
     args = parser.parse_args()
     prepare(
         verified_bytes(args.source, SOURCE_URL, SOURCE_SHA256),
         read_app_icon(args.icon),
         args.output,
+        meta_dat=args.meta_dat,
     )
     print(f"Prepared {DISPLAY_NAME} for {BUNDLE_ID} from {SOURCE_REVISION}")

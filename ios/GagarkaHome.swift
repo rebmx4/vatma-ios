@@ -15,6 +15,9 @@ struct GagarkaHome: View {
     @State private var showsXiaomiKey = false
     @State private var scansXiaomiKey = false
     @State private var xiaomiImportMessage: String?
+    #if canImport(MWDATCore) && canImport(MWDATCamera)
+    @State private var showsMetaCamera = false
+    #endif
 
     let showBluetoothDetails: () -> Void
 
@@ -31,6 +34,17 @@ struct GagarkaHome: View {
                 connection
             }
             .buttonStyle(.bordered)
+
+            #if canImport(MWDATCore) && canImport(MWDATCamera)
+            GagarkaPanel {
+                Button {
+                    showsMetaCamera = true
+                } label: {
+                    GagarkaRow(title: "Камера Ray-Ban Meta", symbol: "video")
+                }
+            }
+            .buttonStyle(.plain)
+            #endif
 
             GagarkaPanel {
                 Label("Микрофон", systemImage: "mic")
@@ -55,6 +69,9 @@ struct GagarkaHome: View {
             }
             .buttonStyle(.plain)
         }
+        #if canImport(MWDATCore) && canImport(MWDATCamera)
+        .sheet(isPresented: $showsMetaCamera) { GagarkaMetaCameraView() }
+        #endif
         .sheet(isPresented: $scansXiaomiKey) {
             XiaomiKeyScanner { key in
                 importXiaomiKey(key)

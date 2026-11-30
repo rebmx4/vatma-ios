@@ -40,10 +40,10 @@
           "run": "python3 -B prepare.py \"$RUNNER_TEMP/BFA7Bridge\"\nxcodebuild -version\napp=\"$RUNNER_TEMP/BFA7Bridge/BFA7Bridge\"\nplutil -lint \"$app/Info.plist\" \"$app/BFA7Bridge.entitlements\" \"$app/PrivacyInfo.xcprivacy\"\nxcodebuild -list -project \"$RUNNER_TEMP/BFA7Bridge/BFA7Bridge.xcodeproj\""
         },
         {
-          "name": "Compile the iOS dashboard for Simulator",
+          "name": "Compile the Ray-Ban Meta development app for Simulator",
           "if": "github.ref == 'refs/heads/test/gaga-ios-web-verify'",
-          "timeout-minutes": 6,
-          "run": "xcodebuild -quiet build -project \"$RUNNER_TEMP/BFA7Bridge/BFA7Bridge.xcodeproj\" -scheme BFA7Bridge -configuration Debug -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO"
+          "timeout-minutes": 12,
+          "run": "set -euo pipefail\napp=\"$RUNNER_TEMP/GagaMeta\"\npython3 -B prepare.py \"$app\" --meta-dat\nplutil -lint \"$app/BFA7Bridge/Info.plist\" \"$app/BFA7Bridge/BFA7Bridge.entitlements\"\nxcodebuild -quiet build -project \"$app/BFA7Bridge.xcodeproj\" -scheme BFA7Bridge -configuration Debug -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO"
         },
         {
           "name": "Test glasses discovery, platform encryption and diagnostics",
