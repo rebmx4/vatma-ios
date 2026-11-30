@@ -155,7 +155,9 @@ private struct ATMAAccountView: View {
             googleConnected = true
         } catch {
             let nsError = error as NSError
-            if nsError.domain != kGIDSignInErrorDomain || nsError.code != GIDSignInErrorCode.canceled.rawValue {
+            // The SDK defines kGIDSignInErrorCodeCanceled as -5.
+            let canceled = nsError.domain == kGIDSignInErrorDomain && nsError.code == -5
+            if !canceled {
                 showsError = true
             }
         }
