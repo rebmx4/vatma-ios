@@ -5,6 +5,10 @@ struct XiaomiGlassesSessionTests {
     static func main() {
         precondition(XiaomiGlassesSession.parseKey("0000000000000000000000000000000f")?.last == 15)
         precondition(XiaomiGlassesSession.parseKey("0000000000000000000000000000000x") == nil)
+        let transferKey = "0123456789AbCdEf0123456789AbCdEf"
+        precondition(XiaomiGlassesSession.importedKey(" gaga-key:v1:\(transferKey)\n") == transferKey)
+        precondition(XiaomiGlassesSession.parseKey("gaga-key:v1:\(transferKey)") == XiaomiGlassesSession.parseKey(transferKey))
+        precondition(XiaomiGlassesSession.importedKey("https://example.com/\(transferKey)") == nil)
         let key = Data(repeating: 0x34, count: 16)
         var session = XiaomiGlassesSession()
         precondition(session.start(key: key) != nil)
@@ -24,6 +28,13 @@ struct XiaomiGlassesSessionTests {
         var account = PBWriter()
         account.message(31, verify)
         let verifyReply = authReply(subtype: 26, account: account)
+
+        var unbound = session
+        var unboundAccount = PBWriter()
+        unboundAccount.varint(3, 4)
+        _ = unbound.receive(authReply(subtype: 26, account: unboundAccount))
+        precondition(unbound.state == .failed(.bindingRequired))
+        precondition(unbound.failureCode == 4)
 
         var badSession = session
         var badVerify = PBWriter()

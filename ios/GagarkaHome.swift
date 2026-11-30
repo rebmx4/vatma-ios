@@ -1,14 +1,20 @@
+import AVFoundation
 import CoreBluetooth
 import SwiftUI
 import UIKit
+import VisionKit
 
 struct GagarkaHome: View {
     @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject private var glasses: GlassesTransport
     @EnvironmentObject private var voice: VoiceIO
     @EnvironmentObject private var diagnostics: BFA7Diagnostics
     @State private var hasSearched = false
     @State private var xiaomiKey = ""
+    @State private var showsXiaomiKey = false
+    @State private var scansXiaomiKey = false
+    @State private var xiaomiImportMessage: String?
 
     let showBluetoothDetails: () -> Void
 
@@ -48,6 +54,27 @@ struct GagarkaHome: View {
                 }
             }
             .buttonStyle(.plain)
+        }
+        .sheet(isPresented: $scansXiaomiKey) {
+            XiaomiKeyScanner { key in
+                importXiaomiKey(key)
+                scansXiaomiKey = false
+            } unavailable: {
+                scansXiaomiKey = false
+                xiaomiImportMessage = "Камера недоступна. Можно вставить ключ из буфера обмена."
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { showsXiaomiKey = false }
+        }
+        .onChange(of: glasses.xiaomiLink) { _, state in
+            if state == .ready { clearXiaomiInput() }
+        }
+        .onChange(of: glasses.linkState) { _, state in
+            if state != .connected {
+                clearXiaomiInput()
+                scansXiaomiKey = false
+            }
         }
     }
 
@@ -128,6 +155,11 @@ struct GagarkaHome: View {
             Text(glasses.xiaomiLink.title)
                 .foregroundStyle(glasses.xiaomiLink == .ready ? Color.green : Color.secondary)
                 .accessibilityIdentifier("xiaomiSessionStatus")
+            if let code = glasses.xiaomiFailureCode {
+                Text("Код ответа очков \(code)")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
             if let battery = glasses.xiaomiBattery {
                 Label("Заряд очков \(battery)%", systemImage: "battery.75percent")
             } else if glasses.xiaomiLink == .ready {
@@ -139,18 +171,77 @@ struct GagarkaHome: View {
                     .font(.footnote)
             }
             if glasses.xiaomiLink != .ready {
-                SecureField("Ключ очков", text: $xiaomiKey)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .disabled(glasses.xiaomiLink.busy)
+                xiaomiKeyControls
                 Button(xiaomiKey.isEmpty && glasses.xiaomiHasSavedKey
                        ? "Подключиться сохранённым ключом" : "Открыть сессию управления") {
                     glasses.connectXiaomi(with: xiaomiKey)
-                    if glasses.xiaomiLink.busy { xiaomiKey = "" }
+                    showsXiaomiKey = false
                 }
                 .disabled(glasses.xiaomiLink.busy || (xiaomiKey.isEmpty && !glasses.xiaomiHasSavedKey))
             }
         }
+    }
+
+    @ViewBuilder private var xiaomiKeyControls: some View {
+        HStack {
+            Group {
+                if showsXiaomiKey {
+                    TextField("Ключ очков", text: $xiaomiKey)
+                } else {
+                    SecureField("Ключ очков", text: $xiaomiKey)
+                }
+            }
+            .font(.system(.body, design: .monospaced))
+            .keyboardType(.asciiCapable)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .privacySensitive()
+            Button(showsXiaomiKey ? "Скрыть" : "Показать") { showsXiaomiKey.toggle() }
+        }
+        .disabled(glasses.xiaomiLink.busy)
+
+        HStack {
+            PasteButton(payloadType: String.self) { values in
+                guard let value = values.first else { return }
+                importXiaomiKey(value)
+            }
+            .labelStyle(.titleOnly)
+            if DataScannerViewController.isSupported {
+                Button("Сканировать QR", systemImage: "qrcode.viewfinder") {
+                    showsXiaomiKey = false
+                    Task { @MainActor in
+                        let allowed = await AVCaptureDevice.requestAccess(for: .video)
+                        guard glasses.xiaomiChannelReady, !glasses.xiaomiLink.busy else { return }
+                        if allowed {
+                            scansXiaomiKey = true
+                        } else {
+                            xiaomiImportMessage = "Разреши камеру в настройках iPhone или вставь ключ из буфера обмена."
+                        }
+                    }
+                }
+            }
+        }
+        .disabled(glasses.xiaomiLink.busy)
+        if let xiaomiImportMessage {
+            Text(xiaomiImportMessage)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func importXiaomiKey(_ input: String) {
+        guard let key = XiaomiGlassesSession.importedKey(input) else {
+            xiaomiImportMessage = "Нужен ключ очков из 32 шестнадцатеричных символов."
+            return
+        }
+        xiaomiKey = key
+        xiaomiImportMessage = "Ключ загружен. Очки проверят его при открытии сессии."
+    }
+
+    private func clearXiaomiInput() {
+        xiaomiKey = ""
+        showsXiaomiKey = false
+        xiaomiImportMessage = nil
     }
 
     @ViewBuilder private var microphone: some View {
