@@ -1790,6 +1790,14 @@ function renderSettings() {
     card.append(translation);
   }
   const appearanceButton=settingButton('Оформление','image',()=>setPanel('appearance'));appearanceButton.id='open-appearance';card.append(appearanceButton);
+  if(document.body.dataset.runtime==='ios'&&!state?.privateDesktop&&!state?.privateBrowsing){
+    const account=settingButton('Аккаунт ATMA','lock',async()=>{
+      try{await api('atma-account/open',{language:localization.language});}
+      catch(error){reportError(error.message);}
+    });
+    account.id='open-atma-account';
+    card.append(account);
+  }
   const incognitoButton=settingButton('Открыть Инкогнито','incognito',newIncognitoTab);incognitoButton.id='open-incognito';card.append(incognitoButton);
   if(state?.privateBrowsing){const deviceButton=settingButton('Устройство инкогнито','phone',()=>setPanel('private-device'));deviceButton.id='open-private-device';card.append(deviceButton);}
   const cookiesButton=settingButton('Куки и данные сайтов','globe',()=>setPanel('cookies'));cookiesButton.id='open-cookies-settings';card.append(cookiesButton);

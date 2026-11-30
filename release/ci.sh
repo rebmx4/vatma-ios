@@ -113,6 +113,7 @@ case "${1:?Expected gate, prepare, smoke or archive}" in
     fi
     test -d ATMA.xcodeproj
     python3 -B release/validate.py --report out/prearchive-validation.json
+    PYTHONPATH=release python3 -B -c 'import plistlib, validate; validate.validate_google_sign_in(plistlib.load(open("BrowserResources/Info.plist", "rb")), required=True)'
     mkdir -p .cache/signing .cache/export
     cleanup_signing() { rm -f "$task_root/.cache/signing/distribution-key.pem"; }
     trap cleanup_signing EXIT

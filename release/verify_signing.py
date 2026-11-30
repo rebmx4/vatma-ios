@@ -15,6 +15,8 @@ def verify(data):
                 "com.apple.developer.networking.networkextension", "com.apple.developer.associated-domains"):
         if key in info:
             raise ValueError("Unexpected legacy signed entitlement")
+    if info.get("com.apple.developer.applesignin") != ["Default"]:
+        raise ValueError("Sign in with Apple is missing from the signed app")
     if info.get("get-task-allow") is True:
         raise ValueError("Distribution archive must not permit debugging")
     groups = info.get("keychain-access-groups", [])

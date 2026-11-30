@@ -20,6 +20,12 @@
       "ENABLE_USER_SCRIPT_SANDBOXING": "YES"
     }
   },
+  "packages": {
+    "GoogleSignIn": {
+      "url": "https://github.com/google/GoogleSignIn-iOS.git",
+      "exactVersion": "10.1.0"
+    }
+  },
   "targets": {
     "ATMA": {
       "type": "application",
@@ -47,9 +53,20 @@
           ]
         }
       ],
+      "dependencies": [
+        {
+          "package": "GoogleSignIn",
+          "product": "GoogleSignIn"
+        },
+        {
+          "package": "GoogleSignIn",
+          "product": "GoogleSignInSwift"
+        }
+      ],
       "settings": {
         "base": {
           "PRODUCT_BUNDLE_IDENTIFIER": "ru.atma.browser",
+          "CODE_SIGN_ENTITLEMENTS": "release/ATMA.entitlements",
           "PRODUCT_NAME": "ATMA",
           "INFOPLIST_FILE": "BrowserResources/Info.plist",
           "GENERATE_INFOPLIST_FILE": "NO",
@@ -107,7 +124,13 @@
   "schemes": {
     "ATMA": {
       "build": {
-        "targets": {
+        "packages": {
+    "GoogleSignIn": {
+      "url": "https://github.com/google/GoogleSignIn-iOS.git",
+      "exactVersion": "10.1.0"
+    }
+  },
+  "targets": {
           "ATMA": "all"
         }
       },

@@ -27,6 +27,8 @@ def packaged_info():
             "CFBundleExecutable": "ATMA", "CFBundleShortVersionString": verify_ipa.MARKETING_VERSION, "CFBundleVersion": "7",
             "MinimumOSVersion": "17.0", "UIDeviceFamily": [1, 2],
             "UIBackgroundModes": ["audio"],
+            "GIDClientID": "1234-example.apps.googleusercontent.com",
+            "CFBundleURLTypes": [{"CFBundleURLSchemes": ["com.googleusercontent.apps.1234-example"]}],
             "UIFileSharingEnabled": True, "LSSupportsOpeningDocumentsInPlace": True,
             "NSPhotoLibraryAddUsageDescription": "ATMA asks to add the selected image to Photos.",
             "CFBundleIcons": icons, "CFBundleIcons~ipad": copy.deepcopy(icons),
@@ -147,6 +149,7 @@ class PackageTests(unittest.TestCase):
 
     def test_signing_rejects_shared_groups_push_debug_or_wrong_team(self):
         clean = {"application-identifier": "GR3WB4Z646.ru.atma.browser", "com.apple.developer.team-identifier": "GR3WB4Z646"}
+        clean["com.apple.developer.applesignin"] = ["Default"]
         verify_signing.verify(plistlib.dumps(clean))
         for change in ({"aps-environment": "production"}, {"get-task-allow": True},
                        {"com.apple.security.application-groups": ["group.old"]},

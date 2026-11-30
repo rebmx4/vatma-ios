@@ -38,14 +38,19 @@ def validate_project(project):
     base = project["settings"]["base"]
     require(base["TARGETED_DEVICE_FAMILY"] == "1,2", "Missing iPad support")
     require(base["DEVELOPMENT_TEAM"] == TEAM_ID, "Wrong Apple team")
-    require(not any(project.get(key) for key in ("packages", "include", "projectReferences", "targetTemplates")),
-            "External project/package inputs are not allowed")
+    require(project.get("packages") == {
+        "GoogleSignIn": {"url": "https://github.com/google/GoogleSignIn-iOS.git", "exactVersion": "10.1.0"}
+    } and not any(project.get(key) for key in ("include", "projectReferences", "targetTemplates")),
+            "Unexpected external project or SDK")
     require(set(project["targets"]) == {"ATMA", "BrowserNativeTests", "BrowserNativeUITests"}, "Unexpected target")
     app = project["targets"]["ATMA"]
     require(app["type"] == "application" and app["platform"] == "iOS", "Expected native iOS app")
     require({row["path"] for row in app["sources"]} == APP_PATHS, "Unexpected active application input")
-    require(not any(app.get(k) for k in ("dependencies", "preBuildScripts", "postBuildScripts", "configFiles")),
-            "Application cannot add hidden code dependencies or scripts")
+    require(app.get("dependencies") == [
+        {"package": "GoogleSignIn", "product": "GoogleSignIn"},
+        {"package": "GoogleSignIn", "product": "GoogleSignInSwift"},
+    ] and not any(app.get(key) for key in ("preBuildScripts", "postBuildScripts", "configFiles")),
+            "Unexpected application dependencies or scripts")
     resources = next(row for row in app["sources"] if row["path"] == "BrowserResources")
     require(set(resources.get("excludes", [])) == {"Info.plist", "icon-manifest.json"}, "Resource metadata must not be copied into app")
     for folder in ("BrowserUI", "assets/certificates"):
@@ -54,7 +59,7 @@ def validate_project(project):
     settings = app["settings"]["base"]
     require(settings["PRODUCT_BUNDLE_IDENTIFIER"] == BUNDLE_ID and settings["PRODUCT_NAME"] == "ATMA", "Wrong application identity")
     require(settings["INFOPLIST_FILE"] == "BrowserResources/Info.plist", "Wrong application plist")
-    require(not settings.get("CODE_SIGN_ENTITLEMENTS"), "Unregistered legacy entitlements are not allowed")
+    require(settings.get("CODE_SIGN_ENTITLEMENTS") == "release/ATMA.entitlements", "Unexpected iOS entitlements file")
     require(set(settings["ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES"].split()) == ALTERNATES, "Alternate icon sets missing")
     for target, kind in (("BrowserNativeTests", "bundle.unit-test"), ("BrowserNativeUITests", "bundle.ui-testing")):
         row = project["targets"][target]
@@ -149,6 +154,19 @@ def validate_photo_library_usage(info):
     require("NSPhotoLibraryUsageDescription" not in info, "Full photo library access is not needed to save images")
 
 
+def validate_google_sign_in(info, *, required=False):
+    client_id = info.get("GIDClientID")
+    url_types = info.get("CFBundleURLTypes")
+    if not required and client_id is None and url_types is None:
+        return
+    require(isinstance(client_id, str) and
+            re.fullmatch(r"[0-9]+-[A-Za-z0-9]+\.apps\.googleusercontent\.com", client_id),
+            "ATMA needs a Google OAuth iOS client ID")
+    scheme = ".".join(reversed(client_id.split(".")))
+    require(url_types == [{"CFBundleURLSchemes": [scheme]}],
+            "Only the registered Google callback scheme is allowed")
+
+
 def validate_plist(info, root=ROOT):
     validate_photo_library_usage(info)
     validate_files_access(info)
@@ -158,7 +176,8 @@ def validate_plist(info, root=ROOT):
     for language in languages:
         require((root / "BrowserResources" / f"{language}.lproj" / "InfoPlist.strings").is_file(),
                 f"Missing iOS permission strings for {language}")
-    for key in ("UIApplicationSceneManifest", "WKAppBoundDomains", "CFBundleURLTypes"):
+    validate_google_sign_in(info)
+    for key in ("UIApplicationSceneManifest", "WKAppBoundDomains"):
         require(key not in info, "Legacy scene/domain/scheme restriction remains")
     require(info.get("UIBackgroundModes") == ["audio"], "Only background audio is allowed")
     ats = info["NSAppTransportSecurity"]
@@ -174,6 +193,8 @@ def validate_files_access(info):
 def validate(root=ROOT):
     project = load_json(root / "project.yml")
     validate_project(project)
+    entitlements = plistlib.loads((root / "release/ATMA.entitlements").read_bytes())
+    require(entitlements == {"com.apple.developer.applesignin": ["Default"]}, "Unexpected application entitlements")
     validate_workflows(load_json(root / "codemagic.yaml"))
     for filename in ("atma-ios-check.yml", "atma-testflight.yml"):
         validate_github_workflow(load_json(root / ".github/workflows" / filename),

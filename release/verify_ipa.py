@@ -6,7 +6,7 @@ import plistlib
 import re
 import zipfile
 from app_identity import BUNDLE_ID
-from validate import validate_files_access, validate_photo_library_usage
+from validate import validate_files_access, validate_google_sign_in, validate_photo_library_usage
 
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT_SETTINGS = json.loads((ROOT / "project.yml").read_text(encoding="utf-8"))["settings"]["base"]
@@ -27,7 +27,8 @@ def validate_info(info, expected_build):
         raise ValueError("Application minimum OS must be iOS 17 or later")
     if sorted(info.get("UIDeviceFamily", [])) != [1, 2]:
         raise ValueError("Application must support iPhone and iPad")
-    for key in ("WKAppBoundDomains", "UIApplicationSceneManifest", "CFBundleURLTypes"):
+    validate_google_sign_in(info, required=True)
+    for key in ("WKAppBoundDomains", "UIApplicationSceneManifest"):
         if key in info:
             raise ValueError(f"Legacy application key: {key}")
     if info.get("UIBackgroundModes") != ["audio"]:

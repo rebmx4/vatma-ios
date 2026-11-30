@@ -1,4 +1,5 @@
 export default {
+  "Аккаунт ATMA": "ATMA account",
   "Переместить": "Move",
   "Телефон": "Phone",
   "Дом": "Home",

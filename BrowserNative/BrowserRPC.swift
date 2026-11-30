@@ -40,6 +40,13 @@ extension BrowserController: WKScriptMessageHandlerWithReply {
         case "vault/biometry/enroll": try VaultBiometrics.enroll(body, reply: reply); return
         case "vault/biometry/unlock": try VaultBiometrics.unlock(body, reply: reply); return
         case "appearance": reply(try applyNativeAppearance(body), nil); return
+        case "atma-account/open":
+            let language = try string("language", body)
+            guard BrowserPageTranslation.interfaceLanguages.contains(language) else {
+                throw BrowserFailure.invalid("Unsupported interface language.")
+            }
+            reply(openATMAAccount(language: language), nil)
+            return
         case "app-icon": try setApplicationIcon(body, reply: reply); return
         case "state": reply(state(), nil); return
         case "address/editing":
