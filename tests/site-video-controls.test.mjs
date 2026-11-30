@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 const source=new URL('../BrowserUI/assets/site-video-controls.js',import.meta.url);
 
-function fixture({supported=true,fullscreen=true,trustedTypes=false}={}){
+function fixture({supported=true,fullscreen=true,trustedTypes=false,accent}={}){
  const nodes=[],calls=[],timers=new Map();let counter=0,paused=true;
  class Element extends EventTarget{
   constructor(tag){super();this.tagName=tag.toUpperCase();this.style={setProperty(name,value){this[name]=value;}};this.attributes={};this.children=[];this.hidden=false;this.isConnected=true;}
@@ -28,7 +28,7 @@ function fixture({supported=true,fullscreen=true,trustedTypes=false}={}){
  const api={element:()=>video,state:()=>({available:true,pipAvailable:supported,pip:video.webkitPresentationMode==='picture-in-picture',paused}),async command(body){calls.push(body);video.webkitPresentationMode='picture-in-picture';return this.state();}};
  const context={document,navigator:{language:'ru'},innerWidth:390,innerHeight:844,Event,console,Date,getComputedStyle:e=>({visibility:'visible',display:'block',opacity:'1',...e.computed}),MutationObserver:class{observe(){}disconnect(){}},setInterval:callback=>{timers.set(++counter,callback);return counter;},clearInterval:id=>timers.delete(id),setTimeout:callback=>{timers.set(++counter,callback);return counter;},clearTimeout:id=>timers.delete(id),requestAnimationFrame:callback=>{callback();return 1;},cancelAnimationFrame(){}};
  context.window=context;context.addEventListener=()=>{};context.removeEventListener=()=>{};context.__atmaMediaPage=api;
- vm.createContext(context);const run=()=>{if(fs.existsSync(source))vm.runInContext(`(${fs.readFileSync(source,'utf8')})()`,context);};run();
+ vm.createContext(context);const run=(nextAccent=accent)=>{if(fs.existsSync(source))vm.runInContext(`(${fs.readFileSync(source,'utf8')})(${JSON.stringify({accent:nextAccent})})`,context);};run();
  return{context,api,video,anchor,nodes,calls,run,tick(){for(const callback of [...timers.values()])callback();},button:()=>nodes.find(n=>n.tagName==='BUTTON')};
 }
 
@@ -57,4 +57,16 @@ test('native video controls get a nearby window button and reinstall does not du
 test('strict Trusted Types pages install controls without unsafe HTML assignment',()=>{
  const f=fixture({trustedTypes:true});assert.ok(f.button());assert.equal(f.button().hidden,false);
  assert.equal(typeof f.context.__atmaVideoControls.refresh,'function');
+});
+
+test('the PiP button uses the app accent and updates existing controls without rebuilding',()=>{
+ const f=fixture({accent:'#68b7ff'}),button=f.button();
+ assert.equal(button.style['--atma-pip-accent'],'#68b7ff');
+ f.context.__atmaVideoControls.setAccent('#444cc5');
+ assert.equal(button.style['--atma-pip-accent'],'#444cc5');
+ f.run('#e60218');
+ assert.equal(button.style['--atma-pip-accent'],'#e60218');
+ f.context.__atmaVideoControls.setAccent('url(https://example.invalid/)');
+ assert.equal(button.style['--atma-pip-accent'],'#e60218');
+ assert.equal(f.nodes.filter(n=>n.tagName==='BUTTON').length,1);
 });

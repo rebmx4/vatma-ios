@@ -35,9 +35,11 @@ extension BrowserController {
             throw BrowserFailure.invalid("Theme must be auto, light or dark.")
         }
         nativeTheme = theme
-        if let accent = BrowserAppearancePolicy.color(body["accent"]),
+        if let hex = body["accent"] as? String,
+           let accent = BrowserAppearancePolicy.color(hex),
            let text = BrowserAppearancePolicy.color(body["accentText"]) {
             downloadCard.applyAccent(accent, text: text)
+            BrowserPageScripts.setVideoAccent(hex, for: renderers.values)
         }
         overrideUserInterfaceStyle = theme == "dark" ? .dark : theme == "light" ? .light : .unspecified
         refreshNativeBackdrop()

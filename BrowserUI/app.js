@@ -2250,7 +2250,7 @@ function lockVault() {
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)resumeArtworkLoads();});
 $('lock-private').addEventListener('click',lockVault);
-$('private-incognito-shortcut').innerHTML=icon('incognito');
+$('private-incognito-shortcut').querySelector('.app-tile').innerHTML=brand({id:'atma-incognito'});
 $('private-incognito-shortcut').addEventListener('click',()=>newIncognitoTab());
 window.addEventListener('storage',event=>{
   if(event.key===APPEARANCE_KEY){appearance=parseAppearance(event.newValue);applyAppearance();renderApps();if(panel==='folder')renderFolder();if(panel==='appearance')updateAppearanceControls();if(panel==='app-icon')renderAppIconPicker();}

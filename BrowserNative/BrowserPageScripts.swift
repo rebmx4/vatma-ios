@@ -13,6 +13,13 @@ enum BrowserPageScripts {
     }
     private static var signatures: [ObjectIdentifier: String] = [:]
     private static var privateIdentities: [ObjectIdentifier: [String: Any]] = [:]
+    private static var videoAccent = ""
+
+    static func setVideoAccent(_ accent: String, for views: Dictionary<String, WKWebView>.Values) {
+        guard accent != videoAccent else { return }
+        videoAccent = accent
+        for view in views { configure(view) }
+    }
 
     static func setPrivateIdentity(_ profile: [String: Any], for view: WKWebView) {
         privateIdentities[ObjectIdentifier(view)] = profile
@@ -21,7 +28,7 @@ enum BrowserPageScripts {
     static func configure(_ view: WKWebView, blocking: Bool = true) {
         let key = ObjectIdentifier(view)
         let identity = privateIdentities[key]
-        let signature = "\(blocking):\(backgroundEnabled):\(identity?["id"] as? String ?? "actual")"
+        let signature = "\(blocking):\(backgroundEnabled):\(identity?["id"] as? String ?? "actual"):\(videoAccent)"
         guard signatures[key] != signature else { return }
         signatures[key] = signature
         let controller = view.configuration.userContentController
@@ -35,12 +42,22 @@ enum BrowserPageScripts {
                                                   forMainFrameOnly: false, in: .page))
                 continue
             }
-            let options = name == "site-media" ? "{background:\(backgroundEnabled),screenLocked:\(!UIApplication.shared.isProtectedDataAvailable)}" : ["youtube-protection", "site-ad-protection"].contains(name) ? "{enabled:\(blocking)}" : "{}"
+            let options: String
+            switch name {
+            case "site-media": options = "{background:\(backgroundEnabled),screenLocked:\(!UIApplication.shared.isProtectedDataAvailable)}"
+            case "youtube-protection", "site-ad-protection": options = "{enabled:\(blocking)}"
+            case "site-video-controls": options = "{accent:'\(videoAccent)'}"
+            default: options = "{}"
+            }
             let allFrames = ["youtube-protection", "site-ad-protection"].contains(name)
             controller.addUserScript(WKUserScript(source: "(\(source))(\(options));", injectionTime: .atDocumentStart, forMainFrameOnly: !allFrames, in: .page))
         }
-        view.callAsyncJavaScript("window.__atmaYouTubeProtection?.setEnabled(blocking); window.__atmaMediaPage?.setBackground(background);",
-                                 arguments: ["blocking": blocking, "background": backgroundEnabled], in: nil, in: .page, completionHandler: nil)
+        view.callAsyncJavaScript("""
+            window.__atmaYouTubeProtection?.setEnabled(blocking);
+            window.__atmaMediaPage?.setBackground(background);
+            window.__atmaVideoControls?.setAccent(accent);
+            """, arguments: ["blocking": blocking, "background": backgroundEnabled, "accent": videoAccent],
+                                 in: nil, in: .page, completionHandler: nil)
     }
 
     static func forget(_ view: WKWebView) {

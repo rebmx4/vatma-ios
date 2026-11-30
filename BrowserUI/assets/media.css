@@ -4,7 +4,7 @@
 .media-title{font-size:calc(17px * var(--text-scale,1));line-height:1.35;margin:0 0 18px;text-align:center;overflow-wrap:anywhere}
 .media-title:empty{display:none}
 .media-empty{font-size:calc(14px * var(--text-scale,1));line-height:1.5;text-align:center;color:var(--appearance-muted);padding:0 8px 12px}
-.media-seek{display:block}.media-seek input{width:100%;height:32px;margin:0;accent-color:var(--appearance-accent)}
+.media-seek{display:block}.media-seek input{width:100%;height:32px;margin:0;accent-color:var(--appearance-accent);touch-action:pan-y}
 .media-times{display:flex;justify-content:space-between;font:12px ui-monospace,monospace;color:var(--appearance-muted);margin:0 3px}
 .media-transport{display:flex;align-items:center;justify-content:center;gap:25px;margin:12px 0 20px}
 .media-transport button{position:relative;display:grid;place-items:center;border:0;width:54px;height:54px;border-radius:50%;background:transparent;color:var(--ink)}
