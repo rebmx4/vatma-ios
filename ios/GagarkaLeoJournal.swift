@@ -93,7 +93,14 @@ final class GagarkaLeoJournal: ObservableObject {
         busy = false
         detach()
         status = "Дневник выключен"
-        scheduleDelivery()
+        Task {
+            do {
+                try await delivery.finishDraft()
+                await sendPending()
+            } catch {
+                if !running && !busy { status = "Дневник выключен · проверь место на iPhone" }
+            }
+        }
     }
 
     private func watch() {

@@ -38,7 +38,7 @@
         },
         {
           "name": "Prepare and verify the iOS project",
-          "run": "set -euo pipefail\nif [[ \"$GITHUB_REF_NAME\" == 'test/gaga-standalone-20261129' ]]; then\n  python3 -B prepare.py \"$RUNNER_TEMP/BFA7Bridge\" --meta-dat\nelse\n  python3 -B prepare.py \"$RUNNER_TEMP/BFA7Bridge\"\nfi\nxcodebuild -version\napp=\"$RUNNER_TEMP/BFA7Bridge/BFA7Bridge\"\nplutil -lint \"$app/Info.plist\" \"$app/BFA7Bridge.entitlements\" \"$app/PrivacyInfo.xcprivacy\"\nxcodebuild -list -project \"$RUNNER_TEMP/BFA7Bridge/BFA7Bridge.xcodeproj\""
+          "run": "set -euo pipefail\nif [[ \"$GITHUB_REF_NAME\" == 'test/gaga-standalone-20261129' ]]; then\n  python3 -B prepare.py \"$RUNNER_TEMP/BFA7Bridge\" --leo-journal\nelse\n  python3 -B prepare.py \"$RUNNER_TEMP/BFA7Bridge\"\nfi\nxcodebuild -version\napp=\"$RUNNER_TEMP/BFA7Bridge/BFA7Bridge\"\nplutil -lint \"$app/Info.plist\" \"$app/BFA7Bridge.entitlements\" \"$app/PrivacyInfo.xcprivacy\"\nxcodebuild -list -project \"$RUNNER_TEMP/BFA7Bridge/BFA7Bridge.xcodeproj\""
         },
         {
           "name": "Compile the Ray-Ban Meta development app for Simulator",

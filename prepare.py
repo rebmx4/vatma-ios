@@ -249,6 +249,7 @@ def prepare(source_bytes, icon, output, *, meta_dat=False, leo_journal=False):
     if leo_journal:
         plist["UIBackgroundModes"] = list(dict.fromkeys(plist.get("UIBackgroundModes", []) + ["audio"]))
         plist["NSMicrophoneUsageDescription"] = "Дневник Ле распознаёт твою речь через Bluetooth-микрофон Ray-Ban."
+        plist["NSLocalNetworkUsageDescription"] = "Гага подключается к очкам для видео и к твоему ПК для отправки текста заметок."
     plist_path.write_bytes(plistlib.dumps(plist))
 
     project_file = output / project_path

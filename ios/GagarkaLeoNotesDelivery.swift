@@ -15,7 +15,7 @@ struct GagarkaLeoReceiver: Codable, Sendable {
                   (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95
               }) else { return nil }
         let address = parts[2].split(separator: ".", omittingEmptySubsequences: false)
-        let bytes = address.compactMap(UInt8.init)
+        let bytes = address.compactMap { UInt8(String($0)) }
         guard address.count == 4, bytes.count == 4, bytes[0] == 100, (64...127).contains(bytes[1]),
               bytes.map({ String($0) }).joined(separator: ".") == parts[2] else { return nil }
         host = String(parts[2])
@@ -110,11 +110,12 @@ actor GagarkaLeoNotesDelivery {
     private struct Note: Codable {
         let id: UUID
         let createdAt: Date
-        let text: String
+        var text: String
     }
 
     private var http: URLSession?
     private let encoder: JSONEncoder
+    private let decoder: JSONDecoder
     private var uploading = false
     private var receiver: GagarkaLeoReceiver?
 
@@ -124,6 +125,8 @@ actor GagarkaLeoNotesDelivery {
         http = saved.map(Self.session)
         encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
+        decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
     }
 
     private static func session(_ receiver: GagarkaLeoReceiver) -> URLSession {
@@ -161,13 +164,40 @@ actor GagarkaLeoNotesDelivery {
     }
 
     func enqueue(text: String, at time: Date) throws {
-        let note = Note(id: UUID(), createdAt: time, text: text)
+        var note = try draft()
+        if let current = note, time.timeIntervalSince(current.createdAt) >= 60 ||
+            current.text.utf8.count + text.utf8.count > 12_000 {
+            try finishDraft()
+            note = nil
+        }
+        var updated = note ?? Note(id: UUID(), createdAt: time, text: "")
+        updated.text = updated.text.isEmpty ? text : updated.text + "\n\n" + text
+        try write(updated, to: draftPath())
+    }
+
+    private func draftPath() throws -> URL {
+        try queue().appendingPathComponent("draft.partial")
+    }
+
+    private func draft() throws -> Note? {
+        let path = try draftPath()
+        guard FileManager.default.fileExists(atPath: path.path) else { return nil }
+        return try decoder.decode(Note.self, from: Data(contentsOf: path))
+    }
+
+    private func write(_ note: Note, to path: URL) throws {
+        try encoder.encode(note).write(to: path, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+
+    func finishDraft() throws {
+        guard let note = try draft() else { return }
         let file = try queue().appendingPathComponent(note.id.uuidString).appendingPathExtension("json")
-        try encoder.encode(note).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        try write(note, to: file)
+        try FileManager.default.removeItem(at: draftPath())
     }
 
     func pendingCount() -> Int {
-        (try? pendingFiles().count) ?? 0
+        ((try? pendingFiles().count) ?? 0) + ((try? draft()) == nil ? 0 : 1)
     }
 
     private func pendingFiles() throws -> [URL] {
@@ -181,6 +211,9 @@ actor GagarkaLeoNotesDelivery {
         uploading = true
         defer { uploading = false }
         do {
+            if let note = try draft(), Date().timeIntervalSince(note.createdAt) >= 60 {
+                try finishDraft()
+            }
             for file in try pendingFiles() {
                 var request = try receiver.request()
                 request.httpMethod = "POST"
