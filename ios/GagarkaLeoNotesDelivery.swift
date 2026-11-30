@@ -6,26 +6,39 @@ import Security
 struct GagarkaLeoReceiver: Codable, Sendable {
     let host: String
     let token: String
-    let certificate: String
+    let certificate: String?
 
     init?(pairing: String) {
         let parts = pairing.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: ":", omittingEmptySubsequences: false)
-        guard parts.count == 5, parts[0] == "leo", parts[1] == "v2",
+        guard (4...5).contains(parts.count), parts[0] == "leo",
               parts[3].utf8.count == 43,
               parts[3].utf8.allSatisfy({
                   (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95
               }) else { return nil }
-        let address = parts[2].split(separator: ".", omittingEmptySubsequences: false)
-        let bytes = address.compactMap { UInt8(String($0)) }
-        guard address.count == 4, bytes.count == 4, bytes[0] == 100, (64...127).contains(bytes[1]),
-              bytes.map({ String($0) }).joined(separator: ".") == parts[2] else { return nil }
-        host = String(parts[2])
+        let host = String(parts[2])
+        switch parts[1] {
+        case "v3":
+            guard parts.count == 4,
+                  host.range(of: #"\A[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.ts\.net\z"#,
+                             options: .regularExpression) != nil else { return nil }
+            self.host = host.lowercased()
+            certificate = nil
+        case "v2":
+            guard parts.count == 5 else { return nil }
+            let address = host.split(separator: ".", omittingEmptySubsequences: false)
+            let bytes = address.compactMap { UInt8(String($0)) }
+            guard address.count == 4, bytes.count == 4, bytes[0] == 100, (64...127).contains(bytes[1]),
+                  bytes.map({ String($0) }).joined(separator: ".") == host else { return nil }
+            let digest = parts[4].lowercased()
+            guard digest.utf8.count == 64, digest.utf8.allSatisfy({
+                (48...57).contains($0) || (97...102).contains($0)
+            }) else { return nil }
+            self.host = host
+            certificate = digest
+        default:
+            return nil
+        }
         token = String(parts[3])
-        let digest = parts[4].lowercased()
-        guard digest.utf8.count == 64, digest.utf8.allSatisfy({
-            (48...57).contains($0) || (97...102).contains($0)
-        }) else { return nil }
-        certificate = digest
     }
 
     private static var key: [String: Any] {
@@ -39,7 +52,10 @@ struct GagarkaLeoReceiver: Codable, Sendable {
         var value: CFTypeRef?
         guard SecItemCopyMatching(query as CFDictionary, &value) == errSecSuccess, let data = value as? Data,
               let decoded = try? JSONDecoder().decode(Self.self, from: data) else { return nil }
-        return Self(pairing: "leo:v2:\(decoded.host):\(decoded.token):\(decoded.certificate)")
+        if let certificate = decoded.certificate {
+            return Self(pairing: "leo:v2:\(decoded.host):\(decoded.token):\(certificate)")
+        }
+        return Self(pairing: "leo:v3:\(decoded.host):\(decoded.token)")
     }
 
     func save() throws {
@@ -62,7 +78,9 @@ struct GagarkaLeoReceiver: Codable, Sendable {
         var parts = URLComponents()
         parts.scheme = "https"
         parts.host = host
-        parts.port = 18765
+        if certificate != nil {
+            parts.port = 18765
+        }
         parts.path = "/v1/transcripts"
         guard let endpoint = parts.url else { throw GagarkaLeoDeliveryError.receiver }
         var request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 8)
@@ -87,6 +105,10 @@ private final class GagarkaLeoReceiverTrust: NSObject, URLSessionTaskDelegate, S
 
     func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
                     completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        guard let expectedFingerprint = receiver.certificate else {
+            completionHandler(.performDefaultHandling, nil)
+            return
+        }
         let source = challenge.protectionSpace
         guard source.authenticationMethod == NSURLAuthenticationMethodServerTrust,
               source.host == receiver.host, let trust = source.serverTrust,
@@ -97,18 +119,12 @@ private final class GagarkaLeoReceiverTrust: NSObject, URLSessionTaskDelegate, S
         }
         let fingerprint = SHA256.hash(data: SecCertificateCopyData(leaf) as Data)
             .map { String(format: "%02x", $0) }.joined()
-        guard fingerprint == receiver.certificate else {
+        guard fingerprint == expectedFingerprint else {
             failure.withLock { $0 = .certificatePin }
             completionHandler(.cancelAuthenticationChallenge, nil)
             return
         }
-        guard SecTrustSetAnchorCertificates(trust, [leaf] as CFArray) == errSecSuccess,
-              SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess,
-              SecTrustEvaluateWithError(trust, nil) else {
-            failure.withLock { $0 = .certificateTrust }
-            completionHandler(.cancelAuthenticationChallenge, nil)
-            return
-        }
+        // The private IPv4 receiver is authenticated by the exact certificate from the QR.
         completionHandler(.useCredential, URLCredential(trust: trust))
     }
 
