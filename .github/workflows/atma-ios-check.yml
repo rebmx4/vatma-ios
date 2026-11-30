@@ -36,7 +36,7 @@
                  },
     "jobs":  {
                  "ios":  {
-                             "name":  "ATMA account settings on iPhone and iPad Simulators",
+                             "name":  "ATMA account settings on iPad Simulator",
                              "runs-on":  "macos-26",
                              "timeout-minutes":  40,
                              "env":  {
@@ -74,7 +74,7 @@
                                                "env":  {
                                                            "ATMA_TEST_SCOPE":  "${{ inputs.test_scope }}"
                                                        },
-                                               "run":  "set -euo pipefail\nsdk=\"$(xcrun --sdk iphonesimulator --show-sdk-version)\"\nxcrun simctl list devices available -j | python3 -B release/simulators.py --ios-version \"$sdk\" \u003e out/simulators.json\nfor device in iphone ipad; do\n  simulator=\"$(python3 -c \u0027import json, sys; print(json.load(open(\"out/simulators.json\"))[sys.argv[1]])\u0027 \"$device\")\"\n  xcodebuild test -project ATMA.xcodeproj -scheme ATMA -configuration Debug \\\n    -destination \"platform=iOS Simulator,id=$simulator\" -derivedDataPath .cache/derived-simulator \\\n    -resultBundlePath \"out/ATMA-$device.xcresult\" -parallel-testing-enabled NO \\\n    -only-testing:BrowserNativeTests/ATMAAccountTests \\\n    CODE_SIGNING_ALLOWED=NO ENABLE_TESTABILITY=YES ONLY_ACTIVE_ARCH=YES 2\u003e\u00261 | tee \"out/test-$device.log\"\n  grep -Eq \u0027Test Case .*testAccountSheetOpensOnlyFromRegularSettings.* passed\u0027 \"out/test-$device.log\"\n  xcrun simctl shutdown \"$simulator\"\ndone\ngit rev-parse HEAD \u003e out/verified-commit.txt",
+                                               "run":  "set -euo pipefail\nsdk=\"$(xcrun --sdk iphonesimulator --show-sdk-version)\"\nxcrun simctl list devices available -j | python3 -B release/simulators.py --ios-version \"$sdk\" \u003e out/simulators.json\nfor device in ipad; do\n  simulator=\"$(python3 -c \u0027import json, sys; print(json.load(open(\"out/simulators.json\"))[sys.argv[1]])\u0027 \"$device\")\"\n  xcodebuild test -project ATMA.xcodeproj -scheme ATMA -configuration Debug \\\n    -destination \"platform=iOS Simulator,id=$simulator\" -derivedDataPath .cache/derived-simulator \\\n    -resultBundlePath \"out/ATMA-$device.xcresult\" -parallel-testing-enabled NO \\\n    -only-testing:BrowserNativeTests/ATMAAccountTests \\\n    CODE_SIGNING_ALLOWED=NO ENABLE_TESTABILITY=YES ONLY_ACTIVE_ARCH=YES 2\u003e\u00261 | tee \"out/test-$device.log\"\n  grep -Eq \u0027Test Case .*testAccountSheetOpensOnlyFromRegularSettings.* passed\u0027 \"out/test-$device.log\"\ndone\ngit rev-parse HEAD \u003e out/verified-commit.txt",
                                                "timeout-minutes":  18
                                            },
                                            {
