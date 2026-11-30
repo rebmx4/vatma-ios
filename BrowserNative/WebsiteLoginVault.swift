@@ -5,7 +5,7 @@ import UIKit
 @MainActor
 final class WebsiteLoginVault: NSObject, ObservableObject {
     @Published private(set) var archive: WebsiteLoginArchive?
-    @Published var error = false
+    @Published var showsError = false
     private weak var browser: BrowserController?
     private var context: LAContext?
     private var keychain: WebsiteLoginKeychain?
@@ -64,7 +64,7 @@ final class WebsiteLoginVault: NSObject, ObservableObject {
                 if visible != stored { try store.write(visible) }
                 self.keychain = store
                 self.archive = visible
-                self.error = false
+                self.showsError = false
                 let sheet = UIHostingController(rootView: WebsiteLoginView(vault: self, initialSite: initialSite))
                 sheet.isModalInPresentation = true
                 self.host = sheet
@@ -88,7 +88,7 @@ final class WebsiteLoginVault: NSObject, ObservableObject {
             if value != archive { try keychain.write(value); archive = value }
             return true
         } catch {
-            error = true
+            showsError = true
             return false
         }
     }
@@ -125,6 +125,6 @@ final class WebsiteLoginVault: NSObject, ObservableObject {
         context = nil
         keychain = nil
         archive = nil
-        error = false
+        showsError = false
     }
 }

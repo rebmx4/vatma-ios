@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 @MainActor
@@ -45,7 +46,7 @@ struct WebsiteLoginView: View {
                     }
                 }
             }
-            .alert("Could not update website passwords.", isPresented: $vault.error) { Button("OK", role: .cancel) {} }
+            .alert("Could not update website passwords.", isPresented: $vault.showsError) { Button("OK", role: .cancel) {} }
             .alert("Delete this login?", isPresented: $confirmDelete) {
                 Button("Delete", role: .destructive) {
                     if let deleteID, vault.change({ $0.entries.removeAll { $0.id == deleteID } }) { route = .list }
