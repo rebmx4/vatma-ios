@@ -54,7 +54,7 @@ struct GagarkaHome: View {
         switch glasses.state {
         case .poweredOn:
             if glasses.linkState == .connected {
-                Label("Связь с очками установлена", systemImage: "checkmark.circle.fill")
+                Label("Bluetooth LE подключён", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.green)
                 Button("Отключить очки") {
                     diagnostics.record("ui.device.disconnect")

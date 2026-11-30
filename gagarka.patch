@@ -18,7 +18,7 @@ index 6984a0ffea2d1599b54ac302c45aea0510d9a633..5b325023519e64df81bb08d73e0a2b48
 diff --git a/BFA7Bridge/ContentView.swift b/BFA7Bridge/ContentView.swift
 --- a/BFA7Bridge/ContentView.swift
 +++ b/BFA7Bridge/ContentView.swift
-@@ -3,39 +3,113 @@
+@@ -3,39 +3,121 @@
  
  struct ContentView: View {
      @Environment(\.scenePhase) private var scenePhase
@@ -37,7 +37,15 @@ diff --git a/BFA7Bridge/ContentView.swift b/BFA7Bridge/ContentView.swift
          TabView(selection: $tab) {
 -            DeviceView()
 -                .tabItem { Label("Device", systemImage: "eyeglasses") }
-+            GagarkaToday(showRecords: { tab = "records" }, showGlasses: { tab = "device" })
++            GagarkaDashboard(isVisible: tab == "today" && tool == nil) { destination in
++                switch destination {
++                case .glasses: tab = "device"
++                case .records: tab = "records"
++                case .settings: tab = "settings"
++                case .capture: open(.capture)
++                case .voice: open(.ask)
++                }
++            }
 +                .tabItem { Label("Сегодня", systemImage: "calendar") }
 +                .tag("today")
 +            records

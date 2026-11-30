@@ -3,7 +3,8 @@
   "on": {
     "push": {
       "branches": [
-        "test/gaga-standalone-20261129"
+        "test/gaga-standalone-20261129",
+        "test/gaga-ios-web-verify"
       ]
     }
   },
@@ -62,10 +63,12 @@
         },
         {
           "name": "Install the pinned signing tools",
+          "if": "github.ref == 'refs/heads/test/gaga-standalone-20261129'",
           "run": "python3 -m venv \"$RUNNER_TEMP/bfa7-venv\"\n\"$RUNNER_TEMP/bfa7-venv/bin/pip\" install --disable-pip-version-check codemagic-cli-tools==0.70.0\nprintf \"%s\\n\" \"$RUNNER_TEMP/bfa7-venv/bin\" >> \"$GITHUB_PATH\""
         },
         {
           "name": "Check the app record and select the next build number",
+          "if": "github.ref == 'refs/heads/test/gaga-standalone-20261129'",
           "env": {
             "APP_STORE_CONNECT_KEY_IDENTIFIER": "${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}",
             "APP_STORE_CONNECT_ISSUER_ID": "${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}",
@@ -75,6 +78,7 @@
         },
         {
           "name": "Sign, validate and upload for TestFlight",
+          "if": "github.ref == 'refs/heads/test/gaga-standalone-20261129'",
           "env": {
             "APP_STORE_CONNECT_KEY_IDENTIFIER": "${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}",
             "APP_STORE_CONNECT_ISSUER_ID": "${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}",
@@ -85,6 +89,7 @@
         },
         {
           "name": "Add the Gaga external TestFlight group and verify its public link",
+          "if": "github.ref == 'refs/heads/test/gaga-standalone-20261129'",
           "env": {
             "APP_STORE_CONNECT_KEY_IDENTIFIER": "${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}",
             "APP_STORE_CONNECT_ISSUER_ID": "${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}",

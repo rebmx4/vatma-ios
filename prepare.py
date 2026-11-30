@@ -17,7 +17,8 @@ DISPLAY_NAME = "Гага"
 HOTSPOT_ENTITLEMENT = "com.apple.developer.networking.HotspotConfiguration"
 PACKAGING_DIR = Path(__file__).resolve().parent
 APP_ICON = PACKAGING_DIR / "ios" / "AppIcon.png"
-GAGARKA_SOURCES = ("GagarkaConnection.swift", "GagarkaHome.swift", "GagarkaDesign.swift")
+GAGARKA_SOURCES = ("GagarkaConnection.swift", "GagarkaHome.swift", "GagarkaDesign.swift", "GagarkaDashboard.swift")
+GAGARKA_DASHBOARD = "GagarkaDashboard.html"
 
 
 def verified_bytes(path, url, expected_hash):
@@ -171,9 +172,10 @@ def prepare(source_bytes, icon, output):
 
     project_file = output / project_path
     sources = [(name, "sourcecode.swift", "Sources") for name in GAGARKA_SOURCES]
-    project = add_project_files(project_file.read_text(encoding="utf-8"), sources, start=2)
+    files = sources + [(GAGARKA_DASHBOARD, "text.html", "Resources")]
+    project = add_project_files(project_file.read_text(encoding="utf-8"), files, start=2)
     project_file.write_text(project, encoding="utf-8", newline="\n")
-    for name in GAGARKA_SOURCES:
+    for name in (*GAGARKA_SOURCES, GAGARKA_DASHBOARD):
         (resources / name).write_bytes((PACKAGING_DIR / "ios" / name).read_bytes())
 
     # This file is already in the upstream Xcode target.
