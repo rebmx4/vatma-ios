@@ -107,6 +107,12 @@ final class GagarkaMetaCamera: ObservableObject {
     }
 
     func connectOrPreview() async {
+        #if canImport(FluidAudio)
+        if #available(iOS 26.0, *), GagarkaLeoJournal.shared.running || GagarkaLeoJournal.shared.busy {
+            status = "Останови «Дневник Ле» перед запуском камеры"
+            return
+        }
+        #endif
         guard let wearables, startup.phase == .idle, session == nil, registrationState != .registering else { return }
         let id = UUID()
         operationID = id

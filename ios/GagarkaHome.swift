@@ -18,6 +18,9 @@ struct GagarkaHome: View {
     #if canImport(MWDATCore) && canImport(MWDATCamera)
     @State private var showsMetaCamera = false
     #endif
+    #if canImport(FluidAudio)
+    @State private var showsLeoJournal = false
+    #endif
 
     let showBluetoothDetails: () -> Void
 
@@ -45,6 +48,18 @@ struct GagarkaHome: View {
             }
             .buttonStyle(.plain)
             #endif
+            #if canImport(FluidAudio)
+            if #available(iOS 26.0, *) {
+                GagarkaPanel {
+                    Button {
+                        showsLeoJournal = true
+                    } label: {
+                        GagarkaRow(title: "Дневник Ле", symbol: "waveform")
+                    }
+                }
+                .buttonStyle(.plain)
+            }
+            #endif
 
             GagarkaPanel {
                 Label("Микрофон", systemImage: "mic")
@@ -71,6 +86,11 @@ struct GagarkaHome: View {
         }
         #if canImport(MWDATCore) && canImport(MWDATCamera)
         .sheet(isPresented: $showsMetaCamera) { GagarkaMetaCameraView() }
+        #endif
+        #if canImport(FluidAudio)
+        .sheet(isPresented: $showsLeoJournal) {
+            if #available(iOS 26.0, *) { GagarkaLeoJournalView() }
+        }
         #endif
         .sheet(isPresented: $scansXiaomiKey) {
             XiaomiKeyScanner { key in

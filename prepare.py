@@ -23,6 +23,9 @@ GAGARKA_DASHBOARD = "GagarkaDashboard.html"
 META_CAMERA_SOURCES = ("GagarkaMetaCamera.swift", "GagarkaMetaCameraStartup.swift")
 META_PACKAGE_URL = "https://github.com/meta/meta-wearables-dat-ios"
 META_PACKAGE_VERSION = "1.0.1"  # Ray-Ban Meta firmware V128 is supported.
+LEO_JOURNAL_SOURCES = ("GagarkaLeoJournal.swift", "GagarkaLeoNotesDelivery.swift", "GagarkaLeoVoiceProcessing.swift")
+LEO_VOICE_PACKAGE_URL = "https://github.com/FluidInference/FluidAudio.git"
+LEO_VOICE_PACKAGE_VERSION = "0.17.7"
 
 
 def verified_bytes(path, url, expected_hash):
@@ -101,34 +104,38 @@ def add_project_files(project, files, start):
     return project
 
 
-def configure_meta_project(project):
+def configure_meta_project(project, leo_journal=False):
     project = project.replace(
         'IPHONEOS_DEPLOYMENT_TARGET = 17.0;',
         'IPHONEOS_DEPLOYMENT_TARGET = 17.2;\n'
         '\t\t\t\tLD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks");',
     )
-    package_id = "FA0000000000000000000001"
-    package = (
-        "/* Begin XCRemoteSwiftPackageReference section */\n"
-        f"\t\t{package_id} = {{isa = XCRemoteSwiftPackageReference; repositoryURL = \"{META_PACKAGE_URL}\"; "
-        f"requirement = {{kind = exactVersion; version = {META_PACKAGE_VERSION}; }}; }};\n"
-        "/* End XCRemoteSwiftPackageReference section */\n"
-    )
+    specs = [("FA0000000000000000000001", META_PACKAGE_URL, META_PACKAGE_VERSION, ("MWDATCore", "MWDATCamera"))]
+    if leo_journal:
+        specs.append(("FA0000000000000000000008", LEO_VOICE_PACKAGE_URL, LEO_VOICE_PACKAGE_VERSION, ("FluidAudio",)))
+    packages = []
     products = []
     framework_entries = []
     target_entries = []
-    for index, name in enumerate(("MWDATCore", "MWDATCamera"), start=2):
-        product_id = f"FA00000000000000000000{index:02X}"
-        build_id = f"FA00000000000000000000{index + 2:02X}"
-        products.append(f"\t\t{product_id} = {{isa = XCSwiftPackageProductDependency; package = {package_id}; productName = {name}; }};\n")
-        target_entries.append(f"\t\t\t\t{product_id},\n")
-        framework_entries.append(f"\t\t\t\t{build_id},\n")
-        anchor = "/* End PBXBuildFile section */"
-        project = replace(project, anchor, f"\t\t{build_id} = {{isa = PBXBuildFile; productRef = {product_id}; }};\n{anchor}")
-    sections = package + "/* Begin XCSwiftPackageProductDependency section */\n" + "".join(products)
+    for package_id, url, version, names in specs:
+        packages.append(f"\t\t{package_id} = {{isa = XCRemoteSwiftPackageReference; repositoryURL = \"{url}\"; "
+                        f"requirement = {{kind = exactVersion; version = {version}; }}; }};\n")
+        for name in names:
+            index = 16 + 2 * len(products)
+            product_id = f"FA00000000000000000000{index:02X}"
+            build_id = f"FA00000000000000000000{index + 1:02X}"
+            products.append(f"\t\t{product_id} = {{isa = XCSwiftPackageProductDependency; package = {package_id}; productName = {name}; }};\n")
+            target_entries.append(f"\t\t\t\t{product_id},\n")
+            framework_entries.append(f"\t\t\t\t{build_id},\n")
+            anchor = "/* End PBXBuildFile section */"
+            project = replace(project, anchor, f"\t\t{build_id} = {{isa = PBXBuildFile; productRef = {product_id}; }};\n{anchor}")
+    sections = "/* Begin XCRemoteSwiftPackageReference section */\n" + "".join(packages)
+    sections += "/* End XCRemoteSwiftPackageReference section */\n"
+    sections += "/* Begin XCSwiftPackageProductDependency section */\n" + "".join(products)
     sections += "/* End XCSwiftPackageProductDependency section */\n"
     project = replace(project, "/* Begin XCBuildConfiguration section */", sections + "\n/* Begin XCBuildConfiguration section */")
-    project = replace(project, "\t\t\ttargets = (\n", f"\t\t\tpackageReferences = ({package_id},);\n\t\t\ttargets = (\n")
+    package_ids = ", ".join(spec[0] for spec in specs)
+    project = replace(project, "\t\t\ttargets = (\n", f"\t\t\tpackageReferences = ({package_ids},);\n\t\t\ttargets = (\n")
     project = replace(project, "\t\t\tbuildRules = (\n",
                       "\t\t\tpackageProductDependencies = (\n" + "".join(target_entries) + "\t\t\t);\n\t\t\tbuildRules = (\n")
     start = project.index("/* Begin PBXFrameworksBuildPhase section */")
@@ -165,7 +172,7 @@ def configure_meta_app(plist, resources):
     app_file.write_text(app, encoding="utf-8", newline="\n")
 
 
-def prepare(source_bytes, icon, output, *, meta_dat=False):
+def prepare(source_bytes, icon, output, *, meta_dat=False, leo_journal=False):
     import io
 
     prefix = f"BFA7Bridge-{SOURCE_REVISION}/"
@@ -239,15 +246,20 @@ def prepare(source_bytes, icon, output, *, meta_dat=False):
     plist["NSCameraUsageDescription"] = "Гага использует камеру для сканирования QR-кода с ключом очков и работы с изображениями."
     if meta_dat:
         configure_meta_app(plist, resources)
+    if leo_journal:
+        plist["UIBackgroundModes"] = list(dict.fromkeys(plist.get("UIBackgroundModes", []) + ["audio"]))
+        plist["NSMicrophoneUsageDescription"] = "Дневник Ле распознаёт твою речь через Bluetooth-микрофон Ray-Ban."
+        security = plist.setdefault("NSAppTransportSecurity", {})
+        security.setdefault("NSExceptionDomains", {})["100.64.0.0/10"] = {"NSExceptionAllowsInsecureHTTPLoads": True}
     plist_path.write_bytes(plistlib.dumps(plist))
 
     project_file = output / project_path
-    source_names = GAGARKA_SOURCES + (META_CAMERA_SOURCES if meta_dat else ())
+    source_names = GAGARKA_SOURCES + (META_CAMERA_SOURCES if meta_dat else ()) + (LEO_JOURNAL_SOURCES if leo_journal else ())
     sources = [(name, "sourcecode.swift", "Sources") for name in source_names]
     files = sources + [(GAGARKA_DASHBOARD, "text.html", "Resources")]
     project = add_project_files(project_file.read_text(encoding="utf-8"), files, start=2)
     if meta_dat:
-        project = configure_meta_project(project)
+        project = configure_meta_project(project, leo_journal)
     project_file.write_text(project, encoding="utf-8", newline="\n")
     for name in (*source_names, GAGARKA_DASHBOARD):
         (resources / name).write_bytes((PACKAGING_DIR / "ios" / name).read_bytes())
@@ -263,11 +275,13 @@ if __name__ == "__main__":
     parser.add_argument("--source", type=Path)
     parser.add_argument("--icon", type=Path, default=APP_ICON)
     parser.add_argument("--meta-dat", action="store_true", help="Include the Ray-Ban Meta developer test screen")
+    parser.add_argument("--leo-journal", action="store_true", help="Include the Ray-Ban voice journal")
     args = parser.parse_args()
     prepare(
         verified_bytes(args.source, SOURCE_URL, SOURCE_SHA256),
         read_app_icon(args.icon),
         args.output,
-        meta_dat=args.meta_dat,
+        meta_dat=args.meta_dat or args.leo_journal,
+        leo_journal=args.leo_journal,
     )
     print(f"Prepared {DISPLAY_NAME} for {BUNDLE_ID} from {SOURCE_REVISION}")

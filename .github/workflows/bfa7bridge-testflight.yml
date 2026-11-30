@@ -4,7 +4,8 @@
     "push": {
       "branches": [
         "test/gaga-standalone-20261129",
-        "test/gaga-ios-web-verify"
+        "test/gaga-ios-web-verify",
+        "test/gaga-leo-journal-verify"
       ]
     }
   },
@@ -12,8 +13,8 @@
     "contents": "read"
   },
   "concurrency": {
-    "group": "${{ github.ref == 'refs/heads/test/gaga-ios-web-verify' && 'gaga-ios-web-verify' || 'gaga-release-6840504761' }}",
-    "cancel-in-progress": "${{ github.ref == 'refs/heads/test/gaga-ios-web-verify' }}"
+    "group": "${{ github.ref_name != 'test/gaga-standalone-20261129' && github.ref_name || 'gaga-release-6840504761' }}",
+    "cancel-in-progress": "${{ github.ref_name != 'test/gaga-standalone-20261129' }}"
   },
   "jobs": {
     "ios": {
@@ -41,9 +42,9 @@
         },
         {
           "name": "Compile the Ray-Ban Meta development app for Simulator",
-          "if": "github.ref == 'refs/heads/test/gaga-ios-web-verify'",
+          "if": "github.ref == 'refs/heads/test/gaga-ios-web-verify' || github.ref == 'refs/heads/test/gaga-leo-journal-verify'",
           "timeout-minutes": 12,
-          "run": "set -euo pipefail\napp=\"$RUNNER_TEMP/GagaMeta\"\npython3 -B prepare.py \"$app\" --meta-dat\nplutil -lint \"$app/BFA7Bridge/Info.plist\" \"$app/BFA7Bridge/BFA7Bridge.entitlements\"\nxcodebuild -quiet build -project \"$app/BFA7Bridge.xcodeproj\" -scheme BFA7Bridge -configuration Debug -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO"
+          "run": "set -euo pipefail\napp=\"$RUNNER_TEMP/GagaMeta\"\npython3 -B prepare.py \"$app\" --leo-journal\nplutil -lint \"$app/BFA7Bridge/Info.plist\" \"$app/BFA7Bridge/BFA7Bridge.entitlements\"\nxcodebuild -quiet build -project \"$app/BFA7Bridge.xcodeproj\" -scheme BFA7Bridge -configuration Debug -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO"
         },
         {
           "name": "Test glasses discovery, platform encryption and diagnostics",

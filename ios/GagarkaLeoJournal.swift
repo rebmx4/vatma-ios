@@ -1,0 +1,313 @@
+import AVFoundation
+import SwiftUI
+
+@available(iOS 26.0, *)
+@MainActor
+final class GagarkaLeoJournal: ObservableObject {
+    static let shared = GagarkaLeoJournal()
+    @Published private(set) var status = "Дневник выключен"
+    @Published private(set) var running = false
+    @Published private(set) var busy = false
+    @Published private(set) var profile = false
+    @Published private(set) var paired = GagarkaLeoReceiver.stored() != nil
+    @Published private(set) var pending = 0
+    @Published private(set) var inputName: String?
+    @Published private(set) var pairingStatus: String?
+
+    private let processor = GagarkaLeoVoiceProcessing()
+    private let delivery = GagarkaLeoNotesDelivery.shared
+    private let audio = AVAudioSession.sharedInstance()
+    private var engine: AVAudioEngine?
+    private var writer: AsyncStream<[Float]>.Continuation?
+    private var consumer: Task<Void, Never>?
+    private var watcher: Task<Void, Never>?
+    private var sender: Task<Void, Never>?
+    private var preparation: Task<Void, Never>?
+    private var preferredUID: String?
+    private var attempt = UUID()
+
+    func refresh() async {
+        profile = await processor.hasProfile
+        pending = await delivery.pendingCount()
+    }
+
+    func pair(_ pairing: String) async {
+        guard !running, !busy, let receiver = GagarkaLeoReceiver(pairing: pairing) else {
+            pairingStatus = "Код подключения не распознан"
+            return
+        }
+        busy = true
+        defer { busy = false }
+        do {
+            try await delivery.configure(receiver)
+            paired = true
+            pairingStatus = "Приёмник Obsidian подключён"
+            await sendPending()
+        } catch {
+            pairingStatus = "Приёмник недоступен. Проверь Tailscale и ПК."
+        }
+    }
+
+    func start(enrollment: Bool = false) {
+        guard !running, !busy else { return }
+        if !enrollment, !profile {
+            status = "Сначала запиши образец голоса"
+            return
+        }
+        if !enrollment, !paired {
+            status = "Сначала подключи приёмник Obsidian"
+            return
+        }
+        busy = true
+        status = "Готовлю распознавание на iPhone"
+        let id = UUID()
+        attempt = id
+        preparation = Task {
+            do {
+                guard await AVAudioApplication.requestRecordPermission() else { throw GagarkaLeoVoiceError.microphone }
+                try Task.checkCancellation()
+                try await processor.prepare(forEnrollment: enrollment)
+                guard attempt == id else { return }
+                if enrollment {
+                    try await connect(enrollment: true, attempt: id)
+                } else {
+                    running = true
+                    watch()
+                }
+            } catch {
+                guard attempt == id else { return }
+                detach()
+                status = error.localizedDescription
+            }
+            if attempt == id { busy = enrollment && engine != nil }
+        }
+    }
+
+    func stop() {
+        attempt = UUID()
+        preparation?.cancel()
+        preparation = nil
+        watcher?.cancel()
+        watcher = nil
+        running = false
+        busy = false
+        detach()
+        status = "Дневник выключен"
+        scheduleDelivery()
+    }
+
+    private func watch() {
+        let id = attempt
+        watcher = Task {
+            var nextReconnect = Date.distantPast
+            while !Task.isCancelled, attempt == id, running {
+                if let engine, !engine.isRunning || !hasGlassesRoute {
+                    detach()
+                    status = "Пауза · жду Bluetooth-микрофон Ray-Ban"
+                }
+                if engine == nil, Date() >= nextReconnect {
+                    do {
+                        try await connect(enrollment: false, attempt: id)
+                    } catch {
+                        guard !Task.isCancelled, attempt == id else { return }
+                        detach()
+                        status = "Пауза · жду Bluetooth-микрофон Ray-Ban"
+                        nextReconnect = Date().addingTimeInterval(8)
+                    }
+                }
+                scheduleDelivery()
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+    }
+
+    private var hasGlassesRoute: Bool {
+        guard let preferredUID else { return false }
+        return audio.currentRoute.inputs.contains { $0.portType == .bluetoothHFP && $0.uid == preferredUID }
+    }
+
+    private func connect(enrollment: Bool, attempt id: UUID) async throws {
+        try audio.setCategory(.playAndRecord, mode: .default, options: [.allowBluetoothHFP, .mixWithOthers])
+        try audio.setActive(true)
+        let inputs = audio.availableInputs?.filter { port in
+            let name = port.portName.lowercased()
+            return port.portType == .bluetoothHFP &&
+                ["ray-ban", "ray ban", "rb meta", "wayfarer", "headliner", "skyler"].contains { name.contains($0) }
+        } ?? []
+        guard inputs.count == 1, let chosen = inputs.first else { throw GagarkaLeoVoiceError.glasses }
+        try audio.setPreferredInput(chosen)
+        preferredUID = chosen.uid
+        for _ in 0..<16 where !hasGlassesRoute {
+            try await Task.sleep(for: .milliseconds(150))
+            guard attempt == id else { throw CancellationError() }
+        }
+        guard hasGlassesRoute else { throw GagarkaLeoVoiceError.glasses }
+        let recorder = AVAudioEngine()
+        let node = recorder.inputNode
+        let format = node.outputFormat(forBus: 0)
+        guard format.sampleRate >= 8_000, format.channelCount > 0,
+              format.commonFormat == .pcmFormatFloat32, !format.isInterleaved else {
+            throw GagarkaLeoVoiceError.format
+        }
+        let (stream, writer) = AsyncStream.makeStream(of: [Float].self, bufferingPolicy: .bufferingOldest(128))
+        self.writer = writer
+        engine = recorder
+        node.installTap(onBus: 0, bufferSize: 2048, format: format) { packet, _ in
+            guard let channel = packet.floatChannelData?.pointee, packet.frameLength > 0 else { return }
+            if case .dropped = writer.yield(Array(UnsafeBufferPointer(start: channel, count: Int(packet.frameLength)))) {
+                writer.finish()
+            }
+        }
+        recorder.prepare()
+        try recorder.start()
+        inputName = nil
+        let rate = format.sampleRate
+        // Route switches can occur after setPreferredInput returns. Discard until iOS reports Ray-Ban.
+        consumer = Task {
+            var samples = [Float]()
+            let window = Int(rate * (enrollment ? 14 : 10))
+            var confirmed = false
+            var first = Date()
+            defer {
+                if !Task.isCancelled, engine === recorder {
+                    detach()
+                    if enrollment { busy = false }
+                }
+            }
+            for await packet in stream {
+                guard !Task.isCancelled, engine === recorder else { return }
+                guard hasGlassesRoute else {
+                    samples.removeAll(keepingCapacity: true)
+                    confirmed = false
+                    continue
+                }
+                if !confirmed {
+                    confirmed = true
+                    inputName = chosen.portName
+                    status = enrollment ? "Говори своим голосом 14 секунд" : "Слушаю через Ray-Ban"
+                }
+                if samples.isEmpty { first = Date() }
+                samples.append(contentsOf: packet)
+                guard samples.count >= window else { continue }
+                let chunk = Array(samples.prefix(window))
+                samples.removeFirst(window)
+                do {
+                    if enrollment {
+                        try await processor.enroll(chunk, rate: rate)
+                        guard !Task.isCancelled, engine === recorder, hasGlassesRoute else { return }
+                        profile = true
+                        status = "Образец голоса сохранён на iPhone"
+                        return
+                    }
+                    let text = try await processor.transcribe(chunk, rate: rate)
+                    guard !Task.isCancelled, engine === recorder, hasGlassesRoute else { return }
+                    if !text.isEmpty {
+                        try await delivery.enqueue(text: text, at: first)
+                        pending = await delivery.pendingCount()
+                        scheduleDelivery()
+                    }
+                } catch {
+                    guard !Task.isCancelled, engine === recorder else { return }
+                    status = error.localizedDescription
+                    if !enrollment { running = false }
+                    return
+                }
+            }
+            if !Task.isCancelled, engine === recorder {
+                status = "Пауза · iPhone не успевает обработать звук"
+            }
+        }
+    }
+
+    private func detach() {
+        consumer?.cancel()
+        consumer = nil
+        writer?.finish()
+        writer = nil
+        if let engine {
+            engine.inputNode.removeTap(onBus: 0)
+            engine.stop()
+        }
+        engine = nil
+        preferredUID = nil
+        inputName = nil
+        try? audio.setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    private var nextSend = Date.distantPast
+
+    private func scheduleDelivery() {
+        guard sender == nil, Date() >= nextSend else { return }
+        sender = Task {
+            await sendPending()
+            nextSend = Date().addingTimeInterval(12)
+            sender = nil
+        }
+    }
+
+    func sendPending() async {
+        _ = await delivery.flush()
+        pending = await delivery.pendingCount()
+    }
+}
+
+@available(iOS 26.0, *)
+struct GagarkaLeoJournalView: View {
+    @Environment(\.dismiss) private var dismiss
+    @StateObject private var journal = GagarkaLeoJournal.shared
+    @State private var pairing = ""
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    LabeledContent("Состояние", value: journal.status)
+                    if let name = journal.inputName {
+                        LabeledContent("Микрофон", value: name)
+                    }
+                    LabeledContent("Ожидают отправки", value: "\(journal.pending)")
+                    if journal.running || journal.busy {
+                        Button("Остановить", role: .destructive) { journal.stop() }
+                    } else {
+                        Button("Включить дневник") { journal.start() }
+                            .disabled(!journal.profile || !journal.paired)
+                    }
+                } footer: {
+                    Text("Дневник может работать при заблокированном экране после включения. Расшифровка и проверка голоса выполняются на iPhone. В Obsidian отправляется текст.")
+                }
+                Section("Твой голос") {
+                    Button(journal.profile ? "Обновить образец голоса" : "Записать образец голоса") {
+                        journal.start(enrollment: true)
+                    }
+                    .disabled(journal.running || journal.busy)
+                    Text("В тихом месте надень очки и говори своим обычным голосом 14 секунд.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                Section("Obsidian") {
+                    if let message = journal.pairingStatus {
+                        Text(message)
+                    } else {
+                        Text(journal.paired ? "Приёмник подключён" : "Нужен код приёмника с ПК")
+                    }
+                    SecureField("Код приёмника", text: $pairing)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    Button("Связать с Obsidian") {
+                        let code = pairing
+                        pairing = ""
+                        Task { await journal.pair(code) }
+                    }
+                    .disabled(pairing.isEmpty || journal.running || journal.busy)
+                    Button("Отправить ожидающие") {
+                        Task { await journal.sendPending() }
+                    }
+                    .disabled(!journal.paired || journal.pending == 0)
+                }
+            }
+            .navigationTitle("Дневник Ле")
+            .toolbar { Button("Готово") { dismiss() } }
+            .task { await journal.refresh() }
+        }
+    }
+}
