@@ -47,6 +47,12 @@
           "run": "set -euo pipefail\napp=\"$RUNNER_TEMP/GagaMeta\"\npython3 -B prepare.py \"$app\" --leo-journal\nplutil -lint \"$app/BFA7Bridge/Info.plist\" \"$app/BFA7Bridge/BFA7Bridge.entitlements\"\nxcodebuild -quiet build -project \"$app/BFA7Bridge.xcodeproj\" -scheme BFA7Bridge -configuration Debug -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO"
         },
         {
+          "name": "Verify the Obsidian receiver TLS handshake on iOS",
+          "if": "github.ref == 'refs/heads/test/gaga-leo-journal-verify'",
+          "timeout-minutes": 6,
+          "run": "python3 -B test_leo_receiver_simulator.py \"$RUNNER_TEMP/GagaMeta/BFA7Bridge\""
+        },
+        {
           "name": "Test glasses discovery, platform encryption and diagnostics",
           "run": "set -euo pipefail\napp=\"$RUNNER_TEMP/BFA7Bridge/BFA7Bridge\"\nswiftc -swift-version 5 \"$app/GagarkaConnection.swift\" gagarka_connection_test.swift -o \"$RUNNER_TEMP/gagarka-connection-test\"\n\"$RUNNER_TEMP/gagarka-connection-test\"\nexecutable=\"$RUNNER_TEMP/bfa7-diagnostics-test\"\nswiftc -swift-version 5 \"$app/BFA7DiagnosticsOutbox.swift\" \"$app/BFA7Diagnostics.swift\" diagnostics_delivery_test.swift -o \"$executable\"\nBFA7_SWIFT_TEST=\"$executable\" python3 -B test_diagnostics_receiver.py\nswiftc -swift-version 5 \"$app/MIWBTAESCTR.swift\" platform_cipher_test.swift -o \"$RUNNER_TEMP/gaga-platform-cipher-test\"\n\"$RUNNER_TEMP/gaga-platform-cipher-test\"\nswiftc -swift-version 5 \"$app/MIWBTAESCTR.swift\" \"$app/XiaomiWearProtocol.swift\" \"$app/XiaomiGlassesSession.swift\" xiaomi_session_test.swift -o \"$RUNNER_TEMP/gaga-xiaomi-session-test\"\n\"$RUNNER_TEMP/gaga-xiaomi-session-test\""
         },
