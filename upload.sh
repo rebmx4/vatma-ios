@@ -53,6 +53,8 @@ entitlements = plistlib.loads(entitlement_path.read_bytes())
 assert entitlements[HOTSPOT_ENTITLEMENT] is True
 assert entitlements["com.apple.developer.networking.wifi-info"] is True
 assert info["MWDAT"]["AppLinkURLScheme"] == "gaga-meta-dat://"
+for framework in ("MWDATCore", "MWDATCamera"):
+    assert (bundle / "Frameworks" / f"{framework}.framework" / framework).is_file()
 assert (bundle / "PrivacyInfo.xcprivacy").is_file()
 options = plistlib.loads(options_path.read_bytes())
 options.update(method="app-store-connect", destination="upload",

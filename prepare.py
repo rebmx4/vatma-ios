@@ -102,6 +102,11 @@ def add_project_files(project, files, start):
 
 
 def configure_meta_project(project):
+    project = project.replace(
+        'IPHONEOS_DEPLOYMENT_TARGET = 17.0;',
+        'IPHONEOS_DEPLOYMENT_TARGET = 17.2;\n'
+        '\t\t\t\tLD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks");',
+    )
     package_id = "FA0000000000000000000001"
     package = (
         "/* Begin XCRemoteSwiftPackageReference section */\n"
