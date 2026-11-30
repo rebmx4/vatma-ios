@@ -52,6 +52,12 @@ final class GagarkaLeoJournal: ObservableObject {
             pairingStatus = "Приёмник ответил, но отклонил подключение. Используй актуальный QR с ПК."
         } catch GagarkaLeoDeliveryError.storage {
             pairingStatus = "iPhone не смог сохранить подключение. Повтори после разблокировки."
+        } catch GagarkaLeoDeliveryError.certificatePin {
+            pairingStatus = "Сертификат ПК не совпадает с QR. Открой актуальный QR на ПК."
+        } catch GagarkaLeoDeliveryError.certificateTrust {
+            pairingStatus = "iPhone не подтвердил сертификат приёмника."
+        } catch let error as URLError {
+            pairingStatus = "Ошибка подключения к приёмнику (\(error.code.rawValue))."
         } catch {
             pairingStatus = "Приёмник недоступен. Проверь Tailscale и ПК."
         }

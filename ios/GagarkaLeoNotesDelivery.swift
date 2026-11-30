@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import os
 import Security
 
 struct GagarkaLeoReceiver: Codable, Sendable {
@@ -70,28 +71,41 @@ struct GagarkaLeoReceiver: Codable, Sendable {
     }
 }
 
-enum GagarkaLeoDeliveryError: Error { case storage, receiver, rejected }
+enum GagarkaLeoDeliveryError: Error {
+    case storage, receiver, rejected, certificatePin, certificateTrust
+}
 
 private final class GagarkaLeoReceiverTrust: NSObject, URLSessionTaskDelegate, Sendable {
     private let receiver: GagarkaLeoReceiver
+    private let failure = OSAllocatedUnfairLock<GagarkaLeoDeliveryError?>(initialState: nil)
 
     init(_ receiver: GagarkaLeoReceiver) { self.receiver = receiver }
 
+    var verificationFailure: GagarkaLeoDeliveryError? {
+        failure.withLock { $0 }
+    }
+
     func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
-                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+                    completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         let source = challenge.protectionSpace
         guard source.authenticationMethod == NSURLAuthenticationMethodServerTrust,
               source.host == receiver.host, let trust = source.serverTrust,
               let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate], let leaf = chain.first else {
+            failure.withLock { $0 = .certificateTrust }
             completionHandler(.cancelAuthenticationChallenge, nil)
             return
         }
         let fingerprint = SHA256.hash(data: SecCertificateCopyData(leaf) as Data)
             .map { String(format: "%02x", $0) }.joined()
-        guard fingerprint == receiver.certificate,
-              SecTrustSetAnchorCertificates(trust, [leaf] as CFArray) == errSecSuccess,
+        guard fingerprint == receiver.certificate else {
+            failure.withLock { $0 = .certificatePin }
+            completionHandler(.cancelAuthenticationChallenge, nil)
+            return
+        }
+        guard SecTrustSetAnchorCertificates(trust, [leaf] as CFArray) == errSecSuccess,
               SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess,
               SecTrustEvaluateWithError(trust, nil) else {
+            failure.withLock { $0 = .certificateTrust }
             completionHandler(.cancelAuthenticationChallenge, nil)
             return
         }
@@ -99,7 +113,7 @@ private final class GagarkaLeoReceiverTrust: NSObject, URLSessionTaskDelegate, S
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
         completionHandler(nil)
     }
 }
@@ -122,18 +136,19 @@ actor GagarkaLeoNotesDelivery {
     init() {
         let saved = GagarkaLeoReceiver.stored()
         receiver = saved
-        http = saved.map(Self.session)
+        http = saved.map { Self.session(GagarkaLeoReceiverTrust($0)) }
         encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
     }
 
-    private static func session(_ receiver: GagarkaLeoReceiver) -> URLSession {
+    private static func session(_ trust: GagarkaLeoReceiverTrust) -> URLSession {
         let settings = URLSessionConfiguration.ephemeral
         settings.httpShouldSetCookies = false
         settings.urlCredentialStorage = nil
-        return URLSession(configuration: settings, delegate: GagarkaLeoReceiverTrust(receiver), delegateQueue: nil)
+        settings.tlsMinimumSupportedProtocolVersion = .TLSv12
+        return URLSession(configuration: settings, delegate: trust, delegateQueue: nil)
     }
 
     private func queue() throws -> URL {
@@ -149,7 +164,8 @@ actor GagarkaLeoNotesDelivery {
     }
 
     func configure(_ receiver: GagarkaLeoReceiver) async throws {
-        let probe = Self.session(receiver)
+        let trust = GagarkaLeoReceiverTrust(receiver)
+        let probe = Self.session(trust)
         do {
             let (_, response) = try await probe.data(for: receiver.request())
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw GagarkaLeoDeliveryError.rejected }
@@ -159,6 +175,7 @@ actor GagarkaLeoNotesDelivery {
             http = probe
         } catch {
             probe.invalidateAndCancel()
+            if let failure = trust.verificationFailure { throw failure }
             throw error
         }
     }

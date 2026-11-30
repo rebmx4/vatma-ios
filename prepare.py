@@ -250,6 +250,10 @@ def prepare(source_bytes, icon, output, *, meta_dat=False, leo_journal=False):
         plist["UIBackgroundModes"] = list(dict.fromkeys(plist.get("UIBackgroundModes", []) + ["audio"]))
         plist["NSMicrophoneUsageDescription"] = "Дневник Ле распознаёт твою речь через Bluetooth-микрофон Ray-Ban."
         plist["NSLocalNetworkUsageDescription"] = "Гага подключается к очкам для видео и к твоему ПК для отправки текста заметок."
+        transport = plist.setdefault("NSAppTransportSecurity", {})
+        exceptions = transport.setdefault("NSExceptionDomains", {})
+        # The diary uses HTTPS only and verifies the certificate fingerprint from the pairing QR.
+        exceptions.setdefault("100.64.0.0/10", {})["NSExceptionAllowsInsecureHTTPLoads"] = True
     plist_path.write_bytes(plistlib.dumps(plist))
 
     project_file = output / project_path
