@@ -20,7 +20,7 @@ APP_ICON = PACKAGING_DIR / "ios" / "AppIcon.png"
 GAGARKA_SOURCES = ("GagarkaConnection.swift", "GagarkaHome.swift", "GagarkaDesign.swift", "GagarkaDashboard.swift",
                    "XiaomiWearProtocol.swift", "XiaomiGlassesSession.swift", "XiaomiKeyScanner.swift")
 GAGARKA_DASHBOARD = "GagarkaDashboard.html"
-META_CAMERA_SOURCE = "GagarkaMetaCamera.swift"
+META_CAMERA_SOURCES = ("GagarkaMetaCamera.swift", "GagarkaMetaCameraStartup.swift")
 META_PACKAGE_URL = "https://github.com/meta/meta-wearables-dat-ios"
 META_PACKAGE_VERSION = "1.1.0"
 
@@ -242,7 +242,7 @@ def prepare(source_bytes, icon, output, *, meta_dat=False):
     plist_path.write_bytes(plistlib.dumps(plist))
 
     project_file = output / project_path
-    source_names = GAGARKA_SOURCES + ((META_CAMERA_SOURCE,) if meta_dat else ())
+    source_names = GAGARKA_SOURCES + (META_CAMERA_SOURCES if meta_dat else ())
     sources = [(name, "sourcecode.swift", "Sources") for name in source_names]
     files = sources + [(GAGARKA_DASHBOARD, "text.html", "Resources")]
     project = add_project_files(project_file.read_text(encoding="utf-8"), files, start=2)

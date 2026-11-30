@@ -49,20 +49,22 @@ class TestFlightGroupsTest(unittest.TestCase):
                 store.ensure_external_group()
         self.assertEqual(read.call_count, 1)
 
-    def test_adds_both_groups_once_and_checks_them(self):
+    def test_adds_build_once_through_each_group_and_checks_them(self):
         initial = {"included": []}
         linked = {"included": [group("public", store.EXTERNAL_GROUP), group("team", store.INTERNAL_GROUP, internal=True)]}
-        read = Mock(side_effect=[initial, None, linked, linked])
+        read = Mock(side_effect=[initial, None, None, initial, linked, linked])
         desired = {store.EXTERNAL_GROUP: "public", store.INTERNAL_GROUP: "team"}
         with patch.object(store, "read", read), patch.object(store.time, "sleep"):
             store.assign_groups("new-build", desired)
             store.assign_groups("new-build", desired)
         posts = [call for call in read.call_args_list if "payload" in call.kwargs]
-        self.assertEqual(len(posts), 1)
-        self.assertEqual(posts[0].args, ("/v1/builds/new-build/relationships/betaGroups",))
-        self.assertEqual(posts[0].kwargs["payload"], {"data": [
-            {"type": "betaGroups", "id": "public"}, {"type": "betaGroups", "id": "team"},
-        ]})
+        self.assertEqual([call.args for call in posts], [
+            ("/v1/betaGroups/public/relationships/builds",),
+            ("/v1/betaGroups/team/relationships/builds",),
+        ])
+        self.assertTrue(all(call.kwargs["payload"] == {"data": [
+            {"type": "builds", "id": "new-build"},
+        ]} for call in posts))
 
     def test_enables_and_checks_the_open_public_link(self):
         original = group("public", store.EXTERNAL_GROUP, publicLinkEnabled=False)

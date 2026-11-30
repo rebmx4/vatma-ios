@@ -12,16 +12,29 @@ final class GagarkaMetaCamera: ObservableObject {
     @Published private(set) var preview: UIImage?
     @Published private(set) var isStarting = false
     @Published private(set) var hasSession = false
+    @Published private(set) var isStopping = false
     @Published private(set) var hasEligibleDevice = false
     @Published private(set) var discoveredDeviceCount = 0
+    @Published private(set) var deviceReport = ""
 
     private let wearables: WearablesInterface?
     private let deviceSelector: AutoDeviceSelector?
+    private var discoveredDevices = [DeviceIdentifier]()
+    private var startup = GagarkaMetaCameraStartup()
     private var session: DeviceSession?
     private var camera: MWDATCamera.Camera?
     private let sessionListeners = ListenerTokenBag()
     private let streamListeners = ListenerTokenBag()
     private var operationID = UUID()
+    private var foreground = true
+    private var monitor: Task<Void, Never>?
+    private var permissionTask: Task<Void, Never>?
+    private let clock = ContinuousClock()
+    private var phaseStarted = ContinuousClock().now
+    private var frameCount = 0
+    private var firstFrameAt: ContinuousClock.Instant?
+    private var reportedContinuousVideo = false
+    private var lastDeviceReport: [String]?
 
     private init() {
         do {
@@ -42,13 +55,17 @@ final class GagarkaMetaCamera: ObservableObject {
         hasEligibleDevice = deviceSelector.activeDevice != nil
         for await device in deviceSelector.activeDeviceStream() {
             hasEligibleDevice = device != nil
+            if startup.phase != .idle { reportDevices() }
+            advanceStartup()
         }
     }
 
     func observeDiscoveredDevices() async {
         guard let wearables else { return }
         for await devices in wearables.devicesStream() {
+            discoveredDevices = devices
             discoveredDeviceCount = devices.count
+            reportDevices()
         }
     }
 
@@ -56,10 +73,10 @@ final class GagarkaMetaCamera: ObservableObject {
         guard let wearables else { return }
         registrationState = wearables.registrationState
         for await state in wearables.registrationStateStream() {
-            if state == .registered, registrationState != .registered, !hasSession {
-                status = "Подключение через Meta AI подтверждено"
-            }
+            let changed = state != registrationState
             registrationState = state
+            if changed, startup.phase != .idle { record("registration", result: code(state)) }
+            advanceStartup()
         }
     }
 
@@ -67,76 +84,158 @@ final class GagarkaMetaCamera: ObservableObject {
         guard let wearables, url.scheme == "gaga-meta-dat",
               URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
                 .contains(where: { $0.name == "metaWearablesAction" }) == true else { return }
+        let id = operationID
         do {
             _ = try await wearables.handleUrl(url)
+            guard operationID == id else { return }
+            registrationState = wearables.registrationState
+            advanceStartup()
         } catch {
-            status = error.localizedDescription
+            guard operationID == id, startup.phase == .registration else { return }
+            fail("registration_callback", error: error)
+        }
+    }
+
+    func setScenePhase(_ scenePhase: ScenePhase) {
+        foreground = scenePhase == .active
+        if scenePhase == .background,
+           startup.phase == .startingStream || startup.phase == .streaming {
+            stop(reason: "background")
+        } else if foreground {
+            advanceStartup()
         }
     }
 
     func connectOrPreview() async {
-        guard let wearables, let deviceSelector, !isStarting, !hasSession,
-              registrationState != .registering else { return }
+        guard let wearables, startup.phase == .idle, session == nil, registrationState != .registering else { return }
         let id = UUID()
         operationID = id
+        frameCount = 0
+        firstFrameAt = nil
+        reportedContinuousVideo = false
         isStarting = true
-        defer { if operationID == id { isStarting = false } }
-        do {
-            if wearables.registrationState != .registered {
-                status = "Подтверди подключение в Meta AI"
+        lastDeviceReport = nil
+        let registered = wearables.registrationState == .registered
+        startup.phase = registered ? .waitingForDevice : .registration
+        status = registered ? "Жду готовности Ray-Ban в Meta AI" : "Подтверди подключение в Meta AI"
+        phaseStarted = clock.now
+        record("attempt", result: "started")
+        record("registration", result: code(wearables.registrationState))
+        reportDevices()
+        startMonitoring(operation: id)
+        if registered {
+            advanceStartup()
+        } else {
+            do {
                 try await wearables.startRegistration()
-                return
+            } catch {
+                if operationID == id { fail("registration", error: error) }
             }
-            status = "Проверяю разрешение на камеру очков"
-            if try await wearables.checkPermissionStatus(.camera) != .granted {
-                guard operationID == id else { return }
-                status = "Разреши доступ к камере в Meta AI"
-                guard try await wearables.requestPermission(.camera) == .granted else {
-                    if operationID == id { status = "Meta AI не предоставил доступ к камере" }
-                    return
-                }
+        }
+    }
+
+    private func advanceStartup() {
+        guard let wearables, let deviceSelector, startup.phase != .idle else { return }
+        let previous = startup.phase
+        let action = startup.nextAction(
+            registered: wearables.registrationState == .registered,
+            deviceReady: deviceSelector.activeDevice != nil,
+            sessionStarted: session?.state == .started,
+            foreground: foreground
+        )
+        if startup.phase != previous { phaseStarted = clock.now }
+        switch action {
+        case .startSession:
+            startSession(wearables: wearables, selector: deviceSelector, operation: operationID)
+        case .checkPermission:
+            let id = operationID
+            permissionTask = Task { [weak self] in await self?.authorizeCamera(wearables: wearables, operation: id) }
+        case .startStream:
+            startCamera(operation: operationID)
+        case nil:
+            if previous == .registration, startup.phase == .waitingForDevice {
+                status = "Жду готовности Ray-Ban в Meta AI"
             }
-            guard operationID == id else { return }
-            status = "Жду, пока Meta подключит очки"
-            let clock = ContinuousClock()
-            let deadline = clock.now + .seconds(12)
-            while deviceSelector.activeDevice == nil, clock.now < deadline {
-                try await Task.sleep(for: .milliseconds(250))
-                guard operationID == id else { return }
-            }
-            guard deviceSelector.activeDevice != nil else {
-                status = "Meta не открыла подключение к очкам для камеры"
-                return
-            }
-            let nextSession = try wearables.createSession(deviceSelector: deviceSelector)
+        }
+    }
+
+    private func startSession(wearables: WearablesInterface, selector: AutoDeviceSelector, operation id: UUID) {
+        status = "Открываю сеанс Ray-Ban"
+        record("session", result: "create")
+        do {
+            let nextSession = try wearables.createSession(deviceSelector: selector)
             session = nextSession
             hasSession = true
-            status = "Подключаюсь к Ray-Ban"
+            let sessionID = ObjectIdentifier(nextSession)
             nextSession.statePublisher.listen { [weak self] state in
                 Task { @MainActor in
-                    guard let self, self.operationID == id else { return }
-                    if state == .started { self.startCamera(operation: id) }
-                    if state == .stopped { self.stop(message: "Сессия очков завершилась") }
+                    guard let self, let session = self.session, ObjectIdentifier(session) == sessionID else { return }
+                    self.handleSessionState(state, operation: id)
                 }
             }.store(in: sessionListeners)
             nextSession.errorPublisher.listen { [weak self] error in
                 Task { @MainActor in
                     guard let self, self.operationID == id else { return }
-                    self.stop(message: error.localizedDescription)
+                    self.fail("session", error: error)
                 }
             }.store(in: sessionListeners)
             try nextSession.start()
+            advanceStartup()
         } catch {
-            if operationID == id { stop(message: error.localizedDescription) }
+            fail("session_start", error: error)
+        }
+    }
+
+    private func handleSessionState(_ state: DeviceSessionState, operation id: UUID) {
+        if isStopping {
+            if state == .stopped { releaseSession() }
+            return
+        }
+        guard operationID == id else { return }
+        record("session_state", result: code(state))
+        if state == .stopped {
+            stop(message: "Сеанс Ray-Ban завершился", reason: "session_stopped")
+        } else {
+            advanceStartup()
+        }
+    }
+
+    private func authorizeCamera(wearables: WearablesInterface, operation id: UUID) async {
+        guard operationID == id else { return }
+        status = "Проверяю разрешение камеры"
+        record("permission", result: "check")
+        do {
+            let current = try await wearables.checkPermissionStatus(.camera)
+            guard operationID == id else { return }
+            record("permission_check", result: code(current))
+            if current != .granted {
+                startup.phase = .requestingPermission
+                phaseStarted = clock.now
+                status = "Разреши доступ к камере в Meta AI"
+                record("permission", result: "request")
+                let granted = try await wearables.requestPermission(.camera)
+                guard operationID == id else { return }
+                record("permission_result", result: code(granted))
+                guard granted == .granted else {
+                    stop(message: "Meta AI не выдала разрешение на камеру", reason: "permission_denied")
+                    return
+                }
+            }
+            startup.phase = .waitingToStream
+            phaseStarted = clock.now
+            status = "Камера разрешена · готовлю видео"
+            advanceStartup()
+        } catch {
+            if operationID == id { fail("permission", error: error) }
         }
     }
 
     private func startCamera(operation id: UUID) {
-        guard let session, camera == nil else { return }
+        guard let session else { return }
         do {
             let configuration = StreamConfiguration(videoCodec: .raw, resolution: .low, frameRate: 15)
             guard let nextCamera = try session.addCamera(config: configuration) else {
-                stop(message: "SDK Meta не открыл камеру очков")
+                stop(message: "SDK Meta не открыл камеру очков", reason: "camera_unavailable")
                 return
             }
             camera = nextCamera
@@ -145,40 +244,146 @@ final class GagarkaMetaCamera: ObservableObject {
                 guard let image = frame.makeUIImage() else { return }
                 Task { @MainActor in
                     guard let self, self.operationID == id else { return }
-                    if self.preview == nil { self.status = "Камера Ray-Ban передаёт видео" }
-                    self.preview = image
+                    self.receiveFrame(image)
                 }
             }.store(in: streamListeners)
             nextCamera.stream.errorPublisher.listen { [weak self] error in
                 Task { @MainActor in
                     guard let self, self.operationID == id else { return }
-                    self.stop(message: error.localizedDescription)
+                    self.fail("stream", error: error)
                 }
             }.store(in: streamListeners)
             nextCamera.stream.statePublisher.listen { [weak self] state in
-                guard state == .stopped else { return }
                 Task { @MainActor in
                     guard let self, self.operationID == id else { return }
-                    self.stop(message: "Поток с камеры очков завершился")
+                    self.record("stream_state", result: self.code(state))
+                    if state == .stopped {
+                        self.stop(message: "Поток с камеры очков завершился", reason: "stream_stopped")
+                    }
                 }
             }.store(in: streamListeners)
+            record("stream", result: "start")
             nextCamera.stream.start()
         } catch {
-            stop(message: error.localizedDescription)
+            fail("camera", error: error)
         }
     }
 
-    func stop(message: String = "Камера отключена") {
+    private func receiveFrame(_ image: UIImage) {
+        frameCount += 1
+        if firstFrameAt == nil {
+            firstFrameAt = clock.now
+            startup.phase = .streaming
+            isStarting = false
+            status = "Камера Ray-Ban передаёт видео"
+            record("first_frame", result: "received", count: 1)
+        }
+        if let firstFrameAt, !reportedContinuousVideo, clock.now - firstFrameAt >= .seconds(10) {
+            reportedContinuousVideo = true
+            record("frames", result: "after_ten_seconds", count: frameCount)
+        }
+        preview = image
+    }
+
+    private func startMonitoring(operation id: UUID) {
+        monitor = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard let self, !Task.isCancelled, self.operationID == id else { return }
+                self.reportDevices()
+                self.advanceStartup()
+                self.checkStartupDeadline()
+            }
+        }
+    }
+
+    private func checkStartupDeadline() {
+        let phase = startup.phase
+        let limit: Duration
+        switch phase {
+        case .registration, .requestingPermission: limit = .seconds(90)
+        case .waitingForDevice: limit = .seconds(45)
+        case .startingSession, .waitingToStream, .startingStream: limit = .seconds(40)
+        case .checkingPermission: limit = .seconds(30)
+        case .idle, .streaming: return
+        }
+        guard foreground, clock.now - phaseStarted >= limit else { return }
+        record("timeout", result: code(phase.rawValue), count: Int(limit.components.seconds))
+        let message: String
+        switch phase {
+        case .waitingForDevice: message = "У Meta AI нет активных очков для сеанса"
+        case .startingSession: message = "Сеанс Ray-Ban не запустился"
+        case .startingStream: message = "Видео запущено, первый кадр не пришёл"
+        case .waitingToStream: message = "Очки не вернулись к сеансу камеры"
+        default: message = "Meta AI не завершила подтверждение"
+        }
+        stop(message: message, reason: "timeout")
+    }
+
+    private func reportDevices() {
+        guard let wearables else { return }
+        let selected = deviceSelector?.activeDevice != nil
+        if hasEligibleDevice != selected { hasEligibleDevice = selected }
+        let states = discoveredDevices.map { identifier -> [String] in
+            guard let device = wearables.deviceForIdentifier(identifier) else { return ["unavailable", "unknown"] }
+            return [code(device.linkState), code(device.compatibility())]
+        }
+        deviceReport = states.map { $0.joined(separator: " / ") }.joined(separator: " · ")
+        guard startup.phase != .idle else { return }
+        let snapshot = [selected ? "active" : "waiting"] + states.flatMap { $0 }
+        guard snapshot != lastDeviceReport else { return }
+        lastDeviceReport = snapshot
+        record("selector", result: snapshot[0], count: states.count)
+        for (index, state) in states.enumerated() {
+            record("link", result: state[0], count: index + 1)
+            record("compatibility", result: state[1], count: index + 1)
+        }
+    }
+
+    private func code(_ value: Any) -> String {
+        let letters = Set("abcdefghijklmnopqrstuvwxyz0123456789_.-")
+        let description = String(describing: value).lowercased()
+        let name = String(description.prefix { letters.contains($0) }.prefix(70))
+        return name.first?.isLetter == true ? name : "unknown"
+    }
+
+    private func record(_ event: String, result: String, count: Int? = nil) {
+        BFA7Diagnostics.shared.record("meta.camera." + event, result: result, count: count)
+    }
+
+    private func fail(_ step: String, error: Error) {
+        record(step + "_error", result: code(error), count: (error as NSError).code)
+        stop(message: error.localizedDescription, reason: step)
+    }
+
+    func stop(message: String = "Камера отключена", reason: String = "stopped") {
+        if startup.phase != .idle { record("attempt", result: reason, count: frameCount) }
         operationID = UUID()
+        startup.phase = .idle
+        monitor?.cancel()
+        monitor = nil
+        permissionTask?.cancel()
+        permissionTask = nil
         streamListeners.clear()
-        sessionListeners.clear()
-        session?.stop()
-        camera = nil
-        session = nil
         preview = nil
-        hasSession = false
         isStarting = false
         status = message
+        guard let session else { return }
+        if session.state == .stopped || session.state == .idle {
+            releaseSession()
+        } else if !isStopping {
+            isStopping = true
+            session.stop()
+            if session.state == .stopped { releaseSession() }
+        }
+    }
+
+    private func releaseSession() {
+        sessionListeners.clear()
+        camera = nil
+        session = nil
+        hasSession = false
+        isStopping = false
     }
 }
 
@@ -195,9 +400,14 @@ struct GagarkaMetaCameraView: View {
                     Text(camera.status)
                         .accessibilityIdentifier("meta-camera-status")
                     if camera.registrationState == .registered {
-                        Text("Очков найдено: \(camera.discoveredDeviceCount) · Доступ к сеансу: \(camera.hasEligibleDevice ? "есть" : "ожидание")")
+                        Text("Очков найдено: \(camera.discoveredDeviceCount) · Активные очки: \(camera.hasEligibleDevice ? "да" : "ожидание")")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
+                        if !camera.deviceReport.isEmpty {
+                            Text(camera.deviceReport)
+                                .font(.footnote.monospaced())
+                                .foregroundStyle(.secondary)
+                        }
                     }
                     if let preview = camera.preview {
                         Image(uiImage: preview)
@@ -205,13 +415,14 @@ struct GagarkaMetaCameraView: View {
                             .scaledToFit()
                             .accessibilityLabel("Видео с камеры очков")
                     }
-                    if camera.hasSession {
-                        Button("Выключить камеру") { camera.stop() }
+                    if camera.isStarting || camera.hasSession {
+                        Button("Стоп") { camera.stop() }
+                            .disabled(camera.isStopping)
                     } else {
                         Button(camera.registrationState == .registered ? "Показать видео с очков" : "Подключить через Meta AI") {
                             Task { await camera.connectOrPreview() }
                         }
-                        .disabled(camera.isStarting || camera.registrationState == nil || camera.registrationState == .registering)
+                        .disabled(camera.registrationState == nil || camera.registrationState == .registering)
                     }
                 }
                 .buttonStyle(.bordered)
@@ -224,9 +435,7 @@ struct GagarkaMetaCameraView: View {
         .task { await camera.observeRegistration() }
         .task { await camera.observeDeviceAvailability() }
         .task { await camera.observeDiscoveredDevices() }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .background, camera.hasSession { camera.stop() }
-        }
+        .onChange(of: scenePhase, initial: true) { _, phase in camera.setScenePhase(phase) }
         .onDisappear { camera.stop() }
     }
 }

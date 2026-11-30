@@ -1,0 +1,29 @@
+struct GagarkaMetaCameraStartup {
+    enum Phase: String {
+        case idle, registration, waitingForDevice, startingSession, checkingPermission
+        case requestingPermission, waitingToStream, startingStream, streaming
+    }
+
+    enum Action: Equatable { case startSession, checkPermission, startStream }
+
+    var phase = Phase.idle
+
+    mutating func nextAction(registered: Bool, deviceReady: Bool, sessionStarted: Bool, foreground: Bool) -> Action? {
+        if phase == .registration, registered { phase = .waitingForDevice }
+        guard foreground else { return nil }
+
+        switch phase {
+        case .waitingForDevice where deviceReady:
+            phase = .startingSession
+            return .startSession
+        case .startingSession where sessionStarted:
+            phase = .checkingPermission
+            return .checkPermission
+        case .waitingToStream where sessionStarted:
+            phase = .startingStream
+            return .startStream
+        default:
+            return nil
+        }
+    }
+}

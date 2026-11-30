@@ -207,18 +207,18 @@ def linked_groups(build_id):
 
 def assign_groups(build_id, groups):
     targets = set(groups.values())
-    requested = False
+    requested = set()
     last_error = None
     for attempt in range(6):
         try:
             missing = targets - linked_groups(build_id)
             if not missing:
                 return
-            if not requested:
-                read(f"/v1/builds/{build_id}/relationships/betaGroups", payload={
-                    "data": [{"type": "betaGroups", "id": group_id} for group_id in sorted(missing)],
+            for group_id in sorted(missing - requested):
+                read(f"/v1/betaGroups/{group_id}/relationships/builds", payload={
+                    "data": [{"type": "builds", "id": build_id}],
                 })
-                requested = True
+                requested.add(group_id)
         except (OSError, RuntimeError) as exc:
             last_error = exc
         if attempt < 5:
