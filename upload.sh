@@ -17,6 +17,7 @@ export APP_VERSION="$app_version" BUILD_NUMBER="$build_number"
 xcodebuild -help > "$RUNNER_TEMP/bfa7-xcode-help" 2>&1 || true
 grep -q testFlightInternalTestingOnly "$RUNNER_TEMP/bfa7-xcode-help"
 python3 -B store.py enable-hotspot
+python3 -B store.py enable-wifi-info
 keychain initialize
 export CERTIFICATE_PRIVATE_KEY
 CERTIFICATE_PRIVATE_KEY="$(python3 -B -c 'import base64, os, sys; sys.stdout.buffer.write(base64.b64decode(os.environ["CERT_KEY_B64"], validate=True))')"
@@ -48,7 +49,10 @@ assert info["CFBundleShortVersionString"] == os.environ["APP_VERSION"]
 assert info["CFBundleVersion"] == os.environ["BUILD_NUMBER"]
 assert info["ITSAppUsesNonExemptEncryption"] is False
 assert int(info["DTSDKName"].removeprefix("iphoneos").split(".")[0]) >= 26
-assert plistlib.loads(entitlement_path.read_bytes())[HOTSPOT_ENTITLEMENT] is True
+entitlements = plistlib.loads(entitlement_path.read_bytes())
+assert entitlements[HOTSPOT_ENTITLEMENT] is True
+assert entitlements["com.apple.developer.networking.wifi-info"] is True
+assert info["MWDAT"]["AppLinkURLScheme"] == "gaga-meta-dat://"
 assert (bundle / "PrivacyInfo.xcprivacy").is_file()
 options = plistlib.loads(options_path.read_bytes())
 options.update(method="app-store-connect", destination="upload",

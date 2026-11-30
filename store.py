@@ -136,7 +136,7 @@ def preflight():
     return ".".join(str(part) for part in version), max([0, *integer_builds]) + 1
 
 
-def enable_hotspot():
+def enable_capability(capability_type, display_name):
     result = read("/v1/bundleIds", **{
         "filter[identifier]": BUNDLE_ID,
         "fields[bundleIds]": "identifier,bundleIdCapabilities",
@@ -148,19 +148,19 @@ def enable_hotspot():
         raise RuntimeError("Could not resolve the Gaga developer identifier")
     bundle_id = bundles[0]["id"]
     capabilities = result.get("included", [])
-    if any(item["attributes"]["capabilityType"] == "HOT_SPOT" for item in capabilities):
-        print("Hotspot Configuration is already enabled for Gaga.")
+    if any(item["attributes"]["capabilityType"] == capability_type for item in capabilities):
+        print(f"{display_name} is already enabled for Gaga.")
         return
     result = read("/v1/bundleIdCapabilities", payload={
         "data": {
             "type": "bundleIdCapabilities",
-            "attributes": {"capabilityType": "HOT_SPOT"},
+            "attributes": {"capabilityType": capability_type},
             "relationships": {"bundleId": {"data": {"type": "bundleIds", "id": bundle_id}}},
         },
     })
-    if result["data"]["attributes"]["capabilityType"] != "HOT_SPOT":
-        raise RuntimeError("Apple did not confirm Hotspot Configuration")
-    print("Enabled Hotspot Configuration for the Gaga developer identifier.")
+    if result["data"]["attributes"]["capabilityType"] != capability_type:
+        raise RuntimeError(f"Apple did not confirm {display_name}")
+    print(f"Enabled {display_name} for the Gaga developer identifier.")
 
 
 def wait_for_build(version, number):
@@ -241,6 +241,17 @@ def verify(version, number):
         "fields[buildBetaDetails]": "internalBuildState,externalBuildState",
     })["data"]["attributes"]
     internal, external = beta["internalBuildState"], beta["externalBuildState"]
+    if external == "READY_FOR_BETA_SUBMISSION":
+        submission = read("/v1/betaAppReviewSubmissions", payload={
+            "data": {
+                "type": "betaAppReviewSubmissions",
+                "relationships": {"build": {"data": {"type": "builds", "id": build_id}}},
+            },
+        })
+        print(f"Submitted TestFlight build for beta review: {submission['data']['attributes']['betaReviewState']}", flush=True)
+        external = read(f"/v1/builds/{build_id}/buildBetaDetail", **{
+            "fields[buildBetaDetails]": "externalBuildState",
+        })["data"]["attributes"]["externalBuildState"]
     print(f"Internal TestFlight {internal}; external TestFlight {external}", flush=True)
     if os.environ.get("GITHUB_ACTIONS") == "true":
         print(f"::notice title=Gaga TestFlight status::{version} ({number}) · {INTERNAL_GROUP}: {internal} · {EXTERNAL_GROUP}: {external}", flush=True)
@@ -261,7 +272,9 @@ if __name__ == "__main__":
         if os.environ.get("GITHUB_ACTIONS") == "true":
             print(f"::notice title=Gaga TestFlight build::{app_version} ({build_number})", flush=True)
     elif sys.argv[1] == "enable-hotspot":
-        enable_hotspot()
+        enable_capability("HOT_SPOT", "Hotspot Configuration")
+    elif sys.argv[1] == "enable-wifi-info":
+        enable_capability("ACCESS_WIFI_INFORMATION", "Access Wi-Fi Information")
     elif sys.argv[1] == "verify":
         app_version, build_number = Path(sys.argv[2]).read_text(encoding="utf-8").splitlines()
         verify(app_version, build_number)

@@ -37,7 +37,7 @@
         },
         {
           "name": "Prepare and verify the iOS project",
-          "run": "python3 -B prepare.py \"$RUNNER_TEMP/BFA7Bridge\"\nxcodebuild -version\napp=\"$RUNNER_TEMP/BFA7Bridge/BFA7Bridge\"\nplutil -lint \"$app/Info.plist\" \"$app/BFA7Bridge.entitlements\" \"$app/PrivacyInfo.xcprivacy\"\nxcodebuild -list -project \"$RUNNER_TEMP/BFA7Bridge/BFA7Bridge.xcodeproj\""
+          "run": "set -euo pipefail\noptions=()\nif [[ \"$GITHUB_REF_NAME\" == 'test/gaga-standalone-20261129' ]]; then options+=(--meta-dat); fi\npython3 -B prepare.py \"$RUNNER_TEMP/BFA7Bridge\" \"${options[@]}\"\nxcodebuild -version\napp=\"$RUNNER_TEMP/BFA7Bridge/BFA7Bridge\"\nplutil -lint \"$app/Info.plist\" \"$app/BFA7Bridge.entitlements\" \"$app/PrivacyInfo.xcprivacy\"\nxcodebuild -list -project \"$RUNNER_TEMP/BFA7Bridge/BFA7Bridge.xcodeproj\""
         },
         {
           "name": "Compile the Ray-Ban Meta development app for Simulator",
