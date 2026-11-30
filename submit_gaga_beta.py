@@ -21,6 +21,7 @@ def submit():
     if (app["bundleId"], app["name"], app["sku"]) != (store.BUNDLE_ID, store.DISPLAY_NAME, store.APP_SKU):
         raise RuntimeError("Unexpected App Store Connect app")
 
+    store.verify(VERSION, NUMBER)
     build_id = store.wait_for_build(VERSION, NUMBER)
     groups = [group for group in store.beta_groups() if group["attributes"]["name"] == store.EXTERNAL_GROUP
               and not group["attributes"]["isInternalGroup"]]
