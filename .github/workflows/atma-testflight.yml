@@ -1,144 +1,34 @@
 {
-  "name": "ATMA 2 - signed IPA and TestFlight upload",
-  "run-name": "ATMA signed build - ${{ inputs.revision }}",
+  "name": "ATMA TestFlight internal availability",
+  "run-name": "Verify ATMA build ${{ inputs.build }} in TestFlight",
   "on": {
     "workflow_dispatch": {
       "inputs": {
-        "revision": {
-          "description": "Exact source SHA from successful native check artifact",
+        "build": {
+          "description": "ATMA iOS build number from the verified upload",
           "required": true,
           "type": "string"
-        },
-        "verified_run_id": {
-          "description": "Successful ATMA 1 GitHub Actions run ID",
-          "required": true,
-          "type": "string"
-        },
-        "upload_to_testflight": {
-          "description": "Upload binary to App Store Connect (separate owner authorization)",
-          "required": true,
-          "type": "boolean",
-          "default": false
         }
       }
     }
   },
   "permissions": {
-    "contents": "read",
-    "actions": "read"
-  },
-  "concurrency": {
-    "group": "atma-signing",
-    "cancel-in-progress": false
-  },
-  "defaults": {
-    "run": {
-      "shell": "bash"
-    }
+    "contents": "read"
   },
   "jobs": {
-    "ios": {
-      "name": "Verify provenance, sign and optionally upload",
-      "runs-on": "macos-26",
-      "timeout-minutes": 30,
-      "env": {
-        "DEVELOPER_DIR": "/Applications/Xcode_26.4.app/Contents/Developer",
-        "CM_BUILD_DIR": "${{ github.workspace }}",
-        "HOMEBREW_NO_AUTO_UPDATE": "1",
-        "PYTHONDONTWRITEBYTECODE": "1",
-        "SOURCE_REVISION": "${{ inputs.revision }}",
-        "VERIFIED_RUN_ID": "${{ inputs.verified_run_id }}"
-      },
+    "testflight": {
+      "runs-on": "ubuntu-latest",
+      "timeout-minutes": 17,
       "steps": [
         {
-          "name": "Checkout requested source",
-          "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-          "with": {
-            "ref": "${{ inputs.revision }}",
-            "persist-credentials": false
-          }
-        },
-        {
-          "name": "Use Python 3.12",
-          "uses": "actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1",
-          "with": {
-            "python-version": "3.12"
-          }
-        },
-        {
-          "name": "Fetch successful native run metadata",
+          "name": "Wait for Apple and verify internal TestFlight access",
           "env": {
-            "GH_TOKEN": "${{ github.token }}"
-          },
-          "run": "[[ \"$SOURCE_REVISION\" =~ ^[a-f0-9]{40}$ ]]\n[[ \"$VERIFIED_RUN_ID\" =~ ^[1-9][0-9]*$ ]]\ntest \"$SOURCE_REVISION\" = \"$(git rev-parse HEAD)\"\nmkdir -p out\ncurl --fail --silent --show-error -H \"Authorization: Bearer $GH_TOKEN\" -H \"Accept: application/vnd.github+json\" \"https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs/$VERIFIED_RUN_ID\" -o out/native-run.json"
-        },
-        {
-          "name": "Download native verification evidence",
-          "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
-          "with": {
-            "name": "atma-native-${{ inputs.verified_run_id }}",
-            "run-id": "${{ inputs.verified_run_id }}",
-            "github-token": "${{ github.token }}",
-            "path": "out/verified-native"
-          }
-        },
-        {
-          "name": "Require successful native run and exact source SHA",
-          "run": "verified=\"$(python3 -B release/github_ci.py gate --run out/native-run.json --verified out/verified-native/verified-commit.txt --repository \"$GITHUB_REPOSITORY\" --run-id \"$VERIFIED_RUN_ID\" --revision \"$(git rev-parse HEAD)\")\"\nprintf \"ATMA_VERIFIED_COMMIT=%s\\n\" \"$verified\" >> \"$GITHUB_ENV\""
-        },
-        {
-          "name": "Require Apple signing secrets",
-          "env": {
-            "APP_STORE_CONNECT_ISSUER_ID": "${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}",
-            "APP_STORE_CONNECT_KEY_IDENTIFIER": "${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}",
+            "ATMA_BUILD_NUMBER": "${{ inputs.build }}",
             "APP_STORE_CONNECT_PRIVATE_KEY": "${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}",
-            "CERT_KEY_B64": "${{ secrets.CERT_KEY_B64 }}"
-          },
-          "run": "python3 - <<'PY'\nimport os\nnames = (\"APP_STORE_CONNECT_ISSUER_ID\", \"APP_STORE_CONNECT_KEY_IDENTIFIER\", \"APP_STORE_CONNECT_PRIVATE_KEY\", \"CERT_KEY_B64\")\nmissing = [name for name in names if not os.environ.get(name)]\nif missing:\n    raise SystemExit(\"Missing GitHub secrets: \" + \", \".join(missing))\nPY"
-        },
-        {
-          "name": "Apply existing revision gate",
-          "run": "bash release/ci.sh gate"
-        },
-        {
-          "name": "Validate sources and generate Xcode project",
-          "run": "bash release/ci.sh prepare"
-        },
-        {
-          "name": "Install pinned Apple signing tools in workspace",
-          "run": "python3 -m venv .cache/release-tools\n.cache/release-tools/bin/python -m pip install --disable-pip-version-check codemagic-cli-tools==0.70.0\nprintf \"%s\\n\" \"$GITHUB_WORKSPACE/.cache/release-tools/bin\" >> \"$GITHUB_PATH\""
-        },
-        {
-          "name": "Sign, archive, export and validate IPA",
-          "env": {
             "APP_STORE_CONNECT_ISSUER_ID": "${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}",
-            "APP_STORE_CONNECT_KEY_IDENTIFIER": "${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}",
-            "APP_STORE_CONNECT_PRIVATE_KEY": "${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}",
-            "CERT_KEY_B64": "${{ secrets.CERT_KEY_B64 }}"
+            "APP_STORE_CONNECT_KEY_IDENTIFIER": "${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}"
           },
-          "run": "bash release/ci.sh archive"
-        },
-        {
-          "name": "Upload validated binary to App Store Connect",
-          "if": "${{ inputs.upload_to_testflight }}",
-          "env": {
-            "APP_STORE_CONNECT_ISSUER_ID": "${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}",
-            "APP_STORE_CONNECT_KEY_IDENTIFIER": "${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}",
-            "APP_STORE_CONNECT_PRIVATE_KEY": "${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}"
-          },
-          "run": "app-store-connect publish --path \"out/ipa/ATMA.ipa\" --enable-package-validation"
-        },
-        {
-          "name": "Save signed IPA and validation logs",
-          "if": "${{ always() }}",
-          "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
-          "with": {
-            "name": "atma-signed-${{ github.run_id }}",
-            "path": "out/ipa/*.ipa\nout/*.json\nout/*.log\nout/build-number.txt",
-            "retention-days": 1,
-            "if-no-files-found": "warn",
-            "overwrite": true
-          }
+          "run": "node - <<'JS'\nconst {createPrivateKey, sign} = require('node:crypto');\nconst env = process.env, buildNumber = env.ATMA_BUILD_NUMBER, app = '6826668990';\nconst groupId = 'c1231ead-b3b9-41f5-9729-1eb911c94c97';\nif (!/^[1-9][0-9]{0,8}$/.test(buildNumber)) throw Error('Invalid build number');\nconst key = createPrivateKey(env.APP_STORE_CONNECT_PRIVATE_KEY.replace(/\\\\n/g, '\\n'));\nconst encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');\nfunction bearer() {\n  const now = Math.floor(Date.now() / 1000);\n  const signed = encode({alg: 'ES256', kid: env.APP_STORE_CONNECT_KEY_IDENTIFIER, typ: 'JWT'}) + '.' +\n    encode({iss: env.APP_STORE_CONNECT_ISSUER_ID, iat: now, exp: now + 540, aud: 'appstoreconnect-v1'});\n  return 'Bearer ' + signed + '.' + sign('sha256', Buffer.from(signed), {key, dsaEncoding: 'ieee-p1363'}).toString('base64url');\n}\nasync function request(path, body) {\n  const r = await fetch('https://api.appstoreconnect.apple.com/v1' + path, {\n    headers: {Authorization: bearer(), Accept: 'application/json', ...(body ? {'Content-Type': 'application/json'} : {})},\n    method: body ? 'POST' : 'GET', body: body && JSON.stringify(body),\n    redirect: 'error', signal: AbortSignal.timeout(20000)\n  });\n  if (r.status === 204) return null;\n  const response = await r.json();\n  if (!r.ok) {\n    const err = Error('Apple HTTP ' + r.status + ' ' + (response.errors || []).map(e => e.code).join(', '));\n    err.http = r.status;\n    throw err;\n  }\n  return response;\n}\nconst sleep = () => new Promise(resolve => setTimeout(resolve, 25000));\nconst builds = '/builds?' + new URLSearchParams({\n  'filter[app]': app, 'filter[version]': buildNumber, include: 'preReleaseVersion,buildBetaDetail,betaGroups', limit: '25'\n});\n(async () => {\n  let attached = false, last = '';\n  for (let attempt = 0; attempt < 34; attempt++) {\n    try {\n      const result = await request(builds);\n      const byId = new Map((result.included || []).map(row => [row.type + '/' + row.id, row.attributes]));\n      const resolve = rel => rel?.data && byId.get(rel.data.type + '/' + rel.data.id);\n      const row = result.data.find(row => {\n        const version = resolve(row.relationships.preReleaseVersion);\n        return row.attributes.version === buildNumber && version?.version === '1.0.1' && version?.platform === 'IOS';\n      });\n      const state = {build: buildNumber, processing: row?.attributes.processingState || 'NOT_LISTED'};\n      if (row) {\n        const detail = resolve(row.relationships.buildBetaDetail);\n        state.internal = detail?.internalBuildState;\n        const ids = (row.relationships.betaGroups?.data || []).map(item => item.id);\n        state.group = ids.includes(groupId) ? 'Test' : null;\n        if (row.attributes.expired) throw Error('Apple lists this build as expired.');\n        if (['INVALID', 'FAILED'].includes(state.processing)) throw Error('Apple rejected processing: ' + state.processing);\n        if (state.processing === 'VALID') {\n          const group = (await request('/betaGroups/' + groupId + '?fields[betaGroups]=name,isInternalGroup,hasAccessToAllBuilds')).data;\n          if (group.attributes.name !== 'Test' || group.attributes.isInternalGroup !== true) throw Error('The known internal Test group does not match.');\n          if (group.attributes.hasAccessToAllBuilds) state.group = 'Test (automatic)';\n          if (!state.group && !attached && ['READY_FOR_BETA_TESTING', 'IN_BETA_TESTING'].includes(state.internal)) {\n            await request('/builds/' + row.id + '/relationships/betaGroups', {data: [{type:'betaGroups', id: groupId}]});\n            attached = true;\n            console.log('Attached to the existing internal Test group.');\n          }\n          if (state.group && ['READY_FOR_BETA_TESTING', 'IN_BETA_TESTING'].includes(state.internal)) {\n            console.log('ATMA_TESTFLIGHT_READY ' + JSON.stringify(state));\n            return;\n          }\n          if (['MISSING_EXPORT_COMPLIANCE', 'IN_EXPORT_COMPLIANCE_REVIEW', 'PROCESSING_EXCEPTION'].includes(state.internal)) {\n            throw Error('TestFlight is blocked by ' + state.internal);\n          }\n        }\n      }\n      const next = JSON.stringify(state);\n      if (next !== last) console.log('ATMA_TESTFLIGHT_STATUS ' + next);\n      last = next;\n    } catch (e) {\n      if (![429, 500, 502, 503, 504].includes(e.http)) throw e;\n      console.log('Retrying temporary Apple HTTP ' + e.http);\n    }\n    if (attempt < 33) await sleep();\n  }\n  throw Error('Apple has not yet made the build available to the internal Test group.');\n})().catch(err => { console.error(err.message); process.exitCode = 1; });\nJS"
         }
       ]
     }
