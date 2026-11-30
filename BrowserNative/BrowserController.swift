@@ -36,7 +36,7 @@ final class BrowserController: UIViewController {
         controller.didChange = { [weak self] in self?.publish() }
         return controller
     }()
-    private let browserViewport = UIView()
+    let browserViewport = UIView()
     private var keyboardBottomConstraint: NSLayoutConstraint!
     private var windowBottomConstraint: NSLayoutConstraint!
     var ui: WKWebView!
@@ -100,28 +100,7 @@ final class BrowserController: UIViewController {
         for name in [UIResponder.keyboardWillShowNotification, UIResponder.keyboardWillHideNotification] {
             NotificationCenter.default.addObserver(self, selector: #selector(keyboardPresentationChanged(_:)), name: name, object: nil)
         }
-        let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .default()
-        if LocalUIServer.diagnosticsEnabled {
-            let source = """
-            window.__atmaStartupErrors = [];
-            const recordStartupError = value => {
-                if (window.__atmaStartupErrors.length < 20) window.__atmaStartupErrors.push(String(value).slice(0, 300));
-            };
-            addEventListener('error', event => recordStartupError(event.message || ('resource: ' + (event.target.src || event.target.href || event.target.tagName))), true);
-            addEventListener('unhandledrejection', event => recordStartupError(event.reason));
-            """
-            configuration.userContentController.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true))
-        }
-        configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "atma")
-        ui = WKWebView(frame: .zero, configuration: configuration)
-        ui.accessibilityIdentifier = "atma.ui"
-        ui.navigationDelegate = self
-        ui.isOpaque = false
-        ui.backgroundColor = .systemBackground
-        ui.scrollView.isScrollEnabled = false
-        ui.scrollView.contentInsetAdjustmentBehavior = .never
-        browserViewport.addSubview(ui)
+        installBrowserUI()
         configureDocumentControls(in: browserViewport)
         downloadCard.translatesAutoresizingMaskIntoConstraints = false
         browserViewport.addSubview(downloadCard)

@@ -7,7 +7,27 @@ final class LocalUIServer {
     private var listener: NWListener?
     private var resources: [String: URL] = [:]
     private var connections: [UUID: NWConnection] = [:]
-    private(set) var port: UInt16 = 0
+    private let defaults: UserDefaults
+    private let portLock = NSLock()
+    private var listeningPort: UInt16 = 0
+    private var preferredPort: UInt16 = 0
+    private var startRequests: [(Result<URL, Error>) -> Void] = []
+    private var interruption: (() -> Void)?
+    private var listenerID: UUID?
+    private var deadline: DispatchWorkItem?
+    private var retryIndex = 0
+    private static let retryDelays: [TimeInterval] = [0.15, 0.35, 0.75, 1.5, 2.5]
+    private static let portKey = "atma.ui.loopback.port"
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    var port: UInt16 { portLock.withLock { listeningPort } }
+
+    private func setPort(_ port: UInt16) {
+        portLock.withLock { listeningPort = port }
+    }
 
     static var diagnosticsEnabled: Bool { ProcessInfo.processInfo.arguments.contains("--atma-ui-diagnostics") }
 
@@ -39,39 +59,120 @@ final class LocalUIServer {
         return resources
     }
 
-    func start(completion: @escaping (Result<URL, Error>) -> Void) {
-        do {
-            guard let root = Bundle.main.resourceURL?.appendingPathComponent("BrowserUI", isDirectory: true) else {
-                throw BrowserFailure.invalid("Bundled BrowserUI is missing.")
+    func start(onInterruption: (() -> Void)? = nil, completion: @escaping (Result<URL, Error>) -> Void) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            if let onInterruption { self.interruption = onInterruption }
+            let port = self.port
+            if port != 0 {
+                let url = self.interfaceURL(port)
+                DispatchQueue.main.async { completion(.success(url)) }
+                return
             }
-            resources = try Self.resourceIndex(at: root)
-            Self.diagnostic("Indexed \(resources.count) resources; index readable=\(FileManager.default.isReadableFile(atPath: resources["index.html"]!.path))")
-            let saved = UserDefaults.standard.integer(forKey: "atma.ui.loopback.port")
-            port = (1024...65535).contains(saved) ? UInt16(saved) : UInt16.random(in: 49152...65535)
-            let parameters = NWParameters.tcp
-            parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!)
-            parameters.allowLocalEndpointReuse = false
-            let listener = try NWListener(using: parameters)
-            self.listener = listener
-            var didComplete = false
-            listener.stateUpdateHandler = { [weak self] state in
-                guard let self else { return }
+            self.startRequests.append(completion)
+            guard self.startRequests.count == 1 else { return }
+            self.retryIndex = 0
+            do {
+                if self.resources.isEmpty {
+                    guard let root = Bundle.main.resourceURL?.appendingPathComponent("BrowserUI", isDirectory: true) else {
+                        throw BrowserFailure.invalid("Bundled BrowserUI is missing.")
+                    }
+                    self.resources = try Self.resourceIndex(at: root)
+                }
+                let saved = self.defaults.integer(forKey: Self.portKey)
+                self.preferredPort = (1024...65535).contains(saved) ? UInt16(saved) : 0
+                self.listen()
+            } catch {
+                self.finishStart(.failure(error))
+            }
+        }
+    }
+
+    private func interfaceURL(_ port: UInt16) -> URL {
+        URL(string: "http://127.0.0.1:\(port)/?context=ios")!
+    }
+
+    private func listen() {
+        let parameters = NWParameters.tcp
+        let address = NWEndpoint.Port(rawValue: preferredPort) ?? .any
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: address)
+        parameters.allowLocalEndpointReuse = false
+        do {
+            let candidate = try NWListener(using: parameters)
+            let id = UUID()
+            listener = candidate
+            listenerID = id
+            candidate.stateUpdateHandler = { [weak self, weak candidate] state in
+                guard let self, let candidate, self.listenerID == id else { return }
                 switch state {
-                case .ready where !didComplete:
-                    didComplete = true
-                    Self.diagnostic("Listener ready on port \(self.port)")
-                    UserDefaults.standard.set(Int(self.port), forKey: "atma.ui.loopback.port")
-                    DispatchQueue.main.async { completion(.success(URL(string: "http://127.0.0.1:\(self.port)/?context=ios")!)) }
-                case .failed(let error) where !didComplete:
-                    Self.diagnostic("Listener failed: \(error)")
-                    didComplete = true; listener.cancel()
-                    DispatchQueue.main.async { completion(.failure(error)) }
+                case .ready:
+                    self.deadline?.cancel()
+                    self.deadline = nil
+                    guard self.port == 0 else { return }
+                    guard let actual = candidate.port?.rawValue, actual != 0,
+                          self.preferredPort == 0 || actual == self.preferredPort else {
+                        self.listenerFailed(BrowserFailure.invalid("Local UI listener did not report its port."))
+                        return
+                    }
+                    self.setPort(actual)
+                    self.defaults.set(Int(actual), forKey: Self.portKey)
+                    Self.diagnostic("Listener ready on port \(actual)")
+                    self.finishStart(.success(self.interfaceURL(actual)))
+                case .waiting(let error):
+                    Self.diagnostic("Listener waiting: \(error)")
+                    if self.deadline == nil { self.watchListener(id) }
+                case .failed(let error): self.listenerFailed(error)
+                case .cancelled: self.listenerFailed(BrowserFailure.invalid("Local UI listener was cancelled."))
                 default: break
                 }
             }
-            listener.newConnectionHandler = { [weak self] connection in self?.accept(connection) }
-            listener.start(queue: queue)
-        } catch { completion(.failure(error)) }
+            candidate.newConnectionHandler = { [weak self] connection in
+                guard let self, self.listenerID == id else { connection.cancel(); return }
+                self.accept(connection)
+            }
+            watchListener(id)
+            candidate.start(queue: queue)
+        } catch {
+            listenerFailed(error)
+        }
+    }
+
+    private func watchListener(_ id: UUID) {
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.listenerID == id else { return }
+            self.listenerFailed(BrowserFailure.invalid("Local UI listener did not become ready."))
+        }
+        deadline = work
+        queue.asyncAfter(deadline: .now() + 2, execute: work)
+    }
+
+    private func listenerFailed(_ error: Error) {
+        let interrupted = port != 0
+        setPort(0)
+        deadline?.cancel()
+        deadline = nil
+        listenerID = nil
+        listener?.cancel()
+        listener = nil
+        connections.values.forEach { $0.cancel() }
+        connections.removeAll()
+        Self.diagnostic("Local UI listener failed: \(error)")
+        if interrupted {
+            let notify = interruption
+            DispatchQueue.main.async { notify?() }
+        } else if retryIndex < Self.retryDelays.count {
+            let pause = Self.retryDelays[retryIndex]
+            retryIndex += 1
+            queue.asyncAfter(deadline: .now() + pause) { [weak self] in self?.listen() }
+        } else {
+            finishStart(.failure(error))
+        }
+    }
+
+    private func finishStart(_ result: Result<URL, Error>) {
+        let waiting = startRequests
+        startRequests.removeAll()
+        DispatchQueue.main.async { waiting.forEach { $0(result) } }
     }
 
     private func accept(_ connection: NWConnection) {

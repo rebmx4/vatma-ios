@@ -2421,14 +2421,32 @@ function syncPageTranslationLanguage() {
 async function shellStylesReady() {
   const styles = [...document.querySelectorAll('link[rel="stylesheet"]')];
   const loaded = () => styles.length > 0 && styles.every(link => link.sheet?.cssRules.length > 0);
-  if (!loaded() && document.readyState !== 'complete') {
-    await new Promise(resolve => window.addEventListener('load', resolve, {once:true}));
+  // The chrome can paint as soon as its styles exist. Images and wallpaper
+  // decoding must not hold up the startup acknowledgement.
+  for(let tries=0;tries<12&&!loaded()&&document.readyState!=='complete';tries++){
+    await new Promise(resolve=>setTimeout(resolve,50));
   }
   return loaded();
 }
 
+const startupAttemptID=query.get('startup');
+let startupAcknowledged=false;
+async function refreshBrowserState() {
+  const version=stateActionVersion;
+  let next=await api('state');
+  if(version!==stateActionVersion)return;
+  if(!state&&next.privateDesktop===true&&!vaultKey&&document.body.dataset.runtime==='ios'){
+    next=await api('desktop/scope',{privateDesktop:false});
+  }
+  if(version!==stateActionVersion)return;
+  consume(next);
+  if(!startupAttemptID||startupAcknowledged||!window.webkit?.messageHandlers?.atma||!document.body.dataset.mode)return;
+  startupAcknowledged=true;
+  try{await api('ui/ready',{attemptID:startupAttemptID,stylesReady:await shellStylesReady()});}
+  catch(error){startupAcknowledged=false;throw error;}
+}
+
 async function start() {
-  const attemptID = query.get('startup');
   applyAppearance();
   if (wallpaper === 'custom') {
     const isCurrent=()=>wallpaper==='custom'&&!customWallpaperURL;
@@ -2448,21 +2466,17 @@ async function start() {
   }
   renderApps();
   try {
-    const version = stateActionVersion;
-    let next = await api('state');
-    if(next.privateDesktop===true&&!vaultKey&&document.body.dataset.runtime==='ios'){
-      next=await api('desktop/scope',{privateDesktop:false});
-    }
-    if (version === stateActionVersion) consume(next);
-    if (attemptID && window.webkit?.messageHandlers?.atma && document.body.dataset.mode) {
-      await api('ui/ready', {attemptID, stylesReady:await shellStylesReady()});
-    }
+    await refreshBrowserState();
     if(savedSearchEngine||document.body.dataset.runtime==='preview')await api('preferences', {searchEngine});
     else if(state?.searchEngine)searchEngine=state.searchEngine;
     await syncPageTranslationLanguage();
   }
-  catch (error) { reportError(error.message); }
-  setInterval(async () => { const version=stateActionVersion;try { const next=await api('state');if(version===stateActionVersion)consume(next); } catch {} }, 1000);
+  catch (error) { if(!startupAttemptID)reportError(error.message); }
+  const poll=async()=>{
+    try{await refreshBrowserState();}catch{}
+    finally{setTimeout(poll,1000);}
+  };
+  setTimeout(poll,1000);
   setInterval(pollMessageBadges,30000);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)scheduleMessageBadgePoll();});
 }
