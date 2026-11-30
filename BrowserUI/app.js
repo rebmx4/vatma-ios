@@ -1548,7 +1548,8 @@ function renderPanel() {
   else if(panel==='app-icon')renderAppIconPicker();
   else if(panel==='tabs')renderTabs();
   else if(panel==='private-device')renderPrivateDevices();
-  else if(panel==='cookies')renderCookieBrowser($('sheet-content'),{api,onBack:()=>setPanel(null),reportError,t:localization.t,backLabel:'Рабочий стол'});
+  else if(panel==='cookies')renderCookieBrowser($('sheet-content'),{api,onBack:()=>setPanel(null),reportError,t:localization.t,backLabel:'Рабочий стол',
+    openPasswords:document.body.dataset.runtime==='ios'&&!state?.privateBrowsing?()=>api('website-logins/open'):null});
   else if (panel === 'files') {$('sheet-title').textContent='Загрузки';renderFiles();}
   else if (panel === 'wallpaper') renderWallpapers();
   else if (panel === 'add') renderAppForm();
@@ -1794,6 +1795,9 @@ function renderSettings() {
   const cookiesButton=settingButton('Куки и данные сайтов','globe',()=>setPanel('cookies'));cookiesButton.id='open-cookies-settings';card.append(cookiesButton);
   const downloadsButton=settingButton('Загрузки','image',()=>setPanel('files'));downloadsButton.id='open-downloads';card.append(downloadsButton);
   if(document.body.dataset.runtime==='ios'&&state?.mode==='browse'&&/^https?:\/\//i.test(state.url??'')){
+    if(!state.privateBrowsing)card.append(settingButton('Сохранить данные входа','lock',async()=>{
+      try{await api('website-logins/add');}catch(error){reportError(error.message);}
+    }));
     card.append(settingButton(state?.canDownloadPDF?(state.downloadLabels?.downloadPDF||'Скачать PDF'):'Скачать по этому адресу','download',async()=>{
       try{await api('download-current');if(panel==='settings')await setPanel(null);}
       catch(error){reportError(error.message);}
@@ -2074,21 +2078,22 @@ async function requestVault() {
     pinSetup='unlock';
   }
   renderPIN();
-  if(vaultRecord?.auth==='biometric'&&!status.available)reportError('Не удалось войти по биометрии');
+  if(vaultRecord?.auth==='biometric'&&!status.available)reportError('Не удалось подтвердить вход на устройстве');
 }
-const biometricName=()=>biometricStatus.kind==='touchID'?'Touch ID':'Face ID';
+const biometricName=()=>localization.t(biometricStatus.kind==='touchID'?'Touch ID или код устройства':
+  biometricStatus.kind==='faceID'?'Face ID или код устройства':'Код устройства');
 function renderPIN() {
   $('sheet-title').textContent='Приватный стол';
   const creating=!vaultRecord,biometricOnly=vaultRecord?.auth==='biometric';
   const artwork=`<div class="pin-lock">${brand({id:'atma-private-desktop'})}</div>`;
   const biometricText=key=>escape(localization.t(key,{method:biometricName()}));
   if(pinSetup==='biometry'){
-    $('sheet-content').innerHTML=`${artwork}<h2>Приватный стол</h2><p class="pin-subtitle" role="status">Ожидание биометрии…</p><div class="vault-choices"><button data-pin="cancel" ${pinBusy?'disabled':''}>Отмена</button></div>`;
+    $('sheet-content').innerHTML=`${artwork}<h2>Приватный стол</h2><p class="pin-subtitle" role="status">Подтверждение на устройстве…</p><div class="vault-choices"><button data-pin="cancel" ${pinBusy?'disabled':''}>Отмена</button></div>`;
     document.querySelector('[data-pin="cancel"]').addEventListener('click',()=>pinKey('cancel'));
     return;
   }
   if(creating&&pinSetup==='choice'){
-    $('sheet-content').innerHTML=`${artwork}<h2>Приватный стол</h2><p class="pin-subtitle">Выберите способ входа</p><div class="vault-choices"><button data-vault-choice="pin" ${pinBusy?'disabled':''}>Код из 6 цифр</button>${biometricStatus.available?`<button data-vault-choice="biometric" ${pinBusy?'disabled':''}>${biometricName()}</button><button data-vault-choice="both" ${pinBusy?'disabled':''}>${biometricText('Код и {method}')}</button>`:''}<button data-vault-choice="cancel" ${pinBusy?'disabled':''}>Отмена</button></div><p class="pin-note">Замок скрывает ярлыки, но не историю и входы на сайты. При входе только по биометрии ключ нельзя перенести на другое устройство.</p>`;
+    $('sheet-content').innerHTML=`${artwork}<h2>Приватный стол</h2><p class="pin-subtitle">Выберите способ входа</p><div class="vault-choices"><button data-vault-choice="pin" ${pinBusy?'disabled':''}>Код из 6 цифр</button>${biometricStatus.available?`<button data-vault-choice="biometric" ${pinBusy?'disabled':''}>${biometricName()}</button><button data-vault-choice="both" ${pinBusy?'disabled':''}>${biometricText('Код и {method}')}</button>`:''}<button data-vault-choice="cancel" ${pinBusy?'disabled':''}>Отмена</button></div><p class="pin-note">Ключ приватного стола с системной защитой привязан к этому устройству.</p>`;
     for(const button of document.querySelectorAll('[data-vault-choice]'))button.addEventListener('click',()=>{
       if(pinBusy)return;
       const choice=button.dataset.vaultChoice;
@@ -2099,7 +2104,7 @@ function renderPIN() {
     return;
   }
   if(biometricOnly){
-    $('sheet-content').innerHTML=`${artwork}<h2>Приватный стол</h2><p class="pin-subtitle">${biometricText('Вход через {method}')}</p><div class="vault-choices"><button data-vault-biometry ${!biometricStatus.available||pinBusy?'disabled':''}>${biometricText('Открыть через {method}')}</button><button data-pin="cancel">Отмена</button></div><p class="pin-note">Если биометрия изменена или код устройства отключён, ключ на этом устройстве станет недоступен.</p>`;
+    $('sheet-content').innerHTML=`${artwork}<h2>Приватный стол</h2><p class="pin-subtitle">${biometricText('Вход через {method}')}</p><div class="vault-choices"><button data-vault-biometry ${!biometricStatus.available||pinBusy?'disabled':''}>${biometricText('Открыть через {method}')}</button><button data-pin="cancel">Отмена</button></div><p class="pin-note">При отключении кода устройства защищённый ключ станет недоступен.</p>`;
   }else{
     const title=creating?(firstPin?'Повторите код':'Придумайте код'):'Введите код';
     $('sheet-content').innerHTML=`${artwork}<h2>${title}</h2><p class="pin-subtitle">6 цифр для приватного стола</p><div class="pin-dots" aria-label="Введено ${pinDigits.length} из 6 цифр">${Array.from({length:6},(_,i)=>`<i class="${i<pinDigits.length?'filled':''}"></i>`).join('')}</div><div class="pin-keypad">${['1','2','3','4','5','6','7','8','9','cancel','0','back'].map(digit=>`<button data-pin="${digit}" ${pinBusy?'disabled':''} class="${digit.length>1?'pin-small':''}">${digit==='cancel'?'Отмена':digit==='back'?'⌫':digit}</button>`).join('')}</div>${!creating&&vaultRecord?.biometric&&biometricStatus.available?`<button class="vault-biometry-link" data-vault-biometry>${biometricText('Открыть через {method}')}</button>`:''}${!creating&&!vaultRecord?.biometric&&biometricStatus.available?`<label class="vault-biometry-optin"><input type="checkbox" id="vault-enable-biometry" ${enableBiometryAfterPIN?'checked':''}> ${biometricText('Включить {method} после ввода кода')}</label>`:''}<p class="pin-note">${creating?'Код нельзя восстановить. ':''}Входы на сайты хранятся отдельно в браузере.</p>`;
@@ -2175,7 +2180,7 @@ async function unlockWithBiometry(){
   }catch{
     if(epoch!==pinEpoch)return;
     pinSetup='unlock';
-    reportError('Не удалось войти по биометрии');
+    reportError('Не удалось подтвердить вход на устройстве');
   }
   finally{if(epoch===pinEpoch){pinBusy=false;if(panel==='pin')renderPIN();}}
 }

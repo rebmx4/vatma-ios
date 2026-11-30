@@ -18,5 +18,5 @@ test('a biometric-only vault cannot be unlocked with a PIN',async()=>{
   const secret=randomVaultSecret(),id='285b4ee2-0300-4247-a7d4-931ce317156e';
   const created=await createVaultWithSecret(secret,[{id:'secret'}],id);
   assert.deepEqual((await openVaultWithSecret(secret,created.record)).items,[{id:'secret'}]);
-  await assert.rejects(openVault('123456',created.record),/Face ID/);
+  await assert.rejects(openVault('123456',created.record),/системное подтверждение/);
 });

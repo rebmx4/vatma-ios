@@ -199,6 +199,9 @@ extension BrowserController: WKScriptMessageHandlerWithReply {
             }
             return
         case "tab-previews": previews(reply); return
+        case "website-logins/open", "website-logins/add":
+            websiteLoginVault.open(fromCookies: action == "website-logins/open", reply: reply)
+            return
         case "cookies", "cookies/delete":
             let profileId = model.active.profileId
             let profile = model.profile(profileId) ?? ["id": profileId, "name": profileId]

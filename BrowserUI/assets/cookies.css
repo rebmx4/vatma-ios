@@ -9,3 +9,8 @@
 .site-data-card{display:flex;flex-direction:column;gap:6px;padding:15px;border-radius:15px;background:var(--appearance-card,#fff);color:var(--ink,#18252e);overflow-wrap:anywhere}
 .site-data-card strong{font-size:14px}.site-data-card small,.site-data-card p{font-size:12px;line-height:1.5;color:var(--appearance-muted,#69747d);margin:0}
 .site-data-remove{align-self:flex-start;padding:8px 10px;margin-top:3px;border-radius:9px;background:var(--appearance-control,#e5eaf0);color:#b94742;font-size:12px}
+
+.site-data-tabs[data-passwords=true]{grid-template-columns:repeat(3,1fr)}
+.cookie-browser .cookie-actions[hidden],.cookie-browser .files-tools[hidden]{display:none}
+.password-mask{font-size:23px;letter-spacing:.19em;color:var(--appearance-muted);margin-bottom:8px}
+.password-mask+button{min-height:44px;border-radius:13px;padding:8px 14px}

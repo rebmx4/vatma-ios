@@ -171,4 +171,13 @@ export default {
  "Замок скрывает ярлыки, но не историю и входы на сайты. При входе только по биометрии ключ нельзя перенести на другое устройство.": "The lock hides shortcuts. Website history and sign-ins are stored separately. With biometric-only access, your key stays on this device.",
  "Если биометрия изменена или код устройства отключён, ключ на этом устройстве станет недоступен.": "If your enrolled biometrics change or you turn off the device passcode, the key on this device becomes unavailable.",
  "Для входа на сайты можно использовать автозаполнение iOS.": "You can use iOS AutoFill to sign in to websites.",
+ "Сохранить данные входа": "Save login details",
+ "Открыть пароли": "Open passwords",
+ "Touch ID или код устройства": "Touch ID or device passcode",
+ "Face ID или код устройства": "Face ID or device passcode",
+ "Код устройства": "Device passcode",
+ "Подтверждение на устройстве…": "Confirm on your device…",
+ "Ключ приватного стола с системной защитой привязан к этому устройству.": "The system-protected private desktop key stays on this device.",
+ "При отключении кода устройства защищённый ключ станет недоступен.": "Turning off the device passcode makes the protected key unavailable.",
+ "Не удалось подтвердить вход на устройстве": "Could not authenticate on this device",
 };

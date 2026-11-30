@@ -21,7 +21,7 @@ export async function createVault(pin,items) {
   return{key,record:await sealVault(key,items,{version:1,iterations:ITERATIONS,salt:encode(salt)})};
 }
 export async function openVault(pin,record) {
-  if(record?.auth==='biometric')throw new Error('Для этого стола нужен Face ID');
+  if(record?.auth==='biometric')throw new Error('Для этого стола требуется системное подтверждение');
   const {salt,iv}=validateRecord(record);
   const key=await derive(pin,salt);
   const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv},key,decode(record.ciphertext));
