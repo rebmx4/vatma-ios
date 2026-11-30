@@ -1,7 +1,8 @@
-name: Check Gaga TestFlight build 3
+name: Check Gaga TestFlight build 4
 on:
   push:
-    branches: [ops/gaga-status-3]
+    branches: [ops/gaga-status-4]
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -22,4 +23,4 @@ jobs:
           APP_STORE_CONNECT_KEY_IDENTIFIER: ${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
           APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
-        run: python -B .github/gaga_access_check.py
+        run: python -B gaga_public_status.py
