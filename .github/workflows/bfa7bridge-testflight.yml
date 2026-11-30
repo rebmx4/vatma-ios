@@ -12,8 +12,8 @@
     "contents": "read"
   },
   "concurrency": {
-    "group": "gaga-testflight-6840504761",
-    "cancel-in-progress": false
+    "group": "${{ github.ref == 'refs/heads/test/gaga-ios-web-verify' && 'gaga-ios-web-verify' || 'gaga-testflight-6840504761' }}",
+    "cancel-in-progress": "${{ github.ref == 'refs/heads/test/gaga-ios-web-verify' }}"
   },
   "jobs": {
     "ios": {
@@ -40,6 +40,12 @@
           "run": "python3 -B prepare.py \"$RUNNER_TEMP/BFA7Bridge\"\nxcodebuild -version\napp=\"$RUNNER_TEMP/BFA7Bridge/BFA7Bridge\"\nplutil -lint \"$app/Info.plist\" \"$app/BFA7Bridge.entitlements\" \"$app/PrivacyInfo.xcprivacy\"\nxcodebuild -list -project \"$RUNNER_TEMP/BFA7Bridge/BFA7Bridge.xcodeproj\""
         },
         {
+          "name": "Compile the iOS dashboard for Simulator",
+          "if": "github.ref == 'refs/heads/test/gaga-ios-web-verify'",
+          "timeout-minutes": 6,
+          "run": "xcodebuild -quiet build -project \"$RUNNER_TEMP/BFA7Bridge/BFA7Bridge.xcodeproj\" -scheme BFA7Bridge -configuration Debug -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO"
+        },
+        {
           "name": "Test glasses discovery, platform encryption and diagnostics",
           "run": "set -euo pipefail\napp=\"$RUNNER_TEMP/BFA7Bridge/BFA7Bridge\"\nswiftc -swift-version 5 \"$app/GagarkaConnection.swift\" gagarka_connection_test.swift -o \"$RUNNER_TEMP/gagarka-connection-test\"\n\"$RUNNER_TEMP/gagarka-connection-test\"\nexecutable=\"$RUNNER_TEMP/bfa7-diagnostics-test\"\nswiftc -swift-version 5 \"$app/BFA7DiagnosticsOutbox.swift\" \"$app/BFA7Diagnostics.swift\" diagnostics_delivery_test.swift -o \"$executable\"\nBFA7_SWIFT_TEST=\"$executable\" python3 -B test_diagnostics_receiver.py\nswiftc -swift-version 5 \"$app/MIWBTAESCTR.swift\" platform_cipher_test.swift -o \"$RUNNER_TEMP/gaga-platform-cipher-test\"\n\"$RUNNER_TEMP/gaga-platform-cipher-test\""
         },
@@ -49,10 +55,12 @@
         },
         {
           "name": "Compile and launch on an iPhone simulator",
+          "if": "github.ref == 'refs/heads/test/gaga-standalone-20261129'",
           "run": "set -euo pipefail\nproject=\"$RUNNER_TEMP/BFA7Bridge/BFA7Bridge.xcodeproj\"\nderived=\"$RUNNER_TEMP/bfa7-simulator-build\"\nsimulator=\"$(xcrun simctl list devices available --json | python3 -B -c 'import json, sys; devices = [d for group in json.load(sys.stdin)[\"devices\"].values() for d in group if d[\"name\"].startswith(\"iPhone\")]; print(devices[0][\"udid\"])')\"\ntrap 'xcrun simctl shutdown \"$simulator\" >/dev/null 2>&1 || true' EXIT\nxcodebuild -quiet build -project \"$project\" -scheme BFA7Bridge -configuration Debug \\\n  -destination \"platform=iOS Simulator,id=$simulator\" -derivedDataPath \"$derived\" \\\n  CODE_SIGNING_ALLOWED=NO\nxcrun simctl boot \"$simulator\"\nxcrun simctl bootstatus \"$simulator\" -b\nxcrun simctl install \"$simulator\" \"$derived/Build/Products/Debug-iphonesimulator/BFA7Bridge.app\"\nbundle=\"$(python3 -B -c 'from prepare import BUNDLE_ID; print(BUNDLE_ID)')\"\nxcrun simctl launch \"$simulator\" \"$bundle\"\nsleep 3\nxcrun simctl io \"$simulator\" screenshot \"$RUNNER_TEMP/atma-dashboard.png\""
         },
         {
           "name": "Save the simulator screenshot",
+          "if": "github.ref == 'refs/heads/test/gaga-standalone-20261129'",
           "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
           "with": {
             "name": "atma-dashboard-preview",
