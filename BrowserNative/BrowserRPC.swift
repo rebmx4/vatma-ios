@@ -199,12 +199,6 @@ extension BrowserController: WKScriptMessageHandlerWithReply {
             }
             return
         case "tab-previews": previews(reply); return
-        case "cookies/passwords/authenticate":
-            guard panel == "cookies", UIApplication.shared.applicationState == .active else {
-                reply("cancelled", nil); return
-            }
-            cookiePasswordAccess.authenticate(reason: try string("reason", body), reply: reply)
-            return
         case "cookies", "cookies/delete":
             let profileId = model.active.profileId
             let profile = model.profile(profileId) ?? ["id": profileId, "name": profileId]

@@ -269,7 +269,7 @@ export default {
   "Подтвердить удаление": "Conferma eliminazione",
   "Удалить все cookie": "Elimina tutti i cookie",
   "ATMA не хранит пароли сайтов": "ATMA non conserva le password dei siti",
-  "Пароли, сохранённые через автозаполнение iOS, доступны в приложении «Пароли» или в «Настройки → Пароли» на iOS 17.": "Le password salvate con la compilazione automatica di iOS sono nell’app Password o in Impostazioni → Password su iOS 17.",
+  "ATMA не сохраняет пароли, введённые на сайтах. При входе они передаются самому сайту. Cookie и токены входа здесь не показываются как пароли.": "ATMA non salva le password che inserisci nei siti. Quando accedi, vengono inviate al sito stesso. Cookie e token di accesso non vengono mostrati qui come password.",
   "Локальное хранилище": "Archiviazione locale",
   "Хранилище сеанса": "Archiviazione della sessione",
   "Базы данных сайта": "Database dei siti",
@@ -349,7 +349,5 @@ export default {
  "Входы на сайты хранятся отдельно в браузере.": "Gli accessi ai siti sono conservati separatamente nel browser.",
  "Замок скрывает ярлыки, но не историю и входы на сайты. При входе только по биометрии ключ нельзя перенести на другое устройство.": "Il blocco nasconde i collegamenti. La cronologia e gli accessi ai siti sono conservati separatamente. Con l’accesso solo biometrico, la chiave rimane su questo dispositivo.",
  "Если биометрия изменена или код устройства отключён, ключ на этом устройстве станет недоступен.": "Se modifichi i dati biometrici registrati o disattivi il codice del dispositivo, la chiave su questo dispositivo non sarà più disponibile.",
-  "Открыть через Face ID": "Sblocca con Face ID",
-  "Подтвердите Face ID, чтобы открыть раздел «Пароли» в ATMA.": "Conferma la tua identità con Face ID per aprire Password in ATMA.",
-  "Для доступа к паролям нужен настроенный Face ID.": "Configura Face ID per accedere a Password.",
+ "Для входа на сайты можно использовать автозаполнение iOS.": "Puoi usare la compilazione automatica di iOS per accedere ai siti web.",
 };

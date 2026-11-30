@@ -269,7 +269,7 @@ export default {
   "Подтвердить удаление": "Confirmar eliminación",
   "Удалить все cookie": "Eliminar todas las cookies",
   "ATMA не хранит пароли сайтов": "ATMA no almacena las contraseñas de los sitios",
-  "Пароли, сохранённые через автозаполнение iOS, доступны в приложении «Пароли» или в «Настройки → Пароли» на iOS 17.": "Las contraseñas guardadas con Autorrelleno de iOS están en la app Contraseñas o en Ajustes → Contraseñas en iOS 17.",
+  "ATMA не сохраняет пароли, введённые на сайтах. При входе они передаются самому сайту. Cookie и токены входа здесь не показываются как пароли.": "ATMA no guarda las contraseñas que introduces en los sitios. Al iniciar sesión, se envían al sitio. Las cookies y los tokens de acceso no se muestran aquí como contraseñas.",
   "Локальное хранилище": "Almacenamiento local",
   "Хранилище сеанса": "Almacenamiento de sesión",
   "Базы данных сайта": "Bases de datos de sitios",
@@ -349,7 +349,5 @@ export default {
  "Входы на сайты хранятся отдельно в браузере.": "Las sesiones de los sitios web se guardan por separado en el navegador.",
  "Замок скрывает ярлыки, но не историю и входы на сайты. При входе только по биометрии ключ нельзя перенести на другое устройство.": "El bloqueo oculta los accesos directos. El historial y las sesiones web se guardan por separado. Si solo usas biometría, tu clave se queda en este dispositivo.",
  "Если биометрия изменена или код устройства отключён, ключ на этом устройстве станет недоступен.": "Si cambias la biometría registrada o desactivas el código del dispositivo, la clave dejará de estar disponible.",
-  "Открыть через Face ID": "Desbloquear con Face ID",
-  "Подтвердите Face ID, чтобы открыть раздел «Пароли» в ATMA.": "Confirma tu identidad con Face ID para abrir Contraseñas en ATMA.",
-  "Для доступа к паролям нужен настроенный Face ID.": "Configura Face ID para acceder a Contraseñas.",
+ "Для входа на сайты можно использовать автозаполнение iOS.": "Puedes usar Autorrelleno de iOS para iniciar sesión en sitios web.",
 };

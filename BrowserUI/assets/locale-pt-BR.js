@@ -269,7 +269,7 @@ export default {
   "Подтвердить удаление": "Confirmar exclusão",
   "Удалить все cookie": "Excluir todos os cookies",
   "ATMA не хранит пароли сайтов": "O ATMA não armazena senhas de sites",
-  "Пароли, сохранённые через автозаполнение iOS, доступны в приложении «Пароли» или в «Настройки → Пароли» на iOS 17.": "As senhas salvas com o Preenchimento Automático do iOS estão no app Senhas ou em Ajustes → Senhas no iOS 17.",
+  "ATMA не сохраняет пароли, введённые на сайтах. При входе они передаются самому сайту. Cookie и токены входа здесь не показываются как пароли.": "O ATMA não salva senhas digitadas nos sites. Ao entrar, elas são enviadas ao próprio site. Cookies e tokens de acesso não são exibidos aqui como senhas.",
   "Локальное хранилище": "Armazenamento local",
   "Хранилище сеанса": "Armazenamento da sessão",
   "Базы данных сайта": "Bancos de dados de sites",
@@ -349,7 +349,5 @@ export default {
  "Входы на сайты хранятся отдельно в браузере.": "As sessões dos sites são armazenadas separadamente no navegador.",
  "Замок скрывает ярлыки, но не историю и входы на сайты. При входе только по биометрии ключ нельзя перенести на другое устройство.": "O bloqueio oculta os atalhos. O histórico e as sessões dos sites são armazenados separadamente. Com acesso apenas biométrico, sua chave fica neste dispositivo.",
  "Если биометрия изменена или код устройства отключён, ключ на этом устройстве станет недоступен.": "Se você alterar a biometria cadastrada ou desativar o código do dispositivo, a chave deste dispositivo ficará indisponível.",
-  "Открыть через Face ID": "Desbloquear com Face ID",
-  "Подтвердите Face ID, чтобы открыть раздел «Пароли» в ATMA.": "Confirme sua identidade com o Face ID para abrir Senhas no ATMA.",
-  "Для доступа к паролям нужен настроенный Face ID.": "Configure o Face ID para acessar Senhas.",
+ "Для входа на сайты можно использовать автозаполнение iOS.": "Você pode usar o Preenchimento Automático do iOS para entrar em sites.",
 };

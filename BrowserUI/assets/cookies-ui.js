@@ -10,7 +10,7 @@ const TYPE_NAMES={
   WKWebsiteDataTypeFetchCache:'Кеш сайта',
 };
 
-export function renderCookieBrowser(root,{api,onBack,reportError,t=value=>value,backLabel='Рабочий стол'}){
+export async function renderCookieBrowser(root,{api,onBack,reportError,t=value=>value,backLabel='Рабочий стол'}){
   const make=(tag,className,text)=>{
     const node=document.createElement(tag);
     if(className)node.className=className;
@@ -24,9 +24,9 @@ export function renderCookieBrowser(root,{api,onBack,reportError,t=value=>value,
   const explanation=make('p','site-data-explanation','Здесь видны сайты, типы локальных данных и cookie без секретных значений. Данные на серверах сайтов браузеру недоступны.');
   const profile=make('p','file-meta','Загрузка…');
   const tabs=make('div','site-data-tabs');
-  const siteTab=make('button','','Сайты'),cookieTab=make('button','','Cookie'),passwordTab=make('button','','Пароли');
-  siteTab.id='site-data-tab';cookieTab.id='cookie-data-tab';passwordTab.id='password-data-tab';
-  tabs.append(siteTab,cookieTab,passwordTab);
+  const siteTab=make('button','','Сайты'),cookieTab=make('button','','Cookie');
+  siteTab.id='site-data-tab';cookieTab.id='cookie-data-tab';
+  tabs.append(siteTab,cookieTab);
   const controls=make('div','cookie-actions');
   const selectAll=make('button','secondary-button','Выбрать все');selectAll.id='cookies-select-all';
   const removeSelected=make('button','secondary-button','Удалить выбранные');removeSelected.id='cookies-delete-selected';
@@ -38,7 +38,6 @@ export function renderCookieBrowser(root,{api,onBack,reportError,t=value=>value,
   label.append(search);tools.append(label);
   root.append(back,heading,explanation,profile,tabs,controls,list,tools);
   let cookies=[],records=[],selected=new Set(),busy=false,active='sites',confirmAll=false,confirmTimer;
-  let passwordsUnlocked=false,passwordAttempt=null;
   const current=()=>list.isConnected;
   const filteredCookies=()=>cookies.filter(row=>`${row.domain} ${row.name}`.toLocaleLowerCase().includes(search.value.toLocaleLowerCase()));
   const filteredSites=()=>records.filter(row=>row.name.toLocaleLowerCase().includes(search.value.toLocaleLowerCase()));
@@ -46,7 +45,6 @@ export function renderCookieBrowser(root,{api,onBack,reportError,t=value=>value,
   function resetConfirmation(){confirmAll=false;clearTimeout(confirmTimer);updateControls();}
   function updateControls(){
     const cookieMode=active==='cookies';
-    controls.hidden=active==='passwords';tools.hidden=active==='passwords';
     selectAll.hidden=removeSelected.hidden=!cookieMode;
     selectAll.disabled=busy||!cookies.length;
     removeSelected.disabled=busy||!selected.size;
@@ -55,7 +53,6 @@ export function renderCookieBrowser(root,{api,onBack,reportError,t=value=>value,
     removeAll.textContent=confirmAll?t('Подтвердить удаление'):t(cookieMode?'Удалить все cookie':'Удалить данные всех сайтов');
     siteTab.setAttribute('aria-selected',String(active==='sites'));
     cookieTab.setAttribute('aria-selected',String(cookieMode));
-    passwordTab.setAttribute('aria-selected',String(active==='passwords'));
   }
   function detailRow(table,name,value){
     const row=make('div','cookie-detail-row'),key=make('span','',name),content=make('code','',String(value));
@@ -91,25 +88,9 @@ export function renderCookieBrowser(root,{api,onBack,reportError,t=value=>value,
       card.append(name,types,remove);list.append(card);
     }
   }
-  function renderPasswords(){
-    const card=make('div','site-data-card');
-    if(passwordsUnlocked){
-      card.append(make('strong','','ATMA не хранит пароли сайтов'),make('p','','Пароли, сохранённые через автозаполнение iOS, доступны в приложении «Пароли» или в «Настройки → Пароли» на iOS 17.'));
-    }else{
-      const mask=make('div','password-mask');
-      mask.textContent='••••••••';
-      mask.setAttribute('aria-hidden','true');
-      const unlock=make('button','secondary-button','Открыть через Face ID');
-      unlock.id='unlock-cookie-passwords';
-      unlock.disabled=passwordAttempt!==null;
-      unlock.addEventListener('click',authenticatePasswords);
-      card.append(mask,unlock);
-    }
-    list.append(card);
-  }
   function render(){
     list.replaceChildren();
-    if(active==='sites')renderSites();else if(active==='cookies')renderCookies();else renderPasswords();
+    if(active==='sites')renderSites();else renderCookies();
     updateControls();
   }
   async function refresh(){
@@ -129,40 +110,9 @@ export function renderCookieBrowser(root,{api,onBack,reportError,t=value=>value,
     try{await api('site-data/delete',selection);selected.clear();await refresh();}
     catch(error){if(current())reportError(error.message);}finally{busy=false;if(current())resetConfirmation();}
   }
-  function lockPasswords(){
-    passwordAttempt=null;
-    passwordsUnlocked=false;
-    if(active==='passwords'&&current())render();
-  }
-  async function authenticatePasswords(){
-    if(passwordAttempt||passwordsUnlocked||active!=='passwords')return;
-    const attempt={};
-    passwordAttempt=attempt;
-    reportError('');
-    render();
-    const result=await api('cookies/passwords/authenticate',{reason:t('Подтвердите Face ID, чтобы открыть раздел «Пароли» в ATMA.')}).catch(()=> 'cancelled');
-    if(!current()||passwordAttempt!==attempt)return;
-    passwordAttempt=null;
-    passwordsUnlocked=result==='unlocked'&&!document.hidden;
-    render();
-    if(result==='unavailable')reportError(t('Для доступа к паролям нужен настроенный Face ID.'));
-  }
-  function switchTab(value){
-    if(active===value)return;
-    active=value;
-    passwordAttempt=null;
-    passwordsUnlocked=false;
-    reportError('');
-    resetConfirmation();
-    render();
-    if(value==='passwords')void authenticatePasswords();
-  }
-  const lockWhenHidden=()=>{if(document.hidden&&passwordsUnlocked)lockPasswords();};
-  document.addEventListener('visibilitychange',lockWhenHidden);
-  window.addEventListener('atma-lock-cookie-passwords',lockPasswords);
+  function switchTab(value){active=value;resetConfirmation();render();}
   siteTab.addEventListener('click',()=>switchTab('sites'));
   cookieTab.addEventListener('click',()=>switchTab('cookies'));
-  passwordTab.addEventListener('click',()=>switchTab('passwords'));
   search.addEventListener('input',render);
   selectAll.addEventListener('click',()=>{selected=new Set(filteredCookies().map(row=>row.id));render();});
   removeSelected.addEventListener('click',()=>removeCookies({ids:[...selected]}));
@@ -171,16 +121,5 @@ export function renderCookieBrowser(root,{api,onBack,reportError,t=value=>value,
     if(active==='cookies')removeCookies({all:true});else removeSites({all:true});
   });
   updateControls();
-  void refresh().catch(error=>{
-    if(!current())return;
-    profile.textContent='';
-    if(active!=='passwords')list.replaceChildren(make('p','files-empty',error.message));
-  });
-  return ()=>{
-    passwordAttempt=null;
-    passwordsUnlocked=false;
-    clearTimeout(confirmTimer);
-    document.removeEventListener('visibilitychange',lockWhenHidden);
-    window.removeEventListener('atma-lock-cookie-passwords',lockPasswords);
-  };
+  try{await refresh();}catch(error){if(current()){list.replaceChildren(make('p','files-empty',error.message));profile.textContent='';}}
 }

@@ -341,7 +341,6 @@ async function api(action, body) {
     return {url:response.url,dataUrl};
   }
 
-  if(action==='cookies/passwords/authenticate')return 'unavailable';
   if(action==='cookies'||action==='cookies/delete')return previewCookieRequest(action,body);
   if(action==='site-data'||action==='site-data/delete')return {records:[],preview:true};
   if(action.startsWith('media/'))return previewMediaRequest(action,body);
@@ -1513,9 +1512,7 @@ async function setPanel(name, options = {}) {
     }
   }
 }
-let disposeCookiePanel;
 function renderPanel() {
-  disposeCookiePanel?.();disposeCookiePanel=null;
   closeShortcutMenu();
   $('sheet-saved-heading').hidden=true;
   const error = $('sheet-error');
@@ -1551,7 +1548,7 @@ function renderPanel() {
   else if(panel==='app-icon')renderAppIconPicker();
   else if(panel==='tabs')renderTabs();
   else if(panel==='private-device')renderPrivateDevices();
-  else if(panel==='cookies')disposeCookiePanel=renderCookieBrowser($('sheet-content'),{api,onBack:()=>setPanel(null),reportError,t:localization.t,backLabel:'Рабочий стол'});
+  else if(panel==='cookies')renderCookieBrowser($('sheet-content'),{api,onBack:()=>setPanel(null),reportError,t:localization.t,backLabel:'Рабочий стол'});
   else if (panel === 'files') {$('sheet-title').textContent='Загрузки';renderFiles();}
   else if (panel === 'wallpaper') renderWallpapers();
   else if (panel === 'add') renderAppForm();
@@ -1824,6 +1821,12 @@ function renderSettings() {
       `<small data-no-translate>${escape(timezone.replaceAll('_',' '))}</small>`:
       '<select id="site-timezone" aria-label="Часовой пояс"><option value="Europe/Moscow">Москва</option><option value="UTC">UTC</option><option value="Europe/Berlin">Берлин</option><option value="America/New_York">Нью-Йорк</option><option value="Asia/Dubai">Дубай</option></select>'}</div>`;
   $('sheet-content').append(preferences);
+  if(document.body.dataset.runtime==='ios'){
+    const note=document.createElement('p');
+    note.className='sheet-note';
+    note.textContent='Для входа на сайты можно использовать автозаполнение iOS.';
+    $('sheet-content').append(note);
+  }
   $('search-engine').value = searchEngine;
   bindInterfaceLanguage($('interface-language'));
   if(useDeviceLanguage||useDeviceTimezone){const note=document.createElement('p');note.className='sheet-note';note.textContent='Язык и часовой пояс сайтов определяет iOS.';$('sheet-content').append(note);}

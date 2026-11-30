@@ -269,7 +269,7 @@ export default {
   "Подтвердить удаление": "Löschen bestätigen",
   "Удалить все cookie": "Alle Cookies löschen",
   "ATMA не хранит пароли сайтов": "ATMA speichert keine Website-Passwörter",
-  "Пароли, сохранённые через автозаполнение iOS, доступны в приложении «Пароли» или в «Настройки → Пароли» на iOS 17.": "Mit iOS-AutoFill gespeicherte Passwörter findest du in der App „Passwörter“ oder unter „Einstellungen → Passwörter“ in iOS 17.",
+  "ATMA не сохраняет пароли, введённые на сайтах. При входе они передаются самому сайту. Cookie и токены входа здесь не показываются как пароли.": "ATMA speichert keine Passwörter, die du auf Websites eingibst. Beim Anmelden werden sie an die Website gesendet. Cookies und Anmelde-Tokens erscheinen hier nicht als Passwörter.",
   "Локальное хранилище": "Lokaler Speicher",
   "Хранилище сеанса": "Sitzungsspeicher",
   "Базы данных сайта": "Website-Datenbanken",
@@ -349,7 +349,5 @@ export default {
  "Входы на сайты хранятся отдельно в браузере.": "Website-Anmeldungen werden separat im Browser gespeichert.",
  "Замок скрывает ярлыки, но не историю и входы на сайты. При входе только по биометрии ключ нельзя перенести на другое устройство.": "Die Sperre verbirgt Verknüpfungen. Verlauf und Website-Anmeldungen werden separat gespeichert. Bei rein biometrischem Zugriff bleibt der Schlüssel auf diesem Gerät.",
  "Если биометрия изменена или код устройства отключён, ключ на этом устройстве станет недоступен.": "Wenn du die hinterlegte Biometrie änderst oder den Gerätecode deaktivierst, ist der Schlüssel auf diesem Gerät nicht mehr verfügbar.",
-  "Открыть через Face ID": "Mit Face ID entsperren",
-  "Подтвердите Face ID, чтобы открыть раздел «Пароли» в ATMA.": "Bestätige deine Identität mit Face ID, um „Passwörter“ in ATMA zu öffnen.",
-  "Для доступа к паролям нужен настроенный Face ID.": "Richte Face ID ein, um auf „Passwörter“ zuzugreifen.",
+ "Для входа на сайты можно использовать автозаполнение iOS.": "Für die Anmeldung auf Websites kannst du das automatische Ausfüllen von iOS nutzen.",
 };

@@ -43,10 +43,7 @@ final class BrowserController: UIViewController {
     var historyObservations: [String: [NSKeyValueObservation]] = [:]
     var windowOpeners: [String: String] = [:]
     var mode = "home"
-    let cookiePasswordAccess = CookiePasswordAccess()
-    var panel: String? {
-        didSet { if oldValue == "cookies", panel != oldValue { cookiePasswordAccess.invalidate() } }
-    }
+    var panel: String?
     var nativeError: String?
     var addressEditingTabID: String?
     var tabPreviews: [String: TabPreview] = [:]
@@ -102,8 +99,6 @@ final class BrowserController: UIViewController {
         for name in [UIResponder.keyboardWillShowNotification, UIResponder.keyboardWillHideNotification] {
             NotificationCenter.default.addObserver(self, selector: #selector(keyboardPresentationChanged(_:)), name: name, object: nil)
         }
-        NotificationCenter.default.addObserver(self, selector: #selector(lockCookiePasswords(_:)),
-                                               name: UIApplication.didEnterBackgroundNotification, object: nil)
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
         if LocalUIServer.diagnosticsEnabled {
