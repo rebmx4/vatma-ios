@@ -22,14 +22,4 @@ jobs:
           APP_STORE_CONNECT_KEY_IDENTIFIER: ${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
           APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
-        run: |
-          python -B - <<'PY'
-          import store
-
-          build_id = store.wait_for_build("1.0.0", "3")
-          detail = store.read(f"/v1/builds/{build_id}/buildBetaDetail", **{
-              "fields[buildBetaDetails]": "internalBuildState,externalBuildState",
-          })["data"]["attributes"]
-          brief = f'1.0.0 (3) · internal: {detail["internalBuildState"]} · external: {detail["externalBuildState"]}'
-          print(f"::notice title=Live Gaga TestFlight status::{brief}", flush=True)
-          PY
+        run: python -B .github/gaga_access_check.py
