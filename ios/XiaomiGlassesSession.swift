@@ -1,13 +1,54 @@
 import Foundation
 import Security
 
+enum XiaomiLinkFailure: String, Equatable {
+    case keyRequired = "key_required"
+    case keyFormat = "key_format"
+    case randomUnavailable = "random_unavailable"
+    case channelTimeout = "channel_timeout"
+    case verifyTimeout = "verify_timeout"
+    case confirmTimeout = "confirm_timeout"
+    case verifyRejected = "verify_rejected"
+    case verifyIncomplete = "verify_incomplete"
+    case signatureMismatch = "signature_mismatch"
+    case confirmRejected = "confirm_rejected"
+    case batteryEncryption = "battery_encryption_failed"
+
+    var title: String {
+        switch self {
+        case .keyRequired: return "Введи ключ очков"
+        case .keyFormat: return "Нужен ключ из 32 шестнадцатеричных символов"
+        case .randomUnavailable: return "iPhone не смог создать случайный запрос"
+        case .channelTimeout: return "Очки не ответили на открытие канала FE95"
+        case .verifyTimeout: return "Очки не прислали ответ для проверки ключа"
+        case .confirmTimeout: return "Очки не подтвердили сессию"
+        case .verifyRejected: return "Очки отклонили проверку ключа"
+        case .verifyIncomplete: return "Очки прислали неполный ответ проверки ключа"
+        case .signatureMismatch: return "Ключ не совпал с подписью очков"
+        case .confirmRejected: return "Очки отклонили подтверждение сессии"
+        case .batteryEncryption: return "Не удалось зашифровать запрос состояния"
+        }
+    }
+}
+
 enum XiaomiLinkState: Equatable {
     case idle
     case negotiating
     case verifying
     case confirming
     case ready
-    case failed(String)
+    case failed(XiaomiLinkFailure)
+
+    var diagnosticResult: String? {
+        switch self {
+        case .idle: return nil
+        case .negotiating: return "negotiating"
+        case .verifying: return "verifying"
+        case .confirming: return "confirming"
+        case .ready: return "authenticated"
+        case .failed(let reason): return reason.rawValue
+        }
+    }
 
     var busy: Bool {
         self == .negotiating || self == .verifying || self == .confirming
@@ -20,7 +61,7 @@ enum XiaomiLinkState: Equatable {
         case .verifying: return "Проверяю ключ очков…"
         case .confirming: return "Жду подтверждения от очков…"
         case .ready: return "Очки подтвердили сессию управления"
-        case .failed(let message): return message
+        case .failed(let reason): return reason.title
         }
     }
 }
@@ -52,12 +93,12 @@ struct XiaomiGlassesSession {
     mutating func start(key: Data) -> Data? {
         self = Self()
         guard key.count == 16 else {
-            fail("Нужен ключ из 32 шестнадцатеричных символов")
+            fail(.keyFormat)
             return nil
         }
         var random = [UInt8](repeating: 0, count: 16)
         guard SecRandomCopyBytes(kSecRandomDefault, random.count, &random) == errSecSuccess else {
-            fail("iPhone не смог создать случайный запрос")
+            fail(.randomUnavailable)
             return nil
         }
         nonce = Data(random)
@@ -68,16 +109,16 @@ struct XiaomiGlassesSession {
 
     mutating func timeout() {
         switch state {
-        case .negotiating: fail("Очки не ответили на открытие канала FE95")
-        case .verifying: fail("Очки не прислали ответ для проверки ключа")
-        case .confirming: fail("Очки не подтвердили сессию")
+        case .negotiating: fail(.channelTimeout)
+        case .verifying: fail(.verifyTimeout)
+        case .confirming: fail(.confirmTimeout)
         default: break
         }
     }
 
-    mutating func fail(_ message: String) {
+    private mutating func fail(_ reason: XiaomiLinkFailure) {
         self = Self()
-        state = .failed(message)
+        state = .failed(reason)
     }
 
     mutating func receive(_ data: Data) -> [Data] {
@@ -124,20 +165,20 @@ struct XiaomiGlassesSession {
         switch state {
         case .verifying where type == 1 && subtype == 26:
             guard error == 0, let account = command.message(3), account.varints[3, default: 0] == 0 else {
-                fail("Очки отклонили проверку ключа")
+                fail(.verifyRejected)
                 return nil
             }
             guard let verify = account.message(31), let deviceNonce = verify.blobs[1],
                   let signature = verify.blobs[2], deviceNonce.count == 16, signature.count == 32,
                   let token
             else {
-                fail("Очки прислали неполный ответ проверки ключа")
+                fail(.verifyIncomplete)
                 return nil
             }
             guard let verified = MiAuth.confirmCommand(
                 authKey: token, phoneNonce: nonce, watchNonce: deviceNonce, watchHmac: signature, deviceName: "Gaga"
             ) else {
-                fail("Ключ не совпал с подписью очков")
+                fail(.signatureMismatch)
                 return nil
             }
             keys = verified.keys
@@ -148,13 +189,13 @@ struct XiaomiGlassesSession {
         case .confirming where type == 1 && subtype == 27:
             guard error == 0, let account = command.message(3), account.varints[3, default: 0] == 0,
                   account.message(33)?.varints[1] == 1 else {
-                fail("Очки отклонили подтверждение сессии")
+                fail(.confirmRejected)
                 return nil
             }
             guard let keys, let status = try? MIWBTAESCTR.encrypt(
                 MiAuth.batteryCommand(), key: keys.encryptionKey, initialCounter: keys.encryptionKey
             ) else {
-                fail("Не удалось зашифровать запрос состояния")
+                fail(.batteryEncryption)
                 return nil
             }
             state = .ready

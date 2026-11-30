@@ -32,7 +32,8 @@ struct XiaomiGlassesSessionTests {
         var badAccount = PBWriter()
         badAccount.message(31, badVerify)
         precondition(badSession.receive(authReply(subtype: 26, account: badAccount)).count == 1)
-        precondition(badSession.state == .failed("Ключ не совпал с подписью очков"))
+        precondition(badSession.state == .failed(.signatureMismatch))
+        precondition(badSession.state.diagnosticResult == "signature_mismatch")
 
         precondition(session.receive(verifyReply).count == 2)
         precondition(session.state == .confirming)
@@ -43,6 +44,7 @@ struct XiaomiGlassesSessionTests {
         let statusRequest = session.receive(authReply(subtype: 27, account: account))
         precondition(statusRequest.count == 2)
         precondition(session.state == .ready)
+        precondition(session.state.diagnosticResult == "authenticated")
 
         var battery = PBWriter()
         battery.varint(1, 73)
