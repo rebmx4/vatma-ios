@@ -16,17 +16,30 @@ def external_state(build_id):
     return result["data"]["attributes"]["externalBuildState"]
 
 
+def ensure_public_build(group_id, build_id):
+    path = f"/v1/betaGroups/{group_id}/relationships/builds"
+    def is_linked():
+        return any(item["id"] == build_id for item in store.read(path, limit=100)["data"])
+
+    if not is_linked():
+        store.read(path, payload={"data": [{"type": "builds", "id": build_id}]})
+        for _ in range(6):
+            if is_linked():
+                return
+            time.sleep(5)
+        raise RuntimeError(f"The expected public group is not linked to build {NUMBER}")
+
+
 def submit():
     app = store.read(f"/v1/apps/{store.APP_ID}", **{"fields[apps]": "bundleId,name,sku"})["data"]["attributes"]
     if (app["bundleId"], app["name"], app["sku"]) != (store.BUNDLE_ID, store.DISPLAY_NAME, store.APP_SKU):
         raise RuntimeError("Unexpected App Store Connect app")
 
-    store.verify(VERSION, NUMBER)
     build_id = store.wait_for_build(VERSION, NUMBER)
     groups = [group for group in store.beta_groups() if group["attributes"]["name"] == store.EXTERNAL_GROUP
               and not group["attributes"]["isInternalGroup"]]
-    if len(groups) != 1 or groups[0]["id"] not in store.linked_groups(build_id):
-        raise RuntimeError(f"The expected public group is not linked to build {NUMBER}")
+    if len(groups) != 1:
+        raise RuntimeError("The expected public group was not found")
     group_id = groups[0]["id"]
     group = store.read(f"/v1/betaGroups/{group_id}", **{
         "fields[betaGroups]": "publicLink,publicLinkEnabled",
@@ -34,6 +47,7 @@ def submit():
     link = group.get("publicLink")
     if not group.get("publicLinkEnabled") or link != "https://testflight.apple.com/join/XmvksERp":
         raise RuntimeError("App Store Connect did not confirm the existing public link")
+    ensure_public_build(group_id, build_id)
     print(f"::notice title=Gaga public TestFlight link::{link}", flush=True)
 
     state = external_state(build_id)
