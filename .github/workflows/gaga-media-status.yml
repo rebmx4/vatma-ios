@@ -25,6 +25,20 @@ jobs:
         run: |
           python -B - <<'PY'
           import store
+          try:
+              uploads = store.read(f"/v1/apps/{store.APP_ID}/buildUploads", **{
+                  "fields[buildUploads]": "cfBundleVersion,createdDate,state",
+                  "limit": 50,
+              })["data"]
+          except (OSError, RuntimeError) as exc:
+              print(f"Upload details unavailable: {type(exc).__name__}", flush=True)
+          else:
+              recent = sorted((item["attributes"] for item in uploads),
+                              key=lambda item: item.get("createdDate", ""), reverse=True)
+              for item in recent[:4]:
+                  state = item.get("state") or {}
+                  label = state.get("state") if isinstance(state, dict) else state
+                  print(f"Upload {item.get('cfBundleVersion')} · {item.get('createdDate')} · {label}", flush=True)
           builds = store.read("/v1/builds", **{
               "filter[app]": store.APP_ID,
               "fields[builds]": "version,uploadedDate,processingState,buildAudienceType",
