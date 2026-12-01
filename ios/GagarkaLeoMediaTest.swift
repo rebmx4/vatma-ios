@@ -10,6 +10,7 @@ final class GagarkaLeoMediaTest: ObservableObject {
     @Published private(set) var status = "Тест выключен"
     @Published private(set) var heard = ""
     @Published private(set) var photoData: Data?
+    @Published private(set) var photoURLs: [URL] = []
     @Published private(set) var videoURLs: [URL] = []
     @Published private(set) var audioActive = false
     @Published private(set) var audioURL: URL?
@@ -27,6 +28,7 @@ final class GagarkaLeoMediaTest: ObservableObject {
     private var session = UUID()
     private var lastCommandEnd: TimeInterval = -.infinity
     private var lastCommandPosition = 0
+    private var lastCommandWordCount = 0
     private var lastAudioAt: ContinuousClock.Instant?
     private var audioInputState: String?
     private var firstFormat: AVAudioFormat?
@@ -61,7 +63,11 @@ final class GagarkaLeoMediaTest: ObservableObject {
 
     func process(_ samples: [Float], rate: Double) {
         guard testing, !samples.isEmpty else { return }
-        lastAudioAt = ContinuousClock().now
+        let now = ContinuousClock().now
+        if videoPhase.canStop, let lastAudioAt, now - lastAudioAt > .milliseconds(750) {
+            GagarkaLeoMediaLog.record("audio rayban_samples_resumed_after_gap")
+        }
+        lastAudioAt = now
         recordAudioState("rayban_samples")
         if request == nil, Date.now >= retryAfter { beginRecognition() }
         guard request != nil || audioActive else { return }
@@ -104,6 +110,7 @@ final class GagarkaLeoMediaTest: ObservableObject {
         session = sessionID
         lastCommandEnd = -.infinity
         lastCommandPosition = 0
+        lastCommandWordCount = 0
         let next = SFSpeechAudioBufferRecognitionRequest()
         next.requiresOnDeviceRecognition = true
         next.shouldReportPartialResults = true
@@ -141,9 +148,10 @@ final class GagarkaLeoMediaTest: ObservableObject {
             handledRequest?.recognition == recognition && handledRequest?.position == $0.position ? nil : $0
         }
         if videoPhase.canStop || audioActive,
-           let position = GagarkaLeoMediaCommand.freshStopPosition(in: fullText, after: lastCommandPosition,
-                                                                  pendingRequestStart: pendingRequest?.position) {
-            lastCommandPosition = position
+           let words = GagarkaLeoMediaCommand.freshStopWordCount(in: fullText, after: lastCommandWordCount,
+                                                                pendingRequestStart: pendingRequest?.position) {
+            lastCommandWordCount = words
+            lastCommandPosition = fullText.utf16.count
             lastCommandEnd = max(lastCommandEnd, end)
             if let candidate { handledRequest = (recognition, candidate.position) }
             perform(.stop)
@@ -156,10 +164,12 @@ final class GagarkaLeoMediaTest: ObservableObject {
             return
         }
         spokenAction?.cancel()
-        guard end >= lastCommandEnd + 0.12,
+        let words = GagarkaLeoMediaCommand.wordCount(in: fullText)
+        guard words > lastCommandWordCount, end == 0 || end >= lastCommandEnd + 0.12,
               let command = GagarkaLeoMediaCommand.latest(in: text, canStop: false,
                                                          armed: Date.now < armedUntil) else { return }
         lastCommandEnd = end
+        lastCommandWordCount = words
         lastCommandPosition = fullText.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count
         perform(command)
     }
@@ -339,16 +349,24 @@ final class GagarkaLeoMediaTest: ObservableObject {
             await GagarkaMetaCamera.shared.captureJournalPhoto(reuseVoiceSession: true) { [weak self] bytes, _ in
                 guard let self, self.generation == start else { return }
                 self.photoActive = false
-                let received = bytes.flatMap { UIImage(data: $0) } != nil
-                if received {
-                    self.photoData = bytes
-                    self.status = "Фото снято"
-                    BFA7Diagnostics.shared.record("leo.media_test.photo", result: "received")
-                } else {
+                guard let bytes, UIImage(data: bytes) != nil else {
                     self.status = "Кадр не получен. Проверь связь и разрешение камеры."
                     BFA7Diagnostics.shared.record("leo.media_test.photo", result: "unavailable")
+                    GagarkaLeoMediaLog.record("photo failed")
+                    return
                 }
-                GagarkaLeoMediaLog.record("photo \(received ? "received" : "failed")")
+                self.photoData = bytes
+                do {
+                    let file = try leoTestMediaURL(fileExtension: "jpg")
+                    try bytes.write(to: file, options: .atomic)
+                    self.photoURLs.append(file)
+                    self.status = "Фото сохранено на iPhone"
+                    GagarkaLeoMediaLog.record("photo saved")
+                } catch {
+                    self.status = "Фото получено. Сохранить файл не удалось."
+                    GagarkaLeoMediaLog.record("photo save_failed")
+                }
+                BFA7Diagnostics.shared.record("leo.media_test.photo", result: "received")
             }
         }
     }
@@ -362,10 +380,11 @@ final class GagarkaLeoMediaTest: ObservableObject {
             guard let self, self.generation == id else { return }
             self.status = "Видео записывается. Скажи «Стоп»"
         }) { [weak self] result in
-            guard let self, self.generation == id else { return }
+            guard let self else { return }
+            if case .saved(let file) = result { self.videoURLs.append(file) }
+            guard self.generation == id else { return }
             switch result {
-            case .saved(let file):
-                self.videoURLs.append(file)
+            case .saved:
                 self.status = "Видео сохранено на iPhone"
             case .cancelled:
                 self.status = "Запуск видео отменён"
@@ -453,6 +472,9 @@ struct GagarkaLeoMediaTestView: View {
             if let photo = tester.photoData.flatMap({ UIImage(data: $0) }) {
                 Section("Фото с очков") {
                     Image(uiImage: photo).resizable().scaledToFit().frame(maxHeight: 240)
+                    ForEach(Array(tester.photoURLs.enumerated().reversed()), id: \.element) { index, file in
+                        ShareLink(item: file) { Label("Фото \(index + 1)", systemImage: "square.and.arrow.up") }
+                    }
                 }
             }
             if let audio = tester.audioURL {

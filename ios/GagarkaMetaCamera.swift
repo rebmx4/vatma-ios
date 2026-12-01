@@ -305,7 +305,8 @@ final class GagarkaMetaCamera: ObservableObject {
             }
             let id = operationID
             voiceVideoPhotoTimeout = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(12))
+                // DAT 1.0.1 can take up to 30 seconds to resolve an in-stream photo.
+                try? await Task.sleep(for: .seconds(35))
                 guard let self, !Task.isCancelled, self.photoRequestedAt == requestedAt else { return }
                 self.record("stream_photo", result: "timeout")
                 self.finishVideoStreamPhoto(nil, operation: id)
@@ -463,10 +464,11 @@ final class GagarkaMetaCamera: ObservableObject {
         clearCommandVideoDeadline()
         commandVideoPhase = .saving
         record("clip", result: "saving")
+        let id = operationID
         Task {
             let file = await writing.finish()
             commandVideoPhase = .idle
-            GagarkaLeoMediaLog.record("clip \(file == nil ? "save_failed" : "saved")")
+            GagarkaLeoMediaLog.record("camera \(id) clip=\(file == nil ? "save_failed" : "saved")")
             if let file { complete(.saved(file)) }
             else { complete(.failed("Не удалось сохранить ролик на iPhone.")) }
         }
@@ -686,17 +688,18 @@ final class GagarkaMetaCamera: ObservableObject {
                     self.fail("stream", error: error)
                 }
             }.store(in: cameraListeners)
-            nextCamera.stream.statePublisher.listen { [weak self] state in
+            let stream = nextCamera.stream
+            stream.statePublisher.listen { [weak self, weak stream] state in
                 Task { @MainActor in
                     guard let self, self.operationID == id else { return }
                     self.record("stream_state", result: self.code(state))
-                    if state == .stopped, self.voiceCaptureDidStop == nil {
+                    if state == .stopped, stream?.state == .stopped, self.voiceCaptureDidStop == nil {
                         self.stop(message: "Поток с камеры очков завершился", reason: "stream_stopped")
                     }
                 }
             }.store(in: cameraListeners)
             record("stream", result: "start")
-            nextCamera.stream.start()
+            stream.start()
         } catch {
             fail("camera", error: error)
         }

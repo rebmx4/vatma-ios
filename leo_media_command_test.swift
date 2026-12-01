@@ -29,19 +29,18 @@ struct LeoMediaCommandTest {
         precondition(GagarkaLeoMediaCommand.request(in: "Лео, переведи текст. Лео, фото") == nil)
         let first = "Ле видео"
         let stop = first + " стоп"
-        let stopPosition = GagarkaLeoMediaCommand.freshStopPosition(in: stop, after: first.utf16.count,
-                                                                  pendingRequestStart: nil)
-        precondition(stopPosition == stop.utf16.count)
-        precondition(GagarkaLeoMediaCommand.freshStopPosition(in: stop + ".", after: stop.utf16.count,
+        let stopPosition = GagarkaLeoMediaCommand.freshStopWordCount(in: stop, after: 2, pendingRequestStart: nil)
+        precondition(stopPosition == 3)
+        precondition(GagarkaLeoMediaCommand.freshStopWordCount(in: "Лео, видео. Стоп!", after: 3,
                                                              pendingRequestStart: nil) == nil)
-        precondition(GagarkaLeoMediaCommand.freshStopPosition(in: "Ле переведи слово стоп", after: 0,
+        precondition(GagarkaLeoMediaCommand.freshStopWordCount(in: "Ле переведи слово стоп", after: 0,
                                                              pendingRequestStart: 0) == nil)
-        precondition(GagarkaLeoMediaCommand.freshStopPosition(in: "Ле переведи слово. Стоп!", after: 0,
+        precondition(GagarkaLeoMediaCommand.freshStopWordCount(in: "Ле переведи слово. Стоп!", after: 0,
                                                              pendingRequestStart: 0) != nil)
-        precondition(GagarkaLeoMediaCommand.freshStopPosition(in: "Стоп", after: 0,
-                                                             pendingRequestStart: nil) == 4)
+        precondition(GagarkaLeoMediaCommand.freshStopWordCount(in: "Стоп", after: 0,
+                                                             pendingRequestStart: nil) == 1)
         let nextClip = stop + " ле видео"
-        precondition(GagarkaLeoMediaCommand.freshStopPosition(in: nextClip + " стоп", after: nextClip.utf16.count,
+        precondition(GagarkaLeoMediaCommand.freshStopWordCount(in: nextClip + " стоп", after: 5,
                                                              pendingRequestStart: nil) != nil)
         print("Passed \(cases.count) voice command cases.")
     }

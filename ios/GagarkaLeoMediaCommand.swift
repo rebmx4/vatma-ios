@@ -9,20 +9,21 @@ enum GagarkaLeoMediaCommand: String {
     )
     private static let stopPattern = try! NSRegularExpression(pattern: #"(?i)\b(?:стоп|останови)\b[^\p{L}\p{N}]*$"#)
 
-    static func freshStopPosition(in transcript: String, after position: Int, pendingRequestStart: Int?) -> Int? {
+    static func wordCount(in transcript: String) -> Int {
+        transcript.split { !$0.isLetter && !$0.isNumber }.count
+    }
+
+    static func freshStopWordCount(in transcript: String, after count: Int, pendingRequestStart: Int?) -> Int? {
         let whole = NSRange(transcript.startIndex..., in: transcript)
-        guard let stop = stopPattern.firstMatch(in: transcript, range: whole),
-              stop.range.location >= position else { return nil }
+        let words = wordCount(in: transcript)
+        guard words > count, let stop = stopPattern.firstMatch(in: transcript, range: whole) else { return nil }
         if let pendingRequestStart, stop.range.location > pendingRequestStart {
             let prefixLength = stop.range.location - pendingRequestStart
             guard let prefix = Range(NSRange(location: pendingRequestStart, length: prefixLength), in: transcript),
                   let last = transcript[prefix].last(where: { !$0.isWhitespace }),
                   ".!?".contains(last) else { return nil }
         }
-        // Trailing punctuation can change when the recognizer finalizes the same word.
-        guard let range = Range(stop.range, in: transcript),
-              let lastLetter = transcript[range].lastIndex(where: \.isLetter) else { return nil }
-        return transcript[..<transcript.index(after: lastLetter)].utf16.count
+        return words
     }
 
     enum Request: Equatable {
