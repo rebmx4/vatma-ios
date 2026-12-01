@@ -45,7 +45,7 @@ final class GagarkaMetaCamera: ObservableObject {
     private var session: DeviceSession?
     private var camera: MWDATCamera.Camera?
     private let sessionListeners = ListenerTokenBag()
-    private let streamListeners = ListenerTokenBag()
+    private let cameraListeners = ListenerTokenBag()
     private let deviceListeners = ListenerTokenBag()
     private var batteryObservation = UUID()
     private var operationID = UUID()
@@ -509,6 +509,10 @@ final class GagarkaMetaCamera: ObservableObject {
                 return
             }
             camera = nextCamera
+            if voiceCameraSession, journalPhoto != nil {
+                startVoicePhoto(nextCamera.photo, operation: id)
+                return
+            }
             status = "Жду первый кадр от очков"
             if journalPhoto != nil {
                 nextCamera.stream.photoDataPublisher.listen { [weak self] frame in
@@ -517,14 +521,10 @@ final class GagarkaMetaCamera: ObservableObject {
                         guard let self, self.operationID == id, let completion = self.journalPhoto else { return }
                         self.journalPhoto = nil
                         let time = self.photoRequestedAt ?? .now
-                        if self.voiceCameraSession {
-                            self.finishVoiceCapture(reason: "voice_photo_saved") { completion(bytes, time) }
-                        } else {
-                            self.stop(reason: "journal_photo_saved")
-                            completion(bytes, time)
-                        }
+                        self.stop(reason: "journal_photo_saved")
+                        completion(bytes, time)
                     }
-                }.store(in: streamListeners)
+                }.store(in: cameraListeners)
             }
             nextCamera.stream.videoFramePublisher.listen { [weak self] frame in
                 guard let image = frame.makeUIImage() else { return }
@@ -538,31 +538,58 @@ final class GagarkaMetaCamera: ObservableObject {
                     self.appendCommandVideo(sample)
                     #endif
                 }
-            }.store(in: streamListeners)
+            }.store(in: cameraListeners)
             nextCamera.stream.errorPublisher.listen { [weak self] error in
                 Task { @MainActor in
                     guard let self, self.operationID == id, self.voiceCaptureDidStop == nil else { return }
                     self.fail("stream", error: error)
                 }
-            }.store(in: streamListeners)
+            }.store(in: cameraListeners)
             nextCamera.stream.statePublisher.listen { [weak self] state in
                 Task { @MainActor in
                     guard let self, self.operationID == id else { return }
                     self.record("stream_state", result: self.code(state))
-                    if state == .stopped {
-                        if self.voiceCaptureDidStop != nil {
-                            self.completeVoiceCameraStop()
-                        } else {
-                            self.stop(message: "Поток с камеры очков завершился", reason: "stream_stopped")
-                        }
+                    if state == .stopped, self.voiceCaptureDidStop == nil {
+                        self.stop(message: "Поток с камеры очков завершился", reason: "stream_stopped")
                     }
                 }
-            }.store(in: streamListeners)
+            }.store(in: cameraListeners)
             record("stream", result: "start")
             nextCamera.stream.start()
         } catch {
             fail("camera", error: error)
         }
+    }
+
+    private func startVoicePhoto(_ photo: MWDATCamera.Photo, operation id: UUID) {
+        status = "Готовлю фото через Bluetooth"
+        photo.statePublisher.listen { [weak self, weak photo] state in
+            Task { @MainActor in
+                guard let self, self.operationID == id, self.journalPhoto != nil,
+                      self.photoRequestedAt == nil, state == .started, let photo else { return }
+                self.photoRequestedAt = .now
+                self.phaseStarted = self.clock.now
+                self.status = "Получаю фото через Bluetooth"
+                self.record("voice_photo", result: "requested")
+                photo.capturePhoto(resolution: .small, quality: .low)
+            }
+        }.store(in: cameraListeners)
+        photo.photoDataPublisher.listen { [weak self] frame in
+            Task { @MainActor in
+                guard let self, self.operationID == id, let completion = self.journalPhoto else { return }
+                self.journalPhoto = nil
+                self.finishVoiceCapture(reason: "voice_photo_saved", stopPhoto: true) {
+                    completion(frame.imageData, frame.timestamp)
+                }
+            }
+        }.store(in: cameraListeners)
+        photo.errorPublisher.listen { [weak self] error in
+            Task { @MainActor in
+                guard let self, self.operationID == id, self.voiceCaptureDidStop == nil else { return }
+                self.fail("voice_photo", error: error)
+            }
+        }.store(in: cameraListeners)
+        photo.start()
     }
 
     private func receiveFrame(_ image: UIImage) {
@@ -617,6 +644,8 @@ final class GagarkaMetaCamera: ObservableObject {
         switch phase {
         case .waitingForDevice: message = "У Meta AI нет активных очков для сеанса"
         case .startingSession: message = "Сеанс Ray-Ban не запустился"
+        case .startingStream where voiceCameraSession && journalPhoto != nil:
+            message = "Фото с очков не успело передаться через Bluetooth"
         case .startingStream: message = "Видео запущено, первый кадр не пришёл"
         case .waitingToStream: message = "Очки не вернулись к сеансу камеры"
         default: message = "Meta AI не завершила подтверждение"
@@ -669,7 +698,7 @@ final class GagarkaMetaCamera: ObservableObject {
         stop(message: error.localizedDescription, reason: step)
     }
 
-    private func finishVoiceCapture(reason: String, completion: @escaping () -> Void) {
+    private func finishVoiceCapture(reason: String, stopPhoto: Bool = false, completion: @escaping () -> Void) {
         guard voiceCaptureDidStop == nil else { return }
         record("attempt", result: reason, count: frameCount)
         monitor?.cancel()
@@ -685,15 +714,22 @@ final class GagarkaMetaCamera: ObservableObject {
             guard let self, !Task.isCancelled, self.operationID == id else { return }
             self.stop(reason: "voice_camera_stop_timeout")
         }
-        // Stop the camera capability. The parent device session can be reused.
+        camera.statePublisher.listen { [weak self] state in
+            Task { @MainActor in
+                guard let self, self.operationID == id, self.voiceCaptureDidStop != nil,
+                      state == .stopped else { return }
+                self.completeVoiceCameraStop()
+            }
+        }.store(in: cameraListeners)
+        if stopPhoto { camera.photo.stop() }
         camera.stop()
+        if camera.state == .stopped { completeVoiceCameraStop() }
     }
 
     private func completeVoiceCameraStop() {
         let completion = voiceCaptureDidStop
         voiceCaptureDidStop = nil
         resetCapture()
-        camera?.stop()
         camera = nil
         status = "Камера выключена · сеанс Ray-Ban открыт"
         completion?()
@@ -731,7 +767,7 @@ final class GagarkaMetaCamera: ObservableObject {
         monitor = nil
         permissionTask?.cancel()
         permissionTask = nil
-        streamListeners.clear()
+        cameraListeners.clear()
         preview = nil
         isStarting = false
         voiceCameraStopTimeout?.cancel()

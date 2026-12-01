@@ -119,7 +119,7 @@ final class GagarkaLeoMediaTest: ObservableObject {
         guard !videoActive, !photoActive else { return }
         photoActive = true
         let start = generation
-        status = "Команда «Фото» получена"
+        status = "Команда «Фото» получена. Жду снимок по Bluetooth"
         Task {
             guard testing, generation == start else { return }
             await GagarkaMetaCamera.shared.captureJournalPhoto(reuseVoiceSession: true) { [weak self] bytes, _ in
