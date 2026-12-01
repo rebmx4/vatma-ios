@@ -29,6 +29,10 @@ final class GagarkaLeoJournal: ObservableObject {
     @Published private(set) var stepsEnabled = UserDefaults.standard.bool(forKey: "leo.steps.enabled")
     @Published private(set) var stepsToday: Int?
     @Published private(set) var stepStatus: String?
+    @Published private(set) var routeTracking = false
+    @Published private(set) var routeRevision = 0
+    @Published private(set) var routeStatus: String?
+    @Published private(set) var transcriptRevision = 0
     @Published var capturesPhotos = UserDefaults.standard.bool(forKey: "leo.capturePhotos") {
         didSet {
             UserDefaults.standard.set(capturesPhotos, forKey: "leo.capturePhotos")
@@ -84,6 +88,7 @@ final class GagarkaLeoJournal: ObservableObject {
     private var lastSpeechEnd: Date?
     private var lastPhotoAttempt: Date?
     private var waitingForPhoto = false
+    private var singleDialogueStarted: Date?
 
     private struct AudioPacket: Sendable {
         let samples: [Float]
@@ -99,7 +104,52 @@ final class GagarkaLeoJournal: ObservableObject {
 
     func saveCallTranscript(_ parts: [GagarkaLeoCallPart], at date: Date) async throws {
         try await delivery.enqueueCall(parts, at: date, timeZone: .current)
+        transcriptRevision += 1
         await refresh()
+    }
+
+    func setRouteTracking(_ enabled: Bool) {
+        routeTracking = enabled
+        routeStatus = nil
+        location.setRouteRecording(enabled ? { [weak self] point in
+            Task { @MainActor in
+                guard let self else { return }
+                do {
+                    try await self.delivery.appendRoute(point)
+                    self.routeRevision += 1
+                } catch {
+                    self.routingFailed()
+                }
+            }
+        } : nil, unavailable: { [weak self] in
+            self?.routingFailed("Разреши геопозицию «Гаге» в настройках iPhone.")
+        })
+    }
+
+    private func routingFailed(_ message: String = "Маршрут не сохранился. Проверь свободное место на iPhone.") {
+        setRouteTracking(false)
+        routeStatus = message
+    }
+
+    struct DailySteps: Identifiable {
+        let day: Date
+        let count: Int?
+        var id: Date { day }
+    }
+
+    func weeklySteps(endingOn day: Date) async -> [DailySteps] {
+        guard canQuerySteps else { return [] }
+        let calendar = Calendar.current
+        let selected = calendar.startOfDay(for: day)
+        var week: [DailySteps] = []
+        for offset in -6...0 {
+            guard !Task.isCancelled,
+                  let start = calendar.date(byAdding: .day, value: offset, to: selected),
+                  let end = calendar.date(byAdding: .day, value: 1, to: start) else { break }
+            let count = await querySteps(from: start, to: min(end, .now))
+            week.append(DailySteps(day: start, count: count))
+        }
+        return week
     }
 
     func pair(_ pairing: String) async -> Bool {
@@ -133,7 +183,7 @@ final class GagarkaLeoJournal: ObservableObject {
         return false
     }
 
-    func start() {
+    func start(singleDialogue: Bool = false) {
         guard !running, !busy, !pairingInProgress else { return }
         busy = true
         lastSpeechEnd = nil
@@ -152,6 +202,7 @@ final class GagarkaLeoJournal: ObservableObject {
                 if !preferPCRecognition || !paired { try await processor.prepare() }
                 guard attempt == id else { return }
                 location.start()
+                singleDialogueStarted = singleDialogue ? .now : nil
                 running = true
                 watch()
             } catch {
@@ -174,6 +225,7 @@ final class GagarkaLeoJournal: ObservableObject {
         watcher?.cancel()
         watcher = nil
         running = false
+        singleDialogueStarted = nil
         GagarkaMetaCamera.shared.cancelJournalPhoto()
         busy = true
         status = "Завершаю запись"
@@ -204,6 +256,13 @@ final class GagarkaLeoJournal: ObservableObject {
             var previousCheck = Date()
             while !Task.isCancelled, attempt == id, running {
                 let now = Date()
+                if let started = singleDialogueStarted, speechPhase == nil {
+                    let idleSince = lastSpeechEnd ?? started
+                    if now.timeIntervalSince(idleSince) >= (lastSpeechEnd == nil ? 30 : 20) {
+                        stop()
+                        return
+                    }
+                }
                 if !hasGlassesRoute {
                     recordActivity(at: now, voiced: 0, quiet: 0, noSignal: now.timeIntervalSince(previousCheck))
                 }
@@ -408,6 +467,7 @@ final class GagarkaLeoJournal: ObservableObject {
         lastSpeechEnd = time.addingTimeInterval(duration)
         try await delivery.enqueue(text: text, at: time, duration: duration, conversation: conversation,
                                    timeZone: timeZone, location: fix)
+        transcriptRevision += 1
         latestTranscript = text
         speechStatus = "Текст распознан · \(source)"
         await refresh()
@@ -559,13 +619,17 @@ final class GagarkaLeoJournal: ObservableObject {
             days.insert((yesterday, today), at: 0)
         }
         for (start, end) in days {
-            let count: Int? = await withCheckedContinuation { continuation in
-                pedometer.queryPedometerData(from: start, to: end) { data, _ in
-                    continuation.resume(returning: data?.numberOfSteps.intValue)
-                }
-            }
+            let count = await querySteps(from: start, to: end)
             if Task.isCancelled || !stepsEnabled { return }
             if let count { await saveStepCount(count, day: start, measuredAt: end) }
+        }
+    }
+
+    private func querySteps(from start: Date, to end: Date) async -> Int? {
+        await withCheckedContinuation { continuation in
+            pedometer.queryPedometerData(from: start, to: end) { data, _ in
+                continuation.resume(returning: data?.numberOfSteps.intValue)
+            }
         }
     }
 
@@ -712,6 +776,11 @@ private final class GagarkaLeoLocation: NSObject, @preconcurrency CLLocationMana
     }()
     private var requested = false
     private var fixes: [CLLocation] = []
+    private var route: ((GagarkaLeoRoutePoint) -> Void)?
+    private var routeUnavailable: (() -> Void)?
+    private var routeStarted = Date.distantFuture
+    private var routeSegment = UUID()
+    private var previousRouteTime: Date?
 
     func start() {
         requested = true
@@ -721,24 +790,52 @@ private final class GagarkaLeoLocation: NSObject, @preconcurrency CLLocationMana
 
     func stop() {
         requested = false
-        manager.stopUpdatingLocation()
         fixes.removeAll()
+        locationManagerDidChangeAuthorization(manager)
+    }
+
+    func setRouteRecording(_ record: ((GagarkaLeoRoutePoint) -> Void)?, unavailable: (() -> Void)? = nil) {
+        route = record
+        routeUnavailable = record == nil ? nil : unavailable
+        routeStarted = record == nil ? .distantFuture : .now
+        routeSegment = UUID()
+        previousRouteTime = nil
+        manager.desiredAccuracy = record == nil ? kCLLocationAccuracyHundredMeters : kCLLocationAccuracyNearestTenMeters
+        manager.distanceFilter = record == nil ? 50 : 25
+        manager.activityType = record == nil ? .other : .fitness
+        manager.pausesLocationUpdatesAutomatically = record == nil
+        if record != nil, manager.authorizationStatus == .notDetermined { manager.requestWhenInUseAuthorization() }
+        locationManagerDidChangeAuthorization(manager)
     }
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         let status = manager.authorizationStatus
-        if requested, status == .authorizedWhenInUse || status == .authorizedAlways {
+        if requested || route != nil, status == .authorizedWhenInUse || status == .authorizedAlways {
             manager.startUpdatingLocation()
         } else {
             manager.stopUpdatingLocation()
             fixes.removeAll()
+            if status == .denied || status == .restricted { routeUnavailable?() }
         }
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard requested else { return }
-        fixes.append(contentsOf: locations.filter { $0.horizontalAccuracy >= 0 })
-        if fixes.count > 20 { fixes.removeFirst(fixes.count - 20) }
+        let valid = locations.filter { $0.horizontalAccuracy >= 0 && CLLocationCoordinate2DIsValid($0.coordinate) }
+        if requested {
+            fixes.append(contentsOf: valid)
+            if fixes.count > 20 { fixes.removeFirst(fixes.count - 20) }
+        }
+        guard let route else { return }
+        for location in valid where location.timestamp >= routeStarted && location.horizontalAccuracy <= 100 {
+            if let previousRouteTime {
+                let gap = location.timestamp.timeIntervalSince(previousRouteTime)
+                if gap <= 0 { continue }
+                if gap > 600 { routeSegment = UUID() }
+            }
+            previousRouteTime = location.timestamp
+            route(GagarkaLeoRoutePoint(segment: routeSegment, time: location.timestamp,
+                                      latitude: location.coordinate.latitude, longitude: location.coordinate.longitude))
+        }
     }
 
     func snapshot(at time: Date) -> GagarkaLeoLocationFix? {
@@ -884,6 +981,8 @@ struct GagarkaLeoJournalView: View {
                     } else {
                         Button("Включить дневник") { journal.start() }
                             .disabled(journal.pairingInProgress)
+                        Button("Записать один диалог") { journal.start(singleDialogue: true) }
+                            .disabled(journal.pairingInProgress)
                     }
                 } footer: {
                     Text("Дневник распознаёт все голоса через микрофон очков. В Obsidian отправляются текст, время и доступное местоположение iPhone.")
@@ -899,6 +998,7 @@ struct GagarkaLeoJournalView: View {
                     LabeledContent("Тишина", value: Duration.seconds(Int(journal.quietSeconds)).formatted(.time(pattern: .hourMinuteSecond)))
                     LabeledContent("Нет сигнала", value: Duration.seconds(Int(journal.noSignalSeconds)).formatted(.time(pattern: .hourMinuteSecond)))
                     NavigationLink("История расшифровок") { GagarkaLeoUploadHistory() }
+                    NavigationLink("Статистика и маршрут") { GagarkaLeoJournalStatsView(journal: journal) }
                 }
                 Section {
                     NavigationLink("Импортировать звонок") { GagarkaLeoCallImportView(journal: journal) }

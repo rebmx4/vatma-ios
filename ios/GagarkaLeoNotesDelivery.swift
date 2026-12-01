@@ -140,6 +140,13 @@ struct GagarkaLeoLocationFix: Codable, Sendable {
     let accuracyMeters: Double
 }
 
+struct GagarkaLeoRoutePoint: Codable, Sendable {
+    let segment: UUID
+    let time: Date
+    let latitude: Double
+    let longitude: Double
+}
+
 struct GagarkaLeoCallPart: Sendable {
     var text: String
     let offset: TimeInterval
@@ -174,6 +181,11 @@ actor GagarkaLeoNotesDelivery {
         let path: String
         let presentInVault: Bool
         let analyzed: Bool
+    }
+
+    struct DayCounts: Sendable {
+        var conversations = 0
+        var records = 0
     }
 
     private struct Note: Codable {
@@ -358,11 +370,8 @@ actor GagarkaLeoNotesDelivery {
     func pendingStepCount() -> Int { (try? pendingStepFiles().count) ?? 0 }
 
     func saveSteps(_ count: Int, for date: Date, measuredAt: Date) throws {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = .current
-        let parts = calendar.dateComponents([.year, .month, .day], from: date)
-        guard let year = parts.year, let month = parts.month, let day = parts.day, count >= 0 else { return }
-        let key = String(format: "%04d-%02d-%02d", year, month, day)
+        guard count >= 0 else { return }
+        let key = Self.dayKey(date)
         let file = try stepsFolder().appendingPathComponent(key).appendingPathExtension("json")
         let uploaded = file.deletingPathExtension().appendingPathExtension("sent")
         for prior in [file, uploaded] {
@@ -373,6 +382,42 @@ actor GagarkaLeoNotesDelivery {
         }
         try encoder.encode(Steps(day: key, steps: count, measuredAt: measuredAt))
             .write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+
+    private static func dayKey(_ date: Date) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    }
+
+    private func routeFile(on date: Date) throws -> URL {
+        let folder = try queue().appendingPathComponent("Routes", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
+                                               attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+        return folder.appendingPathComponent(Self.dayKey(date)).appendingPathExtension("jsonl")
+    }
+
+    func appendRoute(_ point: GagarkaLeoRoutePoint) throws {
+        let url = try routeFile(on: point.time)
+        var record = try encoder.encode(point)
+        record.insert(10, at: record.startIndex)
+        if FileManager.default.fileExists(atPath: url.path) {
+            let file = try FileHandle(forWritingTo: url)
+            defer { try? file.close() }
+            try file.seekToEnd()
+            try file.write(contentsOf: record)
+        } else {
+            try record.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        }
+    }
+
+    func route(on date: Date) throws -> [GagarkaLeoRoutePoint] {
+        let url = try routeFile(on: date)
+        guard FileManager.default.fileExists(atPath: url.path) else { return [] }
+        return try Data(contentsOf: url).split(separator: 10).compactMap {
+            try? decoder.decode(GagarkaLeoRoutePoint.self, from: Data($0))
+        }.sorted { $0.time < $1.time }
     }
 
     func savePhoto(_ bytes: Data, conversation: UUID, capturedAt: Date) throws {
@@ -404,16 +449,30 @@ actor GagarkaLeoNotesDelivery {
     }
 
     func recentEntries() throws -> [Entry] {
+        let entries = try storedEntries().map { note, delivered in
+            Entry(id: note.id, createdAt: note.createdAt, text: note.text, delivered: delivered)
+        }.sorted { $0.createdAt > $1.createdAt }
+        return Array(entries.prefix(30))
+    }
+
+    func dayCounts(on date: Date) throws -> DayCounts {
+        let notes = try storedEntries().map { $0.0 }.filter {
+            Calendar.current.isDate($0.createdAt, inSameDayAs: date)
+        }
+        return DayCounts(conversations: Set(notes.map { $0.conversationID ?? $0.id }).count, records: notes.count)
+    }
+
+    private func storedEntries() throws -> [(Note, Bool)] {
         let sent = try FileManager.default.contentsOfDirectory(at: historyFolder(), includingPropertiesForKeys: nil)
-        var entries: [UUID: Entry] = [:]
+        var entries: [UUID: (Note, Bool)] = [:]
         for (files, delivered) in [(try pendingFiles() + [draftPath()], false), (sent, true)] {
             for path in files {
                 guard let bytes = try? Data(contentsOf: path),
                       let note = try? decoder.decode(Note.self, from: bytes) else { continue }
-                entries[note.id] = Entry(id: note.id, createdAt: note.createdAt, text: note.text, delivered: delivered)
+                entries[note.id] = (note, delivered)
             }
         }
-        return Array(entries.values.sorted { $0.createdAt > $1.createdAt }.prefix(30))
+        return Array(entries.values)
     }
 
     func receipt(for id: UUID) async throws -> Receipt {
