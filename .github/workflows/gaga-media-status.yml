@@ -1,14 +1,17 @@
-name: Finish delivery of the uploaded Gaga media test
+name: Finish external delivery for uploaded Gaga build 20
 on:
   push:
     branches: [ops/gaga-media-status-20261201]
 permissions:
   contents: read
+concurrency:
+  group: gaga-release-6840504761
+  cancel-in-progress: false
 jobs:
   status:
     if: github.repository == 'rebmx4/vatma-ios'
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 17
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -17,19 +20,13 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install --disable-pip-version-check 'PyJWT[crypto]==2.10.1'
-      - name: Assign and verify already uploaded Gaga build 18
+      - name: Assign already uploaded Gaga build 20 to external TestFlight
         env:
           APP_STORE_CONNECT_KEY_IDENTIFIER: ${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
           APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
-          GAGA_TESTFLIGHT_RECIPIENT: ${{ secrets.GAGA_TESTFLIGHT_RECIPIENT_20261201 }}
         run: |
           python -B - <<'PY'
-          import os
           import store
-
-          recipient = os.environ["GAGA_TESTFLIGHT_RECIPIENT"].strip()
-          if not recipient:
-              raise RuntimeError("The addressed tester has not been configured")
-          store.verify("1.0.0", "18", recipient=recipient)
+          store.verify("1.0.0", "20")
           PY
