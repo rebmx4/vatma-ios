@@ -1,18 +1,70 @@
 import Foundation
 
 enum GagarkaLeoMediaCommand: String {
-    case photo, video, stop
+    case photo, video, audio, closeCamera, wake, stop
 
-    static func latest(in transcript: String, canStop: Bool) -> Self? {
+    private static let names: Set<Substring> = ["ле", "лео", "лево"]
+    private static let wakePattern = try! NSRegularExpression(
+        pattern: #"(?i)\b(?:лео|ле|лево)\b[\s,.:!?—-]*"#
+    )
+
+    enum Request: Equatable {
+        case translate(String)
+        case call(String)
+    }
+
+    static func request(in transcript: String) -> (position: Int, action: Request)? {
+        let range = NSRange(transcript.startIndex..., in: transcript)
+        guard let wake = wakePattern.matches(in: transcript, range: range).last,
+              let prefix = Range(wake.range, in: transcript) else { return nil }
+        let parts = transcript[prefix.upperBound...].split(maxSplits: 1, whereSeparator: \.isWhitespace)
+        guard parts.count == 2 else { return nil }
+        let argument = String(parts[1]).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !argument.isEmpty else { return nil }
+        switch parts[0].lowercased() {
+        case "переведи": return (wake.range.location, .translate(argument))
+        case "позвони": return (wake.range.location, .call(argument))
+        default: return nil
+        }
+    }
+
+    static func telephoneNumber(_ spoken: String) -> String? {
+        let leading = spoken.trimmingCharacters(in: .whitespacesAndNewlines)
+        let digitNames: [String: String] = [
+            "ноль": "0", "нуль": "0", "один": "1", "два": "2", "три": "3", "четыре": "4",
+            "пять": "5", "шесть": "6", "семь": "7", "восемь": "8", "девять": "9",
+        ]
+        var tokens = leading.lowercased().split { !$0.isLetter && !$0.isNumber }
+        if tokens.first == "на" { tokens.removeFirst() }
+        if tokens.first == "номер" { tokens.removeFirst() }
+        let international = tokens.first == "плюс" || leading.hasPrefix("+")
+        if tokens.first == "плюс" { tokens.removeFirst() }
+        var digits = ""
+        for token in tokens {
+            if let digit = digitNames[String(token)] { digits += digit }
+            else if token.allSatisfy({ $0.isASCII && $0.isNumber }) { digits += token }
+            else { return nil }
+        }
+        guard (6...15).contains(digits.count) else { return nil }
+        return international ? "+" + digits : digits
+    }
+
+    static func latest(in transcript: String, canStop: Bool, armed: Bool = false) -> Self? {
         let words = transcript.lowercased().split { !$0.isLetter }
         guard let last = words.last else { return nil }
         if canStop, last == "стоп" || last == "останови" { return .stop }
+        if names.contains(last) { return .wake }
         var prefix = words.dropLast()
+        if last == "камеру", prefix.last == "выключи" {
+            prefix = prefix.dropLast()
+            return prefix.last.map(names.contains) == true || (armed && prefix.isEmpty) ? .closeCamera : nil
+        }
         if let verb = prefix.last, ["сделай", "запиши", "сними"].contains(verb) { prefix = prefix.dropLast() }
-        guard let wake = prefix.last, ["ле", "лео", "лево"].contains(wake) else { return nil }
+        guard prefix.last.map(names.contains) == true || (armed && prefix.isEmpty) else { return nil }
         switch last {
         case "фото", "фоткай", "ото": return .photo
         case "видео", "снимай", "фиксируй": return .video
+        case "аудио", "диктофон", "звук", "пиши": return .audio
         default: return nil
         }
     }

@@ -35,6 +35,8 @@ final class GagarkaLeoJournal: ObservableObject {
     @Published private(set) var transcriptRevision = 0
     @Published private(set) var isMediaTesting = false
     let mediaTester = GagarkaLeoMediaTest()
+    private var mediaCommandsVisible = false
+    private var resumeMediaCommands = false
     #if GAGA_META_VOICE_TEST
     @Published private(set) var voiceTestAudioStatus: String?
     private var pendingVoiceTest: (started: Date, source: String)?
@@ -266,12 +268,14 @@ final class GagarkaLeoJournal: ObservableObject {
                 try await delivery.finishDraft()
                 status = "Дневник выключен"
                 busy = false
+                resumeMediaCommandsIfNeeded()
                 await refresh()
                 return
             } catch {
                 status = "Дневник выключен · проверь место на iPhone"
             }
             busy = false
+            resumeMediaCommandsIfNeeded()
         }
     }
 
@@ -585,10 +589,30 @@ final class GagarkaLeoJournal: ObservableObject {
     func setScenePhase(_ phase: ScenePhase) async {
         foreground = phase == .active
         GagarkaMetaCamera.shared.setScenePhase(phase)
-        if phase == .background, isMediaTesting { stop() }
-        if foreground { readStatistics(on: .now) }
+        if phase == .background, isMediaTesting {
+            resumeMediaCommands = mediaCommandsVisible
+            stop()
+        }
+        if foreground {
+            readStatistics(on: .now)
+            resumeMediaCommandsIfNeeded()
+        }
         updateStepMonitoring()
         await refresh()
+    }
+
+    func setMediaCommandsVisible(_ visible: Bool) {
+        mediaCommandsVisible = visible
+        if !visible {
+            resumeMediaCommands = false
+            if isMediaTesting { stop() }
+        }
+    }
+
+    private func resumeMediaCommandsIfNeeded() {
+        guard foreground, mediaCommandsVisible, resumeMediaCommands, !running, !busy, !pairingInProgress else { return }
+        resumeMediaCommands = false
+        start(testMediaCommands: true)
     }
 
     func setStepsEnabled(_ enabled: Bool) {

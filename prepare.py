@@ -295,6 +295,7 @@ def prepare(source_bytes, icon, output, *, meta_dat=False, leo_journal=False, me
         plist["BGTaskSchedulerPermittedIdentifiers"] = [LEO_UPLOAD_TASK]
         configure_leo_background_upload(resources, meta_voice_test)
         plist["NSMicrophoneUsageDescription"] = "Дневник Ле расшифровывает речь через Bluetooth-микрофон Ray-Ban."
+        plist["NSContactsUsageDescription"] = "Лео ищет номер в контактах только по команде звонка."
         plist["NSMotionUsageDescription"] = "Гага показывает число шагов, измеренных iPhone, и добавляет его в дневник при выгрузке."
         plist["NSLocationWhenInUseUsageDescription"] = "Дневник Ле добавляет место записи к заметке в Obsidian, пока дневник включён."
         plist["NSLocalNetworkUsageDescription"] = "Гага подключается к очкам для видео и к твоему ПК для отправки текста заметок."
