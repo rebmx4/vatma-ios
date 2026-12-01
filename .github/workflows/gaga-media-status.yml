@@ -1,4 +1,4 @@
-name: Check Gaga media TestFlight processing
+name: Finish delivery of the uploaded Gaga media test
 on:
   push:
     branches: [ops/gaga-media-status-20261201]
@@ -17,39 +17,19 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install --disable-pip-version-check 'PyJWT[crypto]==2.10.1'
-      - name: Read recent Gaga builds
+      - name: Assign and verify already uploaded Gaga build 18
         env:
           APP_STORE_CONNECT_KEY_IDENTIFIER: ${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
           APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+          GAGA_TESTFLIGHT_RECIPIENT: ${{ secrets.GAGA_TESTFLIGHT_RECIPIENT_20261201 }}
         run: |
           python -B - <<'PY'
+          import os
           import store
-          try:
-              uploads = store.read(f"/v1/apps/{store.APP_ID}/buildUploads", **{
-                  "fields[buildUploads]": "cfBundleVersion,createdDate,state",
-                  "limit": 50,
-              })["data"]
-          except (OSError, RuntimeError) as exc:
-              print(f"Upload details unavailable: {type(exc).__name__}", flush=True)
-          else:
-              recent = sorted((item["attributes"] for item in uploads),
-                              key=lambda item: item.get("createdDate", ""), reverse=True)
-              for item in recent[:4]:
-                  state = item.get("state") or {}
-                  label = state.get("state") if isinstance(state, dict) else state
-                  print(f"Upload {item.get('cfBundleVersion')} · {item.get('createdDate')} · {label}", flush=True)
-          builds = store.read("/v1/builds", **{
-              "filter[app]": store.APP_ID,
-              "fields[builds]": "version,uploadedDate,processingState,buildAudienceType",
-              "sort": "-uploadedDate", "limit": 4,
-          })["data"]
-          for build in builds:
-              attrs = build["attributes"]
-              print(f"Build {attrs['version']} · {attrs['uploadedDate']} · {attrs['processingState']} "
-                    f"· {attrs.get('buildAudienceType')}", flush=True)
-              if attrs["processingState"] == "VALID":
-                  detail = store.read(f"/v1/builds/{build['id']}/buildBetaDetail",
-                                      **{"fields[buildBetaDetails]": "internalBuildState"})["data"]["attributes"]
-                  print(f"Build {attrs['version']} · {detail['internalBuildState']}", flush=True)
+
+          recipient = os.environ["GAGA_TESTFLIGHT_RECIPIENT"].strip()
+          if not recipient:
+              raise RuntimeError("The addressed tester has not been configured")
+          store.verify("1.0.0", "18", recipient=recipient)
           PY
