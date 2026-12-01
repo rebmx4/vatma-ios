@@ -36,12 +36,18 @@ struct GagarkaMetaCameraStartup {
     }
 }
 
-enum GagarkaLeoVideoPhase {
+enum GagarkaLeoVideoPhase: Equatable {
     case idle, awaitingFirstFrame, recording, saving
 
     var canStop: Bool { self == .awaitingFirstFrame || self == .recording }
 
+    enum StartAction: Equatable { case openStream, reuseStream }
     enum StopAction: Equatable { case cancelStart, saveClip }
+
+    func startAction(streamReady: Bool) -> StartAction? {
+        guard self == .idle else { return nil }
+        return streamReady ? .reuseStream : .openStream
+    }
 
     var stopAction: StopAction? {
         switch self {

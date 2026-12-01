@@ -16,6 +16,7 @@ final class GagarkaLeoMediaTest: ObservableObject {
     @Published private(set) var audioURL: URL?
     @Published private(set) var translationRequest: TranslationRequest?
     @Published private(set) var translatedText: String?
+    @Published private(set) var audioInputMessage: String?
 
     struct TranslationRequest: Identifiable {
         let id = UUID()
@@ -56,6 +57,7 @@ final class GagarkaLeoMediaTest: ObservableObject {
         testing = true
         lastAudioAt = nil
         audioInputState = nil
+        audioInputMessage = nil
         GagarkaLeoMediaLog.record("voice session_started")
         heard = ""
         status = "Жду микрофон Ray-Ban"
@@ -97,6 +99,11 @@ final class GagarkaLeoMediaTest: ObservableObject {
     private func recordAudioState(_ state: String) {
         guard audioInputState != state else { return }
         audioInputState = state
+        switch state {
+        case "rayban_route_missing": audioInputMessage = "Жду микрофон Ray-Ban"
+        case "rayban_no_samples": audioInputMessage = "Пока нет звука с микрофона Ray-Ban"
+        default: audioInputMessage = nil
+        }
         GagarkaLeoMediaLog.record("audio \(state)")
     }
 
@@ -449,7 +456,8 @@ struct GagarkaLeoMediaTestView: View {
                     Button("Слушать команды") { journal.start(testMediaCommands: true) }
                         .disabled(journal.running || journal.busy || journal.pairingInProgress)
                 }
-                LabeledContent("Микрофон", value: journal.isMediaTesting ? journal.status : "Тест выключен")
+                LabeledContent("Микрофон", value: journal.isMediaTesting
+                               ? (tester.audioInputMessage ?? journal.status) : "Тест выключен")
                 Text(tester.status)
                 if !tester.heard.isEmpty {
                     LabeledContent("Услышано", value: tester.heard).privacySensitive()

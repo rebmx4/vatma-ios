@@ -330,8 +330,9 @@ final class GagarkaMetaCamera: ObservableObject {
 
     #if GAGA_LEO_JOURNAL
     func startCommandVideo(onFirstFrame: @escaping () -> Void, completion: @escaping (CommandVideoResult) -> Void) {
-        guard foreground, voiceVideoReady || canStartCapture(reuseVoiceSession: true),
-              journalPhoto == nil, commandVideoPhase == .idle,
+        guard let action = commandVideoPhase.startAction(streamReady: voiceVideoReady),
+              foreground, action == .reuseStream || canStartCapture(reuseVoiceSession: true),
+              journalPhoto == nil,
               wearables?.registrationState == .registered, deviceSelector?.activeDevice != nil else {
             completion(.failed("Камера пока недоступна. Проверь связь с Ray-Ban."))
             return
@@ -344,14 +345,14 @@ final class GagarkaMetaCamera: ObservableObject {
         commandVideoStarted = onFirstFrame
         commandVideoEnded = completion
         commandVideoPhase = .awaitingFirstFrame
-        let deadline = clock.now + .seconds(voiceVideoReady ? 8 : 45)
+        let deadline = clock.now + .seconds(action == .reuseStream ? 8 : 45)
         commandVideoStartDeadline = deadline
         commandVideoStartTimeout = Task { [weak self] in
             try? await ContinuousClock().sleep(until: deadline)
             guard !Task.isCancelled else { return }
             self?.checkCommandVideoDeadline()
         }
-        if voiceVideoReady {
+        if action == .reuseStream {
             record("clip", result: "reuse_stream")
             return
         }

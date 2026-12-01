@@ -47,10 +47,14 @@ struct MetaCameraStartupTest {
                                             sessionStarted: true, foreground: true) == .startStream)
             startup.phase = .idle
         }
-        precondition(GagarkaLeoVideoPhase.awaitingFirstFrame.stopAction == .cancelStart)
-        precondition(GagarkaLeoVideoPhase.recording.stopAction == .saveClip)
-        precondition(GagarkaLeoVideoPhase.saving.stopAction == nil)
-        precondition(GagarkaLeoVideoPhase.idle.stopAction == nil)
+        typealias Clip = GagarkaLeoVideoPhase
+        precondition(Clip.idle.startAction(streamReady: false) == .openStream)
+        precondition(Clip.awaitingFirstFrame.startAction(streamReady: false) == nil)
+        precondition(Clip.awaitingFirstFrame.stopAction == .cancelStart)
+        precondition(Clip.recording.stopAction == .saveClip)
+        precondition(Clip.saving.stopAction == nil && Clip.saving.startAction(streamReady: true) == nil)
+        precondition(Clip.idle.stopAction == nil)
+        precondition(Clip.idle.startAction(streamReady: true) == .reuseStream)
         print("Meta camera startup and clip stop actions passed")
     }
 }
