@@ -1,4 +1,6 @@
+import Accelerate
 import AVFoundation
+import os
 import SwiftUI
 import VisionKit
 
@@ -16,6 +18,9 @@ final class GagarkaLeoJournal: ObservableObject {
     @Published private(set) var pairingStatus: String?
     @Published private(set) var pairingInProgress = false
     @Published private(set) var speechStatus: String?
+    @Published private(set) var speechPhase: GagarkaLeoSpeechPhase?
+    @Published private(set) var microphoneLevel: Int?
+    @Published private(set) var deliveryStatus: String?
 
     private let processor = GagarkaLeoVoiceProcessing()
     private let delivery = GagarkaLeoNotesDelivery.shared
@@ -23,6 +28,7 @@ final class GagarkaLeoJournal: ObservableObject {
     private var engine: AVAudioEngine?
     private var writer: AsyncStream<[Float]>.Continuation?
     private var consumer: Task<Void, Never>?
+    private var meter: Task<Void, Never>?
     private var watcher: Task<Void, Never>?
     private var sender: Task<Void, Never>?
     private var preparation: Task<Void, Never>?
@@ -77,6 +83,7 @@ final class GagarkaLeoJournal: ObservableObject {
         }
         busy = true
         speechStatus = nil
+        deliveryStatus = nil
         status = "Готовлю распознавание на iPhone"
         let id = UUID()
         attempt = id
@@ -177,8 +184,14 @@ final class GagarkaLeoJournal: ObservableObject {
         let (stream, writer) = AsyncStream.makeStream(of: [Float].self, bufferingPolicy: .bufferingOldest(128))
         self.writer = writer
         engine = recorder
+        let capturedPeak = OSAllocatedUnfairLock(initialState: Float.zero)
         node.installTap(onBus: 0, bufferSize: 2048, format: format) { packet, _ in
             guard let channel = packet.floatChannelData?.pointee, packet.frameLength > 0 else { return }
+            var peak: Float = 0
+            vDSP_maxmgv(channel, 1, &peak, vDSP_Length(packet.frameLength))
+            if peak.isFinite {
+                capturedPeak.withLock { $0 = max($0, peak) }
+            }
             if case .dropped = writer.yield(Array(UnsafeBufferPointer(start: channel, count: Int(packet.frameLength)))) {
                 writer.finish()
             }
@@ -187,6 +200,18 @@ final class GagarkaLeoJournal: ObservableObject {
         try recorder.start()
         inputName = nil
         let rate = format.sampleRate
+        meter = Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled, engine === recorder else { return }
+                let peak = capturedPeak.withLock { value in
+                    let measured = value
+                    value = 0
+                    return measured
+                }
+                microphoneLevel = hasGlassesRoute ? Int((20 * log10(max(0.001, min(1, peak)))).rounded()) : nil
+            }
+        }
         // Route switches can occur after setPreferredInput returns. Discard until iOS reports Ray-Ban.
         consumer = Task {
             var samples = [Float]()
@@ -224,12 +249,14 @@ final class GagarkaLeoJournal: ObservableObject {
                         status = "Образец голоса сохранён на iPhone"
                         return
                     }
-                    if speechStatus == nil { speechStatus = "Обрабатываю звук" }
-                    let result = try await processor.transcribe(chunk, rate: rate)
+                    let result = try await processor.transcribe(chunk, rate: rate) { [weak self] phase in
+                        await self?.reportSpeechPhase(phase, attempt: id)
+                    }
                     guard !Task.isCancelled, engine === recorder, hasGlassesRoute else { return }
+                    speechPhase = nil
                     switch result {
                     case .noSpeech:
-                        if speechStatus == "Обрабатываю звук" { speechStatus = "Речь пока не обнаружена" }
+                        if speechStatus == nil { speechStatus = "Речь пока не обнаружена" }
                     case .unverifiedSpeaker:
                         speechStatus = "Речь обнаружена, голос не совпал с образцом"
                     case .emptyDictation:
@@ -238,6 +265,7 @@ final class GagarkaLeoJournal: ObservableObject {
                         try await delivery.enqueue(text: text, at: first)
                         pending = await delivery.pendingCount()
                         speechStatus = "Текст распознан"
+                        deliveryStatus = "Текст в очереди"
                         scheduleDelivery()
                     }
                 } catch {
@@ -253,9 +281,18 @@ final class GagarkaLeoJournal: ObservableObject {
         }
     }
 
+    private func reportSpeechPhase(_ phase: GagarkaLeoSpeechPhase, attempt id: UUID) {
+        guard !Task.isCancelled, attempt == id else { return }
+        speechPhase = phase
+    }
+
     private func detach() {
         consumer?.cancel()
         consumer = nil
+        meter?.cancel()
+        meter = nil
+        microphoneLevel = nil
+        speechPhase = nil
         writer?.finish()
         writer = nil
         if let engine {
@@ -280,8 +317,10 @@ final class GagarkaLeoJournal: ObservableObject {
     }
 
     func sendPending() async {
-        _ = await delivery.flush()
+        let hadNotes = pending > 0
+        let success = await delivery.flush()
         pending = await delivery.pendingCount()
+        if hadNotes, success, pending == 0 { deliveryStatus = "Приёмник Obsidian сохранил текст" }
     }
 }
 
@@ -308,10 +347,22 @@ struct GagarkaLeoJournalView: View {
                     if let name = journal.inputName {
                         LabeledContent("Микрофон", value: name)
                     }
-                    if let speech = journal.speechStatus {
+                    if let level = journal.microphoneLevel {
+                        LabeledContent {
+                            ProgressView(value: Double(level + 60), total: 60)
+                                .frame(width: 80)
+                                .accessibilityValue("\(level) дБFS")
+                        } label: {
+                            Text("Уровень звука")
+                        }
+                    }
+                    if let speech = journal.speechPhase?.rawValue ?? journal.speechStatus {
                         LabeledContent("Распознавание", value: speech)
                     }
                     LabeledContent("Ожидают отправки", value: "\(journal.pending)")
+                    if let delivery = journal.deliveryStatus {
+                        LabeledContent("Доставка", value: delivery)
+                    }
                     if journal.running || journal.busy {
                         Button("Остановить", role: .destructive) { journal.stop() }
                     } else {

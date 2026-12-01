@@ -25,6 +25,12 @@ enum GagarkaLeoTranscription: Sendable {
     case text(String)
 }
 
+enum GagarkaLeoSpeechPhase: String, Sendable {
+    case detectingSpeech = "Ищу речь"
+    case checkingSpeaker = "Сверяю голос с образцом"
+    case dictating = "Расшифровываю речь"
+}
+
 @available(iOS 26.0, *)
 actor GagarkaLeoVoiceProcessing {
     private let diarizer = DiarizerManager()
@@ -80,17 +86,20 @@ actor GagarkaLeoVoiceProcessing {
         try? path.setResourceValues(attributes)
     }
 
-    func transcribe(_ raw: [Float], rate: Double) async throws -> GagarkaLeoTranscription {
+    func transcribe(_ raw: [Float], rate: Double,
+                    report: @Sendable (GagarkaLeoSpeechPhase) async -> Void) async throws -> GagarkaLeoTranscription {
         guard let russian else { throw GagarkaLeoVoiceError.locale }
         guard let data = try? Data(contentsOf: profilePath),
               let voiceprint = try? JSONDecoder().decode([Float].self, from: data) else {
             throw GagarkaLeoVoiceError.profile
         }
+        await report(.detectingSpeech)
         let samples = try normalized(raw, rate: rate)
         guard samples.count >= 24_000 else { return .noSpeech }
         diarizer.speakerManager.reset()
         let spans = try diarizer.performCompleteDiarization(samples).segments
         guard !spans.isEmpty else { return .noSpeech }
+        await report(.checkingSpeaker)
 
         var cleanParts: [(speaker: String, audio: ArraySlice<Float>)] = []
         var audioBySpeaker: [String: [Float]] = [:]
@@ -121,6 +130,7 @@ actor GagarkaLeoVoiceProcessing {
             if !ownSpeech.isEmpty { ownSpeech.append(contentsOf: repeatElement(0, count: 2400)) }
             ownSpeech.append(contentsOf: part.audio)
         }
+        await report(.dictating)
         let text = try await recognize(ownSpeech, locale: russian)
         return text.isEmpty ? .emptyDictation : .text(text)
     }
