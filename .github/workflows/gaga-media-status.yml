@@ -1,0 +1,41 @@
+name: Check Gaga media TestFlight processing
+on:
+  push:
+    branches: [ops/gaga-media-status-20261201]
+permissions:
+  contents: read
+jobs:
+  status:
+    if: github.repository == 'rebmx4/vatma-ios'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --disable-pip-version-check 'PyJWT[crypto]==2.10.1'
+      - name: Read recent Gaga builds
+        env:
+          APP_STORE_CONNECT_KEY_IDENTIFIER: ${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+        run: |
+          python -B - <<'PY'
+          import store
+          builds = store.read("/v1/builds", **{
+              "filter[app]": store.APP_ID,
+              "fields[builds]": "version,uploadedDate,processingState,buildAudienceType",
+              "sort": "-uploadedDate", "limit": 4,
+          })["data"]
+          for build in builds:
+              attrs = build["attributes"]
+              print(f"Build {attrs['version']} · {attrs['uploadedDate']} · {attrs['processingState']} "
+                    f"· {attrs.get('buildAudienceType')}", flush=True)
+              if attrs["processingState"] == "VALID":
+                  detail = store.read(f"/v1/builds/{build['id']}/buildBetaDetail",
+                                      **{"fields[buildBetaDetails]": "internalBuildState"})["data"]["attributes"]
+                  print(f"Build {attrs['version']} · {detail['internalBuildState']}", flush=True)
+          PY
