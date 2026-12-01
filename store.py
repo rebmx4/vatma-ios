@@ -14,6 +14,7 @@ APP_SKU = "GAGA-IOS-001"
 API = "https://api.appstoreconnect.apple.com"
 INTERNAL_GROUP = "Команда"
 EXTERNAL_GROUP = "Для всех"
+ADDRESSED_GROUP = "Leo media test"
 APPROVED_STATES = {
     "ACCEPTED", "AVAILABLE", "PENDING_APPLE_RELEASE", "PENDING_DEVELOPER_RELEASE",
     "PROCESSING_FOR_DISTRIBUTION", "PROCESSING_FOR_APP_STORE", "READY_FOR_DISTRIBUTION",
@@ -75,8 +76,8 @@ def internal_group():
     return matches[0]
 
 
-def ensure_external_group():
-    matches = [group for group in beta_groups() if group["attributes"]["name"] == EXTERNAL_GROUP]
+def ensure_external_group(name=EXTERNAL_GROUP):
+    matches = [group for group in beta_groups() if group["attributes"]["name"] == name]
     if matches:
         if len(matches) != 1 or matches[0]["attributes"]["isInternalGroup"]:
             raise RuntimeError("An unexpected TestFlight group is using the external group name")
@@ -85,11 +86,11 @@ def ensure_external_group():
     created = read("/v1/betaGroups", payload={
         "data": {
             "type": "betaGroups",
-            "attributes": {"name": EXTERNAL_GROUP, "isInternalGroup": False},
+            "attributes": {"name": name, "isInternalGroup": False},
             "relationships": {"app": {"data": {"type": "apps", "id": APP_ID}}},
         },
     })["data"]
-    if created["attributes"]["name"] != EXTERNAL_GROUP or created["attributes"]["isInternalGroup"]:
+    if created["attributes"]["name"] != name or created["attributes"]["isInternalGroup"]:
         raise RuntimeError("Apple returned an unexpected beta group")
     return created["id"]
 
@@ -229,9 +230,82 @@ def assign_groups(build_id, groups):
     raise RuntimeError("App Store Connect did not confirm the TestFlight group assignments") from last_error
 
 
-def verify(version, number, *, internal_only=False):
+def addressed_tester(group_id, email):
+    path = f"/v1/betaGroups/{group_id}/betaTesters"
+    fields = {"fields[betaTesters]": "email,state", "limit": 200}
+    members = read(path, **fields)["data"]
+    if any(member["attributes"]["email"].casefold() != email.casefold() for member in members):
+        raise RuntimeError("The addressed TestFlight group already contains a different tester")
+    if members:
+        return members[0]
+    matching = read("/v1/betaTesters", **fields, **{"filter[email]": email})["data"]
+    matching = [tester for tester in matching if tester["attributes"]["email"].casefold() == email.casefold()]
+    if len(matching) > 1:
+        raise RuntimeError("Apple returned multiple records for the requested tester")
+    if matching:
+        read(f"/v1/betaGroups/{group_id}/relationships/betaTesters", payload={
+            "data": [{"type": "betaTesters", "id": matching[0]["id"]}],
+        })
+    else:
+        read("/v1/betaTesters", payload={
+            "data": {
+                "type": "betaTesters",
+                "attributes": {"email": email},
+                "relationships": {"betaGroups": {"data": [{"type": "betaGroups", "id": group_id}]}},
+            },
+        })
+    for attempt in range(5):
+        members = read(path, **fields)["data"]
+        if len(members) == 1 and members[0]["attributes"]["email"].casefold() == email.casefold():
+            return members[0]
+        if members:
+            raise RuntimeError("Apple returned an unexpected tester in the addressed group")
+        if attempt < 4:
+            time.sleep(5)
+    raise RuntimeError("App Store Connect did not confirm the requested tester's membership")
+
+
+def submit_external_review(build_id, external):
+    if external == "READY_FOR_BETA_SUBMISSION":
+        submission = read("/v1/betaAppReviewSubmissions", payload={
+            "data": {
+                "type": "betaAppReviewSubmissions",
+                "relationships": {"build": {"data": {"type": "builds", "id": build_id}}},
+            },
+        })
+        print(f"Submitted TestFlight build for beta review: {submission['data']['attributes']['betaReviewState']}", flush=True)
+        external = read(f"/v1/builds/{build_id}/buildBetaDetail", **{
+            "fields[buildBetaDetails]": "externalBuildState",
+        })["data"]["attributes"]["externalBuildState"]
+    return external
+
+
+def verify_addressed_build(version, number, build_id, recipient):
+    group_id = ensure_external_group(ADDRESSED_GROUP)
+    group = read(f"/v1/betaGroups/{group_id}", **{
+        "fields[betaGroups]": "name,isInternalGroup,publicLinkEnabled",
+    })["data"]["attributes"]
+    if (group["name"] != ADDRESSED_GROUP or group["isInternalGroup"]
+            or group.get("publicLinkEnabled") is not False):
+        raise RuntimeError("Expected a non-public external TestFlight group")
+    tester = addressed_tester(group_id, recipient)
+    assign_groups(build_id, {ADDRESSED_GROUP: group_id})
+    beta = read(f"/v1/builds/{build_id}/buildBetaDetail", **{
+        "fields[buildBetaDetails]": "externalBuildState",
+    })["data"]["attributes"]
+    external = submit_external_review(build_id, beta["externalBuildState"])
+    print(f"Verified private external TestFlight {version} ({number}): {external}; "
+          f"tester state: {tester['attributes'].get('state', 'unknown')}", flush=True)
+    if external not in {"WAITING_FOR_BETA_REVIEW", "IN_BETA_REVIEW", "READY_FOR_BETA_TESTING", "IN_BETA_TESTING"}:
+        raise RuntimeError(f"TestFlight external build is not ready for testing or review: {external}")
+
+
+def verify(version, number, *, internal_only=False, recipient=None):
     build_id = wait_for_build(version, number, internal_only=internal_only)
     print(f"Verified processed TestFlight build {build_id}", flush=True)
+    if recipient is not None:
+        verify_addressed_build(version, number, build_id, recipient)
+        return
     team = internal_group()
     if internal_only:
         if not team["attributes"].get("hasAccessToAllBuilds", False):
@@ -252,17 +326,7 @@ def verify(version, number, *, internal_only=False):
         "fields[buildBetaDetails]": "internalBuildState,externalBuildState",
     })["data"]["attributes"]
     internal, external = beta["internalBuildState"], beta["externalBuildState"]
-    if external == "READY_FOR_BETA_SUBMISSION":
-        submission = read("/v1/betaAppReviewSubmissions", payload={
-            "data": {
-                "type": "betaAppReviewSubmissions",
-                "relationships": {"build": {"data": {"type": "builds", "id": build_id}}},
-            },
-        })
-        print(f"Submitted TestFlight build for beta review: {submission['data']['attributes']['betaReviewState']}", flush=True)
-        external = read(f"/v1/builds/{build_id}/buildBetaDetail", **{
-            "fields[buildBetaDetails]": "externalBuildState",
-        })["data"]["attributes"]["externalBuildState"]
+    external = submit_external_review(build_id, external)
     print(f"Internal TestFlight {internal}; external TestFlight {external}", flush=True)
     if os.environ.get("GITHUB_ACTIONS") == "true":
         print(f"::notice title=Gaga TestFlight status::{version} ({number}) · {INTERNAL_GROUP}: {internal} · {EXTERNAL_GROUP}: {external}", flush=True)
@@ -288,6 +352,12 @@ if __name__ == "__main__":
         enable_capability("ACCESS_WIFI_INFORMATION", "Access Wi-Fi Information")
     elif sys.argv[1] == "verify":
         app_version, build_number = Path(sys.argv[2]).read_text(encoding="utf-8").splitlines()
-        verify(app_version, build_number, internal_only=os.environ.get("GAGA_TESTFLIGHT_INTERNAL_ONLY") == "1")
+        recipient = None
+        if os.environ.get("GAGA_TESTFLIGHT_ADDRESSED") == "1":
+            recipient = os.environ.get("GAGA_TESTFLIGHT_RECIPIENT", "").strip()
+            if not recipient or "@" not in recipient:
+                raise RuntimeError("Missing addressed TestFlight recipient")
+        verify(app_version, build_number, internal_only=os.environ.get("GAGA_TESTFLIGHT_INTERNAL_ONLY") == "1",
+               recipient=recipient)
     else:
         raise SystemExit("Expected preflight or verify")
