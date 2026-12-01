@@ -60,6 +60,9 @@ final class GagarkaMetaCamera: ObservableObject {
     private var lastDeviceReport: [String]?
     private var journalPhoto: ((Data?, Date) -> Void)?
     private var photoRequestedAt: Date?
+    private var voiceCameraSession = false
+    private var voiceCaptureDidStop: (() -> Void)?
+    private var voiceCameraStopTimeout: Task<Void, Never>?
     #if GAGA_LEO_JOURNAL
     private var commandVideo: GagarkaLeoTestVideoWriter?
     private var commandVideoStarted: (() -> Void)?
@@ -269,7 +272,7 @@ final class GagarkaMetaCamera: ObservableObject {
         if scenePhase == .background, commandVideo != nil { stopCommandVideo() }
         #endif
         if scenePhase == .background,
-           startup.phase == .startingStream || startup.phase == .streaming {
+           voiceCameraSession || startup.phase == .startingStream || startup.phase == .streaming {
             stop(reason: "background")
         } else if foreground {
             #if GAGA_META_VOICE_TEST
@@ -279,19 +282,25 @@ final class GagarkaMetaCamera: ObservableObject {
         }
     }
 
-    func captureJournalPhoto(_ completion: @escaping (Data?, Date) -> Void) async {
-        guard foreground, startup.phase == .idle, session == nil,
+    func captureJournalPhoto(reuseVoiceSession: Bool = false, _ completion: @escaping (Data?, Date) -> Void) async {
+        guard foreground, canStartCapture(reuseVoiceSession: reuseVoiceSession),
               wearables?.registrationState == .registered, deviceSelector?.activeDevice != nil else {
             completion(nil, .now)
             return
         }
         journalPhoto = completion
-        await connectOrPreview()
+        await connectOrPreview(reuseVoiceSession: reuseVoiceSession)
+    }
+
+    private func canStartCapture(reuseVoiceSession: Bool) -> Bool {
+        guard startup.phase == .idle, !isStopping, voiceCaptureDidStop == nil else { return false }
+        guard let session else { return true }
+        return reuseVoiceSession && voiceCameraSession && session.state != .stopping && session.state != .stopped
     }
 
     #if GAGA_LEO_JOURNAL
     func startCommandVideo(onFirstFrame: @escaping () -> Void, completion: @escaping (URL?) -> Void) {
-        guard foreground, startup.phase == .idle, session == nil, journalPhoto == nil, commandVideo == nil,
+        guard foreground, canStartCapture(reuseVoiceSession: true), journalPhoto == nil, commandVideo == nil,
               wearables?.registrationState == .registered, deviceSelector?.activeDevice != nil,
               let recording = try? GagarkaLeoTestVideoWriter() else {
             completion(nil)
@@ -302,13 +311,19 @@ final class GagarkaMetaCamera: ObservableObject {
         commandVideoEnded = completion
         Task {
             guard commandVideo === recording else { return }
-            await connectOrPreview()
+            await connectOrPreview(reuseVoiceSession: true)
         }
     }
 
     func stopCommandVideo() {
         guard commandVideo != nil else { return }
-        stop(reason: "voice_video_stopped")
+        finishVoiceCapture(reason: "voice_video_stopped") { [weak self] in
+            self?.finalizeCommandVideo()
+        }
+    }
+
+    func stopVoiceMediaTest() {
+        if voiceCameraSession || commandVideo != nil { stop(reason: "voice_test_stopped") }
     }
 
     private func appendCommandVideo(_ sample: CMSampleBuffer) {
@@ -342,7 +357,7 @@ final class GagarkaMetaCamera: ObservableObject {
         if journalPhoto != nil { stop(reason: "journal_photo_cancelled") }
     }
 
-    func connectOrPreview() async {
+    func connectOrPreview(reuseVoiceSession: Bool = false) async {
         #if GAGA_LEO_JOURNAL
         if #available(iOS 26.0, *), journalPhoto == nil, commandVideo == nil,
            GagarkaLeoJournal.shared.running || GagarkaLeoJournal.shared.busy {
@@ -350,7 +365,9 @@ final class GagarkaMetaCamera: ObservableObject {
             return
         }
         #endif
-        guard let wearables, startup.phase == .idle, session == nil, registrationState != .registering else { return }
+        guard let wearables, canStartCapture(reuseVoiceSession: reuseVoiceSession),
+              registrationState != .registering else { return }
+        voiceCameraSession = reuseVoiceSession
         let id = UUID()
         operationID = id
         frameCount = 0
@@ -359,8 +376,13 @@ final class GagarkaMetaCamera: ObservableObject {
         isStarting = true
         lastDeviceReport = nil
         let registered = wearables.registrationState == .registered
-        startup.phase = registered ? .waitingForDevice : .registration
-        status = registered ? "Жду готовности Ray-Ban в Meta AI" : "Подтверди подключение в Meta AI"
+        startup.beginCapture(registered: registered, reusingSession: session != nil)
+        if session == nil {
+            status = registered ? "Жду готовности Ray-Ban в Meta AI" : "Подтверди подключение в Meta AI"
+        } else {
+            status = "Готовлю камеру в открытом сеансе Ray-Ban"
+            record("session", result: "reused")
+        }
         phaseStarted = clock.now
         record("attempt", result: "started")
         reportRegistration(wearables.registrationState)
@@ -390,7 +412,7 @@ final class GagarkaMetaCamera: ObservableObject {
         if startup.phase != previous { phaseStarted = clock.now }
         switch action {
         case .startSession:
-            startSession(wearables: wearables, selector: deviceSelector, operation: operationID)
+            startSession(wearables: wearables, selector: deviceSelector)
         case .checkPermission:
             let id = operationID
             permissionTask = Task { [weak self] in await self?.authorizeCamera(wearables: wearables, operation: id) }
@@ -403,7 +425,7 @@ final class GagarkaMetaCamera: ObservableObject {
         }
     }
 
-    private func startSession(wearables: WearablesInterface, selector: AutoDeviceSelector, operation id: UUID) {
+    private func startSession(wearables: WearablesInterface, selector: AutoDeviceSelector) {
         status = "Открываю сеанс Ray-Ban"
         record("session", result: "create")
         do {
@@ -414,12 +436,13 @@ final class GagarkaMetaCamera: ObservableObject {
             nextSession.statePublisher.listen { [weak self] state in
                 Task { @MainActor in
                     guard let self, let session = self.session, ObjectIdentifier(session) == sessionID else { return }
-                    self.handleSessionState(state, operation: id)
+                    self.handleSessionState(state)
                 }
             }.store(in: sessionListeners)
             nextSession.errorPublisher.listen { [weak self] error in
                 Task { @MainActor in
-                    guard let self, self.operationID == id else { return }
+                    guard let self, let session = self.session, ObjectIdentifier(session) == sessionID,
+                          !self.isStopping else { return }
                     self.fail("session", error: error)
                 }
             }.store(in: sessionListeners)
@@ -430,12 +453,11 @@ final class GagarkaMetaCamera: ObservableObject {
         }
     }
 
-    private func handleSessionState(_ state: DeviceSessionState, operation id: UUID) {
+    private func handleSessionState(_ state: DeviceSessionState) {
         if isStopping {
             if state == .stopped { releaseSession() }
             return
         }
-        guard operationID == id else { return }
         record("session_state", result: code(state))
         if state == .stopped {
             stop(message: "Сеанс Ray-Ban завершился", reason: "session_stopped")
@@ -495,8 +517,12 @@ final class GagarkaMetaCamera: ObservableObject {
                         guard let self, self.operationID == id, let completion = self.journalPhoto else { return }
                         self.journalPhoto = nil
                         let time = self.photoRequestedAt ?? .now
-                        self.stop(reason: "journal_photo_saved")
-                        completion(bytes, time)
+                        if self.voiceCameraSession {
+                            self.finishVoiceCapture(reason: "voice_photo_saved") { completion(bytes, time) }
+                        } else {
+                            self.stop(reason: "journal_photo_saved")
+                            completion(bytes, time)
+                        }
                     }
                 }.store(in: streamListeners)
             }
@@ -506,7 +532,7 @@ final class GagarkaMetaCamera: ObservableObject {
                 let sample = frame.sampleBuffer
                 #endif
                 Task { @MainActor in
-                    guard let self, self.operationID == id else { return }
+                    guard let self, self.operationID == id, self.voiceCaptureDidStop == nil else { return }
                     self.receiveFrame(image)
                     #if GAGA_LEO_JOURNAL
                     self.appendCommandVideo(sample)
@@ -515,7 +541,7 @@ final class GagarkaMetaCamera: ObservableObject {
             }.store(in: streamListeners)
             nextCamera.stream.errorPublisher.listen { [weak self] error in
                 Task { @MainActor in
-                    guard let self, self.operationID == id else { return }
+                    guard let self, self.operationID == id, self.voiceCaptureDidStop == nil else { return }
                     self.fail("stream", error: error)
                 }
             }.store(in: streamListeners)
@@ -524,7 +550,11 @@ final class GagarkaMetaCamera: ObservableObject {
                     guard let self, self.operationID == id else { return }
                     self.record("stream_state", result: self.code(state))
                     if state == .stopped {
-                        self.stop(message: "Поток с камеры очков завершился", reason: "stream_stopped")
+                        if self.voiceCaptureDidStop != nil {
+                            self.completeVoiceCameraStop()
+                        } else {
+                            self.stop(message: "Поток с камеры очков завершился", reason: "stream_stopped")
+                        }
                     }
                 }
             }.store(in: streamListeners)
@@ -639,7 +669,41 @@ final class GagarkaMetaCamera: ObservableObject {
         stop(message: error.localizedDescription, reason: step)
     }
 
+    private func finishVoiceCapture(reason: String, completion: @escaping () -> Void) {
+        guard voiceCaptureDidStop == nil else { return }
+        record("attempt", result: reason, count: frameCount)
+        monitor?.cancel()
+        monitor = nil
+        voiceCaptureDidStop = completion
+        guard let camera else {
+            completeVoiceCameraStop()
+            return
+        }
+        let id = operationID
+        voiceCameraStopTimeout = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard let self, !Task.isCancelled, self.operationID == id else { return }
+            self.stop(reason: "voice_camera_stop_timeout")
+        }
+        // Stop the camera capability. The parent device session can be reused.
+        camera.stop()
+    }
+
+    private func completeVoiceCameraStop() {
+        let completion = voiceCaptureDidStop
+        voiceCaptureDidStop = nil
+        resetCapture()
+        camera?.stop()
+        camera = nil
+        status = "Камера выключена · сеанс Ray-Ban открыт"
+        completion?()
+    }
+
     func stop(message: String = "Камера отключена", reason: String = "stopped") {
+        let captureCompletion = voiceCaptureDidStop
+        voiceCaptureDidStop = nil
+        voiceCameraSession = false
+        defer { captureCompletion?() }
         #if GAGA_LEO_JOURNAL
         finalizeCommandVideo()
         #endif
@@ -648,6 +712,19 @@ final class GagarkaMetaCamera: ObservableObject {
         photoRequestedAt = nil
         interruptedPhoto?(nil, .now)
         if startup.phase != .idle { record("attempt", result: reason, count: frameCount) }
+        resetCapture()
+        status = message
+        guard let session else { releaseSession(); return }
+        if session.state == .stopped || session.state == .idle {
+            releaseSession()
+        } else if !isStopping {
+            isStopping = true
+            session.stop()
+            if session.state == .stopped { releaseSession() }
+        }
+    }
+
+    private func resetCapture() {
         operationID = UUID()
         startup.phase = .idle
         monitor?.cancel()
@@ -657,15 +734,9 @@ final class GagarkaMetaCamera: ObservableObject {
         streamListeners.clear()
         preview = nil
         isStarting = false
-        status = message
-        guard let session else { return }
-        if session.state == .stopped || session.state == .idle {
-            releaseSession()
-        } else if !isStopping {
-            isStopping = true
-            session.stop()
-            if session.state == .stopped { releaseSession() }
-        }
+        voiceCameraStopTimeout?.cancel()
+        voiceCameraStopTimeout = nil
+        photoRequestedAt = nil
     }
 
     private func releaseSession() {

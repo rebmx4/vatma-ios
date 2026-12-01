@@ -294,7 +294,7 @@ final class GagarkaLeoJournal: ObservableObject {
                 }
                 previousCheck = now
                 if let engine, !engine.isRunning || !hasGlassesRoute {
-                    GagarkaMetaCamera.shared.cancelJournalPhoto()
+                    if !isMediaTesting { GagarkaMetaCamera.shared.cancelJournalPhoto() }
                     detach()
                     status = "Пауза · жду Bluetooth-микрофон Ray-Ban"
                 }

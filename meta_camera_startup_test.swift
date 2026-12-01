@@ -35,6 +35,18 @@ struct MetaCameraStartupTest {
         startup.phase = .idle
         precondition(startup.nextAction(registered: true, deviceReady: true,
                                         sessionStarted: true, foreground: true) == nil)
+        // Each new capture can reuse the same device session, even while it is resuming.
+        for _ in 0..<2 {
+            startup.beginCapture(registered: true, reusingSession: true)
+            precondition(startup.nextAction(registered: true, deviceReady: true,
+                                            sessionStarted: false, foreground: true) == nil)
+            precondition(startup.nextAction(registered: true, deviceReady: true,
+                                            sessionStarted: true, foreground: true) == .checkPermission)
+            startup.phase = .waitingToStream
+            precondition(startup.nextAction(registered: true, deviceReady: true,
+                                            sessionStarted: true, foreground: true) == .startStream)
+            startup.phase = .idle
+        }
         print("Meta camera startup passed")
     }
 }

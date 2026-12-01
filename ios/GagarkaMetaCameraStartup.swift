@@ -8,6 +8,14 @@ struct GagarkaMetaCameraStartup {
 
     var phase = Phase.idle
 
+    mutating func beginCapture(registered: Bool, reusingSession: Bool) {
+        if reusingSession {
+            phase = .startingSession
+        } else {
+            phase = registered ? .waitingForDevice : .registration
+        }
+    }
+
     mutating func nextAction(registered: Bool, deviceReady: Bool, sessionStarted: Bool, foreground: Bool) -> Action? {
         if phase == .registration, registered { phase = .waitingForDevice }
         guard foreground else { return nil }

@@ -111,7 +111,7 @@ final class GagarkaLeoMediaTest: ObservableObject {
         photoActive = false
         generation = UUID()
         endRecognition()
-        if videoActive { stopVideo() }
+        GagarkaMetaCamera.shared.stopVoiceMediaTest()
         status = "Тест выключен"
     }
 
@@ -122,7 +122,7 @@ final class GagarkaLeoMediaTest: ObservableObject {
         status = "Команда «Фото» получена"
         Task {
             guard testing, generation == start else { return }
-            await GagarkaMetaCamera.shared.captureJournalPhoto { [weak self] bytes, _ in
+            await GagarkaMetaCamera.shared.captureJournalPhoto(reuseVoiceSession: true) { [weak self] bytes, _ in
                 guard let self, self.generation == start else { return }
                 self.photoActive = false
                 if let bytes, UIImage(data: bytes) != nil {
