@@ -163,7 +163,7 @@ def enable_capability(capability_type, display_name):
     print(f"Enabled {display_name} for the Gaga developer identifier.")
 
 
-def wait_for_build(version, number):
+def wait_for_build(version, number, *, internal_only=False):
     for attempt in range(32):
         try:
             result = read("/v1/builds", **{
@@ -188,10 +188,13 @@ def wait_for_build(version, number):
                 if status in {"FAILED", "INVALID"}:
                     raise RuntimeError(f"Apple processing ended with {status}")
                 if status == "VALID":
-                    if attrs.get("buildAudienceType") == "APP_STORE_ELIGIBLE":
+                    expected_audience = "INTERNAL_ONLY" if internal_only else "APP_STORE_ELIGIBLE"
+                    if attrs.get("buildAudienceType") == expected_audience:
                         return build["id"]
                     if attrs.get("buildAudienceType") == "INTERNAL_ONLY":
                         raise RuntimeError("The uploaded build is restricted to internal TestFlight")
+                    if internal_only and attrs.get("buildAudienceType") == "APP_STORE_ELIGIBLE":
+                        raise RuntimeError("The internal test build was uploaded with an unexpected audience")
         if attempt < 31:
             time.sleep(25)
     raise RuntimeError("Upload succeeded but Apple has not validated the build")
@@ -226,10 +229,18 @@ def assign_groups(build_id, groups):
     raise RuntimeError("App Store Connect did not confirm the TestFlight group assignments") from last_error
 
 
-def verify(version, number):
-    build_id = wait_for_build(version, number)
+def verify(version, number, *, internal_only=False):
+    build_id = wait_for_build(version, number, internal_only=internal_only)
     print(f"Verified processed TestFlight build {build_id}", flush=True)
     team = internal_group()
+    if internal_only:
+        if not team["attributes"].get("hasAccessToAllBuilds", False):
+            assign_groups(build_id, {INTERNAL_GROUP: team["id"]})
+        beta = read(f"/v1/builds/{build_id}/buildBetaDetail", **{
+            "fields[buildBetaDetails]": "internalBuildState",
+        })["data"]["attributes"]
+        print(f"Internal TestFlight {version} ({number}) · {INTERNAL_GROUP}: {beta['internalBuildState']}", flush=True)
+        return
     group_id = ensure_external_group()
     groups = {EXTERNAL_GROUP: group_id}
     if not team["attributes"].get("hasAccessToAllBuilds", False):
@@ -277,6 +288,6 @@ if __name__ == "__main__":
         enable_capability("ACCESS_WIFI_INFORMATION", "Access Wi-Fi Information")
     elif sys.argv[1] == "verify":
         app_version, build_number = Path(sys.argv[2]).read_text(encoding="utf-8").splitlines()
-        verify(app_version, build_number)
+        verify(app_version, build_number, internal_only=os.environ.get("GAGA_TESTFLIGHT_INTERNAL_ONLY") == "1")
     else:
         raise SystemExit("Expected preflight or verify")

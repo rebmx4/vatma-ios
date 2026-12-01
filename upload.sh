@@ -58,7 +58,8 @@ for framework in ("MWDATCore", "MWDATCamera"):
 assert (bundle / "PrivacyInfo.xcprivacy").is_file()
 options = plistlib.loads(options_path.read_bytes())
 options.update(method="app-store-connect", destination="upload",
-               testFlightInternalTestingOnly=False, manageAppVersionAndBuildNumber=False)
+               testFlightInternalTestingOnly=os.environ.get("GAGA_TESTFLIGHT_INTERNAL_ONLY") == "1",
+               manageAppVersionAndBuildNumber=False)
 options_path.write_bytes(plistlib.dumps(options))
 key_path.write_text(os.environ["APP_STORE_CONNECT_PRIVATE_KEY"].strip().replace("\\n", "\n") + "\n",
                     encoding="utf-8")

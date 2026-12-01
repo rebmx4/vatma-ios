@@ -92,6 +92,19 @@ class TestFlightGroupsTest(unittest.TestCase):
         with patch.object(store, "read", return_value=response):
             with self.assertRaisesRegex(RuntimeError, "internal TestFlight"):
                 store.wait_for_build("1.0.0", "1")
+            self.assertEqual(store.wait_for_build("1.0.0", "1", internal_only=True), "new-build")
+
+    def test_internal_delivery_never_checks_or_assigns_external_group(self):
+        team = group("team", store.INTERNAL_GROUP, internal=True, hasAccessToAllBuilds=False)
+        with patch.object(store, "wait_for_build", return_value="new-build") as wait, \
+                patch.object(store, "internal_group", return_value=team), \
+                patch.object(store, "assign_groups") as assign, \
+                patch.object(store, "ensure_external_group") as external, \
+                patch.object(store, "read", return_value={"data": {"attributes": {"internalBuildState": "READY_FOR_BETA_TESTING"}}}):
+            store.verify("1.0.0", "17", internal_only=True)
+        wait.assert_called_once_with("1.0.0", "17", internal_only=True)
+        assign.assert_called_once_with("new-build", {store.INTERNAL_GROUP: "team"})
+        external.assert_not_called()
 
 
 if __name__ == "__main__":

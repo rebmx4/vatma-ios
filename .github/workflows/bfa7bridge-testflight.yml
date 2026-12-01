@@ -4,6 +4,7 @@
     "push": {
       "branches": [
         "test/gaga-standalone-20261129",
+        "test/gaga-leo-media-internal-20261201",
         "test/gaga-ios-web-verify",
         "test/gaga-leo-journal-verify*"
       ]
@@ -13,14 +14,17 @@
     "contents": "read"
   },
   "concurrency": {
-    "group": "${{ github.ref_name != 'test/gaga-standalone-20261129' && github.ref_name || 'gaga-release-6840504761' }}",
-    "cancel-in-progress": "${{ github.ref_name != 'test/gaga-standalone-20261129' }}"
+    "group": "${{ (github.ref_name == 'test/gaga-standalone-20261129' || github.ref_name == 'test/gaga-leo-media-internal-20261201') && 'gaga-release-6840504761' || github.ref_name }}",
+    "cancel-in-progress": "${{ github.ref_name != 'test/gaga-standalone-20261129' && github.ref_name != 'test/gaga-leo-media-internal-20261201' }}"
   },
   "jobs": {
     "ios": {
       "if": "github.repository == 'rebmx4/vatma-ios'",
       "runs-on": "macos-26",
       "timeout-minutes": 38,
+      "env": {
+        "GAGA_TESTFLIGHT_INTERNAL_ONLY": "${{ github.ref_name == 'test/gaga-leo-media-internal-20261201' && '1' || '0' }}"
+      },
       "steps": [
         {
           "name": "Check out the TestFlight build scripts",
@@ -38,7 +42,7 @@
         },
         {
           "name": "Prepare and verify the iOS project",
-          "run": "set -euo pipefail\nif [[ \"$GITHUB_REF_NAME\" == 'test/gaga-standalone-20261129' ]]; then\n  python3 -B prepare.py \"$RUNNER_TEMP/BFA7Bridge\" --leo-journal\nelse\n  python3 -B prepare.py \"$RUNNER_TEMP/BFA7Bridge\"\nfi\nxcodebuild -version\napp=\"$RUNNER_TEMP/BFA7Bridge/BFA7Bridge\"\nplutil -lint \"$app/Info.plist\" \"$app/BFA7Bridge.entitlements\" \"$app/PrivacyInfo.xcprivacy\"\nxcodebuild -list -project \"$RUNNER_TEMP/BFA7Bridge/BFA7Bridge.xcodeproj\""
+          "run": "set -euo pipefail\nif [[ \"$GITHUB_REF_NAME\" == 'test/gaga-standalone-20261129' || \"$GAGA_TESTFLIGHT_INTERNAL_ONLY\" == '1' ]]; then\n  python3 -B prepare.py \"$RUNNER_TEMP/BFA7Bridge\" --leo-journal\nelse\n  python3 -B prepare.py \"$RUNNER_TEMP/BFA7Bridge\"\nfi\nxcodebuild -version\napp=\"$RUNNER_TEMP/BFA7Bridge/BFA7Bridge\"\nplutil -lint \"$app/Info.plist\" \"$app/BFA7Bridge.entitlements\" \"$app/PrivacyInfo.xcprivacy\"\nxcodebuild -list -project \"$RUNNER_TEMP/BFA7Bridge/BFA7Bridge.xcodeproj\""
         },
         {
           "name": "Compile the Ray-Ban Meta development app for Simulator",
@@ -68,17 +72,17 @@
         },
         {
           "name": "Compile and verify the Ray-Ban iOS simulator package",
-          "if": "github.ref == 'refs/heads/test/gaga-standalone-20261129'",
+          "if": "github.ref == 'refs/heads/test/gaga-standalone-20261129' || env.GAGA_TESTFLIGHT_INTERNAL_ONLY == '1'",
           "run": "set -euo pipefail\nproject=\"$RUNNER_TEMP/BFA7Bridge/BFA7Bridge.xcodeproj\"\nderived=\"$RUNNER_TEMP/bfa7-simulator-build\"\nxcodebuild -quiet build -project \"$project\" -scheme BFA7Bridge -configuration Debug \\\n  -destination 'generic/platform=iOS Simulator' -derivedDataPath \"$derived\" \\\n  CODE_SIGNING_ALLOWED=NO\napp=\"$derived/Build/Products/Debug-iphonesimulator/BFA7Bridge.app\"\nfor framework in MWDATCore MWDATCamera; do\n  test -f \"$app/Frameworks/$framework.framework/$framework\"\ndone\notool -l \"$app/BFA7Bridge\" > \"$RUNNER_TEMP/gaga-simulator-load-commands\"\ngrep -Fq '@executable_path/Frameworks' \"$RUNNER_TEMP/gaga-simulator-load-commands\"\n"
         },
         {
           "name": "Install the pinned signing tools",
-          "if": "github.ref == 'refs/heads/test/gaga-standalone-20261129'",
+          "if": "github.ref == 'refs/heads/test/gaga-standalone-20261129' || env.GAGA_TESTFLIGHT_INTERNAL_ONLY == '1'",
           "run": "python3 -m venv \"$RUNNER_TEMP/bfa7-venv\"\n\"$RUNNER_TEMP/bfa7-venv/bin/pip\" install --disable-pip-version-check codemagic-cli-tools==0.70.0\nprintf \"%s\\n\" \"$RUNNER_TEMP/bfa7-venv/bin\" >> \"$GITHUB_PATH\""
         },
         {
           "name": "Check the app record and select the next build number",
-          "if": "github.ref == 'refs/heads/test/gaga-standalone-20261129'",
+          "if": "github.ref == 'refs/heads/test/gaga-standalone-20261129' || env.GAGA_TESTFLIGHT_INTERNAL_ONLY == '1'",
           "env": {
             "APP_STORE_CONNECT_KEY_IDENTIFIER": "${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}",
             "APP_STORE_CONNECT_ISSUER_ID": "${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}",
@@ -88,7 +92,7 @@
         },
         {
           "name": "Sign, validate and upload for TestFlight",
-          "if": "github.ref == 'refs/heads/test/gaga-standalone-20261129'",
+          "if": "github.ref == 'refs/heads/test/gaga-standalone-20261129' || env.GAGA_TESTFLIGHT_INTERNAL_ONLY == '1'",
           "env": {
             "APP_STORE_CONNECT_KEY_IDENTIFIER": "${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}",
             "APP_STORE_CONNECT_ISSUER_ID": "${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}",
@@ -98,8 +102,8 @@
           "run": "bash upload.sh"
         },
         {
-          "name": "Verify Gaga TestFlight groups and the public link",
-          "if": "github.ref == 'refs/heads/test/gaga-standalone-20261129'",
+          "name": "Verify the Gaga TestFlight audience",
+          "if": "github.ref == 'refs/heads/test/gaga-standalone-20261129' || env.GAGA_TESTFLIGHT_INTERNAL_ONLY == '1'",
           "env": {
             "APP_STORE_CONNECT_KEY_IDENTIFIER": "${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}",
             "APP_STORE_CONNECT_ISSUER_ID": "${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}",
