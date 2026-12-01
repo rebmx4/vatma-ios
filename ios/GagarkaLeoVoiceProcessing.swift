@@ -18,6 +18,13 @@ enum GagarkaLeoVoiceError: LocalizedError {
     }
 }
 
+enum GagarkaLeoTranscription: Sendable {
+    case noSpeech
+    case unverifiedSpeaker
+    case emptyDictation
+    case text(String)
+}
+
 @available(iOS 26.0, *)
 actor GagarkaLeoVoiceProcessing {
     private let diarizer = DiarizerManager()
@@ -73,34 +80,49 @@ actor GagarkaLeoVoiceProcessing {
         try? path.setResourceValues(attributes)
     }
 
-    func transcribe(_ raw: [Float], rate: Double) async throws -> String {
+    func transcribe(_ raw: [Float], rate: Double) async throws -> GagarkaLeoTranscription {
         guard let russian else { throw GagarkaLeoVoiceError.locale }
         guard let data = try? Data(contentsOf: profilePath),
               let voiceprint = try? JSONDecoder().decode([Float].self, from: data) else {
             throw GagarkaLeoVoiceError.profile
         }
         let samples = try normalized(raw, rate: rate)
-        guard samples.count >= 24_000 else { return "" }
+        guard samples.count >= 24_000 else { return .noSpeech }
         diarizer.speakerManager.reset()
         let spans = try diarizer.performCompleteDiarization(samples).segments
-        var ownSpeech = [Float]()
-        var previousEnd: Float = 0
+        guard !spans.isEmpty else { return .noSpeech }
+
+        var cleanParts: [(speaker: String, audio: ArraySlice<Float>)] = []
+        var audioBySpeaker: [String: [Float]] = [:]
+        var lastEndBySpeaker: [String: Float] = [:]
         for part in spans.sorted(by: { $0.startTimeSeconds < $1.startTimeSeconds }) {
-            let start = max(previousEnd, part.startTimeSeconds)
+            let start = max(lastEndBySpeaker[part.speakerId] ?? 0, part.startTimeSeconds)
             let end = part.endTimeSeconds
-            guard end - start >= 1.2,
+            guard end - start >= 0.55,
                   !spans.contains(where: { $0.speakerId != part.speakerId &&
                       min($0.endTimeSeconds, end) - max($0.startTimeSeconds, start) > 0.08 }) else { continue }
             let captured = slice(samples, start: start, end: end)
-            guard captured.count >= 19_200,
-                  let embedding = try? diarizer.extractSpeakerEmbedding(from: captured),
-                  similarity(voiceprint, embedding) >= Self.similarityThreshold else { continue }
-            if !ownSpeech.isEmpty { ownSpeech.append(contentsOf: repeatElement(0, count: 2400)) }
-            ownSpeech.append(contentsOf: captured)
-            previousEnd = end
+            guard captured.count >= 8_800 else { continue }
+            cleanParts.append((part.speakerId, captured))
+            audioBySpeaker[part.speakerId, default: []].append(contentsOf: captured)
+            lastEndBySpeaker[part.speakerId] = end
         }
-        guard !ownSpeech.isEmpty else { return "" }
-        return try await recognize(ownSpeech, locale: russian)
+
+        // Compare the combined clean speech of each speaker, including short pauses between words.
+        let accepted = Set(audioBySpeaker.keys.filter { speaker in
+            guard let sample = audioBySpeaker[speaker], sample.count >= 19_200,
+                  let embedding = try? diarizer.extractSpeakerEmbedding(from: sample) else { return false }
+            return similarity(voiceprint, embedding) >= Self.similarityThreshold
+        })
+        guard !accepted.isEmpty else { return .unverifiedSpeaker }
+
+        var ownSpeech: [Float] = []
+        for part in cleanParts where accepted.contains(part.speaker) {
+            if !ownSpeech.isEmpty { ownSpeech.append(contentsOf: repeatElement(0, count: 2400)) }
+            ownSpeech.append(contentsOf: part.audio)
+        }
+        let text = try await recognize(ownSpeech, locale: russian)
+        return text.isEmpty ? .emptyDictation : .text(text)
     }
 
     private func similarity(_ reference: [Float], _ sample: [Float]) -> Float {

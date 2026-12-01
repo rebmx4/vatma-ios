@@ -15,6 +15,7 @@ final class GagarkaLeoJournal: ObservableObject {
     @Published private(set) var inputName: String?
     @Published private(set) var pairingStatus: String?
     @Published private(set) var pairingInProgress = false
+    @Published private(set) var speechStatus: String?
 
     private let processor = GagarkaLeoVoiceProcessing()
     private let delivery = GagarkaLeoNotesDelivery.shared
@@ -75,6 +76,7 @@ final class GagarkaLeoJournal: ObservableObject {
             return
         }
         busy = true
+        speechStatus = nil
         status = "Готовлю распознавание на iPhone"
         let id = UUID()
         attempt = id
@@ -222,11 +224,20 @@ final class GagarkaLeoJournal: ObservableObject {
                         status = "Образец голоса сохранён на iPhone"
                         return
                     }
-                    let text = try await processor.transcribe(chunk, rate: rate)
+                    if speechStatus == nil { speechStatus = "Обрабатываю звук" }
+                    let result = try await processor.transcribe(chunk, rate: rate)
                     guard !Task.isCancelled, engine === recorder, hasGlassesRoute else { return }
-                    if !text.isEmpty {
+                    switch result {
+                    case .noSpeech:
+                        if speechStatus == "Обрабатываю звук" { speechStatus = "Речь пока не обнаружена" }
+                    case .unverifiedSpeaker:
+                        speechStatus = "Речь обнаружена, голос не совпал с образцом"
+                    case .emptyDictation:
+                        speechStatus = "Голос совпал, диктовка не выдала текст"
+                    case .text(let text):
                         try await delivery.enqueue(text: text, at: first)
                         pending = await delivery.pendingCount()
+                        speechStatus = "Текст распознан"
                         scheduleDelivery()
                     }
                 } catch {
@@ -296,6 +307,9 @@ struct GagarkaLeoJournalView: View {
                     LabeledContent("Состояние", value: journal.status)
                     if let name = journal.inputName {
                         LabeledContent("Микрофон", value: name)
+                    }
+                    if let speech = journal.speechStatus {
+                        LabeledContent("Распознавание", value: speech)
                     }
                     LabeledContent("Ожидают отправки", value: "\(journal.pending)")
                     if journal.running || journal.busy {
