@@ -22,7 +22,7 @@
     "actions": "read"
   },
   "concurrency": {
-    "group": "atma-signing",
+    "group": "${{ inputs.upload_status_only && 'atma-upload-status' || 'atma-signing' }}",
     "cancel-in-progress": false
   },
   "defaults": {
