@@ -4,6 +4,7 @@ import BackgroundTasks
 import CoreLocation
 import os
 import SwiftUI
+import UIKit
 import VisionKit
 
 @available(iOS 26.0, *)
@@ -21,6 +22,15 @@ final class GagarkaLeoJournal: ObservableObject {
     @Published private(set) var busy = false
     @Published private(set) var paired = GagarkaLeoReceiver.stored() != nil
     @Published private(set) var pending = 0
+    @Published private(set) var pendingPhotos = 0
+    @Published var capturesPhotos = UserDefaults.standard.bool(forKey: "leo.capturePhotos") {
+        didSet {
+            UserDefaults.standard.set(capturesPhotos, forKey: "leo.capturePhotos")
+            if !capturesPhotos { GagarkaMetaCamera.shared.cancelJournalPhoto() }
+        }
+    }
+    @Published private(set) var photoStatus: String?
+    @Published private(set) var lastPhotoData: Data?
     @Published private(set) var inputName: String?
     @Published private(set) var pairingStatus: String?
     @Published private(set) var pairingInProgress = false
@@ -33,6 +43,7 @@ final class GagarkaLeoJournal: ObservableObject {
     @Published private(set) var latestTranscript: String?
     @Published private(set) var speechSeconds: Double = 0
     @Published private(set) var quietSeconds: Double = 0
+    @Published private(set) var noSignalSeconds: Double = 0
     @Published private(set) var deliveryStatus: String?
     @Published private(set) var uploading = false
     @Published private(set) var dailyUploadEnabled = UserDefaults.standard.bool(forKey: GagarkaLeoJournal.dailyEnabledKey)
@@ -57,6 +68,8 @@ final class GagarkaLeoJournal: ObservableObject {
     private lazy var spectrum = GagarkaLeoSpectrum()
     private var conversation = UUID()
     private var lastSpeechEnd: Date?
+    private var lastPhotoAttempt: Date?
+    private var waitingForPhoto = false
 
     private struct AudioPacket: Sendable {
         let samples: [Float]
@@ -65,6 +78,7 @@ final class GagarkaLeoJournal: ObservableObject {
 
     func refresh() async {
         pending = await delivery.pendingCount()
+        pendingPhotos = await delivery.pendingPhotoCount()
         updateDailyUpload()
     }
 
@@ -103,6 +117,7 @@ final class GagarkaLeoJournal: ObservableObject {
         guard !running, !busy, !pairingInProgress else { return }
         busy = true
         lastSpeechEnd = nil
+        lastPhotoAttempt = nil
         readStatistics(on: .now)
         speechStatus = nil
         deliveryStatus = nil
@@ -138,6 +153,7 @@ final class GagarkaLeoJournal: ObservableObject {
         watcher?.cancel()
         watcher = nil
         running = false
+        GagarkaMetaCamera.shared.cancelJournalPhoto()
         busy = true
         status = "Завершаю запись"
         engine?.stop()
@@ -164,8 +180,15 @@ final class GagarkaLeoJournal: ObservableObject {
         let id = attempt
         watcher = Task {
             var nextReconnect = Date.distantPast
+            var previousCheck = Date()
             while !Task.isCancelled, attempt == id, running {
+                let now = Date()
+                if !hasGlassesRoute {
+                    recordActivity(at: now, voiced: 0, quiet: 0, noSignal: now.timeIntervalSince(previousCheck))
+                }
+                previousCheck = now
                 if let engine, !engine.isRunning || !hasGlassesRoute {
+                    GagarkaMetaCamera.shared.cancelJournalPhoto()
                     detach()
                     status = "Пауза · жду Bluetooth-микрофон Ray-Ban"
                 }
@@ -334,6 +357,7 @@ final class GagarkaLeoJournal: ObservableObject {
         }
         if lastSpeechEnd.map({ time.timeIntervalSince($0) >= 20 }) ?? true {
             conversation = UUID()
+            lastPhotoAttempt = nil
         }
         lastSpeechEnd = time.addingTimeInterval(duration)
         try await delivery.enqueue(text: text, at: time, duration: duration, conversation: conversation,
@@ -341,6 +365,38 @@ final class GagarkaLeoJournal: ObservableObject {
         latestTranscript = text
         speechStatus = "Текст распознан"
         await refresh()
+        if capturesPhotos, running {
+            await capturePhotoIfDue()
+        }
+    }
+
+    private func capturePhotoIfDue() async {
+        let now = Date()
+        guard !waitingForPhoto, lastPhotoAttempt.map({ now.timeIntervalSince($0) >= 9.9 }) ?? true else { return }
+        lastPhotoAttempt = now
+        guard foreground else {
+            photoStatus = "Кадр пропущен · экран заблокирован или «Гага» свёрнута"
+            return
+        }
+        waitingForPhoto = true
+        photoStatus = "Камера очков снимает"
+        let identity = conversation
+        await GagarkaMetaCamera.shared.captureJournalPhoto { [weak self] bytes, time in
+            guard let self else { return }
+            self.waitingForPhoto = false
+            guard let bytes else {
+                self.photoStatus = "Кадр не получен · проверь связь и разрешение камеры Ray-Ban"
+                return
+            }
+            Task {
+                do {
+                    try await self.delivery.savePhoto(bytes, conversation: identity, capturedAt: time)
+                    self.lastPhotoData = bytes
+                    self.photoStatus = "Кадр сохранён · \(time.formatted(date: .omitted, time: .standard))"
+                    await self.refresh()
+                } catch { self.photoStatus = "Не удалось сохранить кадр" }
+            }
+        }
     }
 
     private func detach() {
@@ -365,9 +421,10 @@ final class GagarkaLeoJournal: ObservableObject {
         try? audio.setActive(false, options: .notifyOthersOnDeactivation)
     }
 
-    func setForeground(_ value: Bool) async {
-        foreground = value
-        if value { readStatistics(on: .now) }
+    func setScenePhase(_ phase: ScenePhase) async {
+        foreground = phase == .active
+        GagarkaMetaCamera.shared.setScenePhase(phase)
+        if foreground { readStatistics(on: .now) }
         await refresh()
     }
 
@@ -383,13 +440,18 @@ final class GagarkaLeoJournal: ObservableObject {
     private func readStatistics(on time: Date) {
         let values = UserDefaults.standard.array(forKey: statisticsKey(time)) as? [Double]
         speechSeconds = values?.first ?? 0
-        quietSeconds = values?.last ?? 0
+        quietSeconds = values.flatMap { $0.count > 1 ? $0[1] : nil } ?? 0
+        noSignalSeconds = values.flatMap { $0.count > 2 ? $0[2] : nil } ?? 0
     }
 
-    private func recordActivity(at time: Date, voiced: Double, quiet: Double) {
+    private func recordActivity(at time: Date, voiced: Double, quiet: Double, noSignal: Double = 0) {
         let key = statisticsKey(time)
-        let values = UserDefaults.standard.array(forKey: key) as? [Double]
-        UserDefaults.standard.set([(values?.first ?? 0) + voiced, (values?.last ?? 0) + quiet], forKey: key)
+        var values = UserDefaults.standard.array(forKey: key) as? [Double] ?? []
+        if values.count < 3 { values += [Double](repeating: 0, count: 3 - values.count) }
+        values[0] += voiced
+        values[1] += quiet
+        values[2] += max(0, noSignal)
+        UserDefaults.standard.set(values, forKey: key)
         if Calendar.current.isDateInToday(time) { readStatistics(on: time) }
     }
 
@@ -415,7 +477,7 @@ final class GagarkaLeoJournal: ObservableObject {
     }
 
     private func nextDailyUpload(at now: Date) -> Date? {
-        guard dailyUploadEnabled, paired, pending > 0 else { return nil }
+        guard dailyUploadEnabled, paired, pending > 0 || pendingPhotos > 0 else { return nil }
         let defaults = UserDefaults.standard
         return GagarkaLeoUploadSchedule(minuteOfDay: dailyUploadMinute).nextAttempt(
             after: now, since: defaults.object(forKey: Self.dailyConfiguredKey) as? Date ?? now,
@@ -456,6 +518,7 @@ final class GagarkaLeoJournal: ObservableObject {
     func handleBackgroundUpload() async {
         scheduledRefresh = nil
         pending = await delivery.pendingCount()
+        pendingPhotos = await delivery.pendingPhotoCount()
         await uploadIfDue()
         updateDailyUpload()
     }
@@ -465,23 +528,24 @@ final class GagarkaLeoJournal: ObservableObject {
         guard !Task.isCancelled, !uploading, !pairingInProgress,
               let next = nextDailyUpload(at: now), next <= now else { return }
         UserDefaults.standard.set(now, forKey: Self.dailyAttemptKey)
-        await sendPending()
+        await sendPending(allowPhotoCellular: false)
     }
 
-    func sendPending() async {
-        guard paired, !uploading, !pairingInProgress, pending > 0 else { return }
+    func sendPending(allowPhotoCellular: Bool = true) async {
+        guard paired, !uploading, !pairingInProgress, pending > 0 || pendingPhotos > 0 else { return }
         uploading = true
         deliveryStatus = "Выгружаю записи…"
-        let result = await delivery.flush()
+        let result = await delivery.flush(allowPhotoCellular: allowPhotoCellular)
         pending = await delivery.pendingCount()
-        if result.sent > 0 {
+        pendingPhotos = await delivery.pendingPhotoCount()
+        if result.sent > 0 || result.photos > 0 {
             let time = Date()
             lastUpload = time
             UserDefaults.standard.set(time, forKey: Self.uploadSuccessKey)
         }
         deliveryStatus = result.failed
             ? "Выгрузка не завершена. Проверь Tailscale и доступность ПК."
-            : "Приёмник Obsidian принял записей: \(result.sent)"
+            : "Приёмник принял записи и фото · \(result.sent) / \(result.photos)"
         uploading = false
         updateDailyUpload()
     }
@@ -673,7 +737,20 @@ struct GagarkaLeoJournalView: View {
                 Section("Сегодня · оценка по аудиосигналу") {
                     LabeledContent("Речевая активность", value: Duration.seconds(Int(journal.speechSeconds)).formatted(.time(pattern: .hourMinuteSecond)))
                     LabeledContent("Тишина", value: Duration.seconds(Int(journal.quietSeconds)).formatted(.time(pattern: .hourMinuteSecond)))
+                    LabeledContent("Нет сигнала", value: Duration.seconds(Int(journal.noSignalSeconds)).formatted(.time(pattern: .hourMinuteSecond)))
                     NavigationLink("История расшифровок") { GagarkaLeoUploadHistory() }
+                }
+                Section {
+                    Toggle("Фото во время разговора", isOn: $journal.capturesPhotos)
+                    if let status = journal.photoStatus { Text(status) }
+                    if let bytes = journal.lastPhotoData, let image = UIImage(data: bytes) {
+                        Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: 120)
+                    }
+                    if journal.pendingPhotos > 0 {
+                        LabeledContent("Фото ждут выгрузки", value: "\(journal.pendingPhotos)")
+                    }
+                } footer: {
+                    Text("Кадр после начала разговора и попытки примерно каждые 10 секунд, пока «Гага» открыта.")
                 }
                 Section {
                     if let message = journal.pairingStatus {
@@ -685,7 +762,8 @@ struct GagarkaLeoJournalView: View {
                     Button("Выгрузить сейчас") {
                         Task { await journal.sendPending() }
                     }
-                    .disabled(!journal.paired || journal.pending == 0 || journal.uploading || journal.pairingInProgress)
+                    .disabled(!journal.paired || (journal.pending == 0 && journal.pendingPhotos == 0) ||
+                              journal.uploading || journal.pairingInProgress)
                     Toggle("Ежедневная выгрузка", isOn: Binding(get: { journal.dailyUploadEnabled },
                                                                set: journal.setDailyUploadEnabled))
                     if journal.dailyUploadEnabled {

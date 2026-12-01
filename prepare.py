@@ -184,7 +184,7 @@ def configure_leo_background_upload(resources):
     app = replace(app, "            ContentView()\n", """            ContentView()
                 .onChange(of: scenePhase, initial: true) { _, phase in
                     if #available(iOS 26.0, *) {
-                        Task { await GagarkaLeoJournal.shared.setForeground(phase == .active) }
+                        Task { await GagarkaLeoJournal.shared.setScenePhase(phase) }
                     }
                 }
 """)

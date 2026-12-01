@@ -39,6 +39,8 @@ final class GagarkaMetaCamera: ObservableObject {
     private var firstFrameAt: ContinuousClock.Instant?
     private var reportedContinuousVideo = false
     private var lastDeviceReport: [String]?
+    private var journalPhoto: ((Data?, Date) -> Void)?
+    private var photoRequestedAt: Date?
 
     private init() {
         do {
@@ -141,9 +143,24 @@ final class GagarkaMetaCamera: ObservableObject {
         }
     }
 
+    func captureJournalPhoto(_ completion: @escaping (Data?, Date) -> Void) async {
+        guard foreground, startup.phase == .idle, session == nil,
+              wearables?.registrationState == .registered, deviceSelector?.activeDevice != nil else {
+            completion(nil, .now)
+            return
+        }
+        journalPhoto = completion
+        await connectOrPreview()
+    }
+
+    func cancelJournalPhoto() {
+        if journalPhoto != nil { stop(reason: "journal_photo_cancelled") }
+    }
+
     func connectOrPreview() async {
         #if GAGA_LEO_JOURNAL
-        if #available(iOS 26.0, *), GagarkaLeoJournal.shared.running || GagarkaLeoJournal.shared.busy {
+        if #available(iOS 26.0, *), journalPhoto == nil,
+           GagarkaLeoJournal.shared.running || GagarkaLeoJournal.shared.busy {
             status = "Останови «Дневник Ле» перед запуском камеры"
             return
         }
@@ -251,6 +268,10 @@ final class GagarkaMetaCamera: ObservableObject {
             guard operationID == id else { return }
             record("permission_check", result: code(current))
             if current != .granted {
+                if journalPhoto != nil {
+                    stop(message: "Разреши камеру Ray-Ban в Meta AI", reason: "permission_denied")
+                    return
+                }
                 startup.phase = .requestingPermission
                 phaseStarted = clock.now
                 status = "Разреши доступ к камере в Meta AI"
@@ -282,6 +303,18 @@ final class GagarkaMetaCamera: ObservableObject {
             }
             camera = nextCamera
             status = "Жду первый кадр от очков"
+            if journalPhoto != nil {
+                nextCamera.stream.photoDataPublisher.listen { [weak self] frame in
+                    let bytes = frame.data
+                    Task { @MainActor in
+                        guard let self, self.operationID == id, let completion = self.journalPhoto else { return }
+                        self.journalPhoto = nil
+                        let time = self.photoRequestedAt ?? .now
+                        self.stop(reason: "journal_photo_saved")
+                        completion(bytes, time)
+                    }
+                }.store(in: streamListeners)
+            }
             nextCamera.stream.videoFramePublisher.listen { [weak self] frame in
                 guard let image = frame.makeUIImage() else { return }
                 Task { @MainActor in
@@ -312,6 +345,14 @@ final class GagarkaMetaCamera: ObservableObject {
     }
 
     private func receiveFrame(_ image: UIImage) {
+        if journalPhoto != nil {
+            guard photoRequestedAt == nil else { return }
+            photoRequestedAt = .now
+            if camera?.stream.capturePhoto(format: .jpeg) != true {
+                stop(reason: "journal_photo_rejected")
+            }
+            return
+        }
         frameCount += 1
         if firstFrameAt == nil {
             firstFrameAt = clock.now
@@ -408,6 +449,10 @@ final class GagarkaMetaCamera: ObservableObject {
     }
 
     func stop(message: String = "Камера отключена", reason: String = "stopped") {
+        let interruptedPhoto = journalPhoto
+        journalPhoto = nil
+        photoRequestedAt = nil
+        interruptedPhoto?(nil, .now)
         if startup.phase != .idle { record("attempt", result: reason, count: frameCount) }
         operationID = UUID()
         startup.phase = .idle

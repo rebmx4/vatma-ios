@@ -146,6 +146,7 @@ actor GagarkaLeoNotesDelivery {
 
     struct UploadResult: Sendable {
         var sent = 0
+        var photos = 0
         var failed = false
     }
 
@@ -271,6 +272,29 @@ actor GagarkaLeoNotesDelivery {
         ((try? pendingFiles().count) ?? 0) + ((try? draft()) == nil ? 0 : 1)
     }
 
+    private func photoFolder() throws -> URL {
+        let folder = try queue().appendingPathComponent("Photos", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
+                                               attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+        return folder
+    }
+
+    private func pendingPhotoFiles() throws -> [URL] {
+        try FileManager.default.contentsOfDirectory(at: photoFolder(), includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "jpg" }
+    }
+
+    func pendingPhotoCount() -> Int { (try? pendingPhotoFiles().count) ?? 0 }
+
+    func savePhoto(_ bytes: Data, conversation: UUID, capturedAt: Date) throws {
+        guard (4...4_194_304).contains(bytes.count), bytes.starts(with: [0xff, 0xd8, 0xff]) else {
+            throw GagarkaLeoDeliveryError.storage
+        }
+        let name = "\(conversation.uuidString)_\(Int(capturedAt.timeIntervalSince1970))_\(UUID().uuidString).jpg"
+        let path = try photoFolder().appendingPathComponent(name)
+        try bytes.write(to: path, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+
     private func pendingFiles() throws -> [URL] {
         try FileManager.default.contentsOfDirectory(at: queue(), includingPropertiesForKeys: nil,
                                                    options: .skipsHiddenFiles).filter { $0.pathExtension == "json" }
@@ -305,13 +329,14 @@ actor GagarkaLeoNotesDelivery {
         return try decoder.decode(Receipt.self, from: data)
     }
 
-    func flush() async -> UploadResult {
+    func flush(allowPhotoCellular: Bool) async -> UploadResult {
         guard let receiver, let http, !uploading else { return UploadResult(failed: true) }
         uploading = true
         defer { uploading = false }
         var result = UploadResult()
         do {
             try finishDraft()
+            let photos = try pendingPhotoFiles()
             for file in try pendingFiles() {
                 try Task.checkCancellation()
                 var request = try receiver.request()
@@ -330,6 +355,23 @@ actor GagarkaLeoNotesDelivery {
                     try FileManager.default.moveItem(at: file, to: archive)
                 }
                 result.sent += 1
+            }
+            for file in photos {
+                try Task.checkCancellation()
+                var request = try receiver.request()
+                request.url?.appendPathComponent("photo")
+                request.url?.appendPathComponent(file.lastPathComponent)
+                request.httpMethod = "POST"
+                request.allowsCellularAccess = allowPhotoCellular
+                request.httpBody = try Data(contentsOf: file)
+                request.setValue("image/jpeg", forHTTPHeaderField: "Content-Type")
+                let (_, response) = try await http.data(for: request)
+                guard let status = (response as? HTTPURLResponse)?.statusCode, status == 200 || status == 201 else {
+                    result.failed = true
+                    return result
+                }
+                try FileManager.default.removeItem(at: file)
+                result.photos += 1
             }
         } catch {
             result.failed = true
