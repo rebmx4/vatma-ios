@@ -1,7 +1,69 @@
 import AVFoundation
 import Accelerate
+import CoreMedia
 import Foundation
 import Speech
+
+@available(iOS 26.0, *)
+extension GagarkaLeoVoiceProcessing {
+    func transcribeCall(at url: URL) async throws -> [GagarkaLeoCallPart] {
+        let hasAccess = url.startAccessingSecurityScopedResource()
+        defer { if hasAccess { url.stopAccessingSecurityScopedResource() } }
+        try await prepare()
+        if let locale = speechLocale {
+            let module = Speech.SpeechTranscriber(locale: locale, preset: .progressiveTranscription)
+            do {
+                let parts = try await recognizeCall(url, module: module, results: module.results, text: { $0.text })
+                if !parts.isEmpty || dictationLocale == nil { return parts }
+            } catch {
+                try Task.checkCancellation()
+                if dictationLocale == nil { throw error }
+            }
+        }
+        try await prepareDictation()
+        guard let locale = dictationLocale else { throw GagarkaLeoVoiceError.locale }
+        let module = DictationTranscriber(locale: locale, preset: .progressiveLongDictation)
+        return try await recognizeCall(url, module: module, results: module.results, text: { $0.text })
+    }
+
+    private func recognizeCall<Results: AsyncSequence & Sendable>(
+        _ url: URL, module: any SpeechModule, results: Results,
+        text: @escaping @Sendable (Results.Element) -> AttributedString
+    ) async throws -> [GagarkaLeoCallPart] where Results.Element: SpeechModuleResult {
+        let file = try AVAudioFile(forReading: url)
+        let duration = Double(file.length) / file.processingFormat.sampleRate
+        let analyzer = SpeechAnalyzer(modules: [module])
+        let transcription = Task {
+            var parts: [GagarkaLeoCallPart] = []
+            for try await result in results where result.isFinal {
+                let phrase = String(text(result).characters).trimmingCharacters(in: .whitespacesAndNewlines)
+                let time = result.range.start.seconds
+                guard !phrase.isEmpty, time.isFinite else { continue }
+                let start = floor(max(0, time) / 180) * 180
+                if let last = parts.last, last.offset == start {
+                    parts[parts.count - 1].text += " " + phrase
+                } else {
+                    parts.append(GagarkaLeoCallPart(text: phrase, offset: start,
+                                                   duration: max(0, min(180, duration - start))))
+                }
+            }
+            return parts
+        }
+        defer { transcription.cancel() }
+        do {
+            if let end = try await analyzer.analyzeSequence(from: file) {
+                try Task.checkCancellation()
+                try await analyzer.finalizeAndFinish(through: end)
+                return try await transcription.value
+            }
+            await analyzer.cancelAndFinishNow()
+            return []
+        } catch {
+            await analyzer.cancelAndFinishNow()
+            throw error
+        }
+    }
+}
 
 enum GagarkaLeoVoiceError: LocalizedError {
     case microphone, glasses, format, locale

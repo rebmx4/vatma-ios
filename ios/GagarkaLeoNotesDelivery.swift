@@ -140,6 +140,12 @@ struct GagarkaLeoLocationFix: Codable, Sendable {
     let accuracyMeters: Double
 }
 
+struct GagarkaLeoCallPart: Sendable {
+    var text: String
+    let offset: TimeInterval
+    let duration: TimeInterval?
+}
+
 actor GagarkaLeoNotesDelivery {
     static let shared = GagarkaLeoNotesDelivery()
     private static let noteDuration: TimeInterval = 180
@@ -179,6 +185,7 @@ actor GagarkaLeoNotesDelivery {
         let location: GagarkaLeoLocationFix?
         let conversationID: UUID?
         var durationSeconds: Double?
+        var source: String? = nil
     }
 
     private var http: URLSession?
@@ -252,6 +259,49 @@ actor GagarkaLeoNotesDelivery {
         updated.durationSeconds = max(0, time.timeIntervalSince(updated.createdAt)) + duration
         updated.text = updated.text.isEmpty ? text : updated.text + "\n\n" + text
         try write(updated, to: draftPath())
+    }
+
+    func enqueueCall(_ parts: [GagarkaLeoCallPart], at time: Date, timeZone: TimeZone) throws {
+        let conversation = UUID()
+        let folder = try queue()
+        let staging = folder.appendingPathComponent(".\(conversation.uuidString)", isDirectory: true)
+        let destination = folder.appendingPathComponent("\(conversation.uuidString).call", isDirectory: true)
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: staging) }
+        var saved = false
+        for part in parts {
+            let date = time.addingTimeInterval(part.offset)
+            let text = part.text.replacingOccurrences(of: "\0", with: "")
+            var chunk = ""
+            var byteCount = 0
+            for scalar in text.unicodeScalars {
+                let size = scalar.utf8.count
+                if byteCount + size > 12_000 {
+                    saved = try writeCallPart(chunk, at: date, duration: part.duration, conversation: conversation,
+                                              timeZone: timeZone, in: staging) || saved
+                    chunk = ""
+                    byteCount = 0
+                }
+                chunk.unicodeScalars.append(scalar)
+                byteCount += size
+            }
+            saved = try writeCallPart(chunk, at: date, duration: part.duration, conversation: conversation,
+                                      timeZone: timeZone, in: staging) || saved
+        }
+        guard saved else { throw GagarkaLeoDeliveryError.storage }
+        try FileManager.default.moveItem(at: staging, to: destination)
+    }
+
+    private func writeCallPart(_ rawText: String, at date: Date, duration: TimeInterval?, conversation: UUID,
+                               timeZone: TimeZone, in folder: URL) throws -> Bool {
+        let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return false }
+        let note = Note(id: UUID(), createdAt: date, text: text, timeZoneIdentifier: timeZone.identifier,
+                        utcOffsetMinutes: timeZone.secondsFromGMT(for: date) / 60, location: nil,
+                        conversationID: conversation, durationSeconds: duration.flatMap { $0 > 0 ? $0 : nil },
+                        source: "call-transcript")
+        try write(note, to: folder.appendingPathComponent(note.id.uuidString).appendingPathExtension("json"))
+        return true
     }
 
     private func draftPath() throws -> URL {
@@ -335,8 +385,15 @@ actor GagarkaLeoNotesDelivery {
     }
 
     private func pendingFiles() throws -> [URL] {
-        try FileManager.default.contentsOfDirectory(at: queue(), includingPropertiesForKeys: nil,
-                                                   options: .skipsHiddenFiles).filter { $0.pathExtension == "json" }
+        let files = try FileManager.default.contentsOfDirectory(at: queue(), includingPropertiesForKeys: nil,
+                                                               options: .skipsHiddenFiles)
+        var pending = files.filter { $0.pathExtension == "json" }
+        for call in files where call.pathExtension == "call" {
+            let parts = try FileManager.default.contentsOfDirectory(at: call, includingPropertiesForKeys: nil,
+                                                                   options: .skipsHiddenFiles)
+            pending.append(contentsOf: parts.filter { $0.pathExtension == "json" })
+        }
+        return pending
     }
 
     private func historyFolder() throws -> URL {
@@ -406,6 +463,10 @@ actor GagarkaLeoNotesDelivery {
                     try FileManager.default.removeItem(at: file)
                 } else {
                     try FileManager.default.moveItem(at: file, to: archive)
+                }
+                let parent = file.deletingLastPathComponent()
+                if parent.pathExtension == "call", (try? FileManager.default.contentsOfDirectory(atPath: parent.path)) == [] {
+                    try? FileManager.default.removeItem(at: parent)
                 }
                 result.sent += 1
             }

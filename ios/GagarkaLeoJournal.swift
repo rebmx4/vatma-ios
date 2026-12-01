@@ -6,6 +6,7 @@ import CoreMotion
 import os
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 import VisionKit
 
 @available(iOS 26.0, *)
@@ -94,6 +95,11 @@ final class GagarkaLeoJournal: ObservableObject {
         pendingPhotos = await delivery.pendingPhotoCount()
         pendingSteps = await delivery.pendingStepCount()
         updateDailyUpload()
+    }
+
+    func saveCallTranscript(_ parts: [GagarkaLeoCallPart], at date: Date) async throws {
+        try await delivery.enqueueCall(parts, at: date, timeZone: .current)
+        await refresh()
     }
 
     func pair(_ pairing: String) async -> Bool {
@@ -895,6 +901,11 @@ struct GagarkaLeoJournalView: View {
                     NavigationLink("История расшифровок") { GagarkaLeoUploadHistory() }
                 }
                 Section {
+                    NavigationLink("Импортировать звонок") { GagarkaLeoCallImportView(journal: journal) }
+                } footer: {
+                    Text("Добавь готовую расшифровку или выбери аудиофайл. Для звонков iPhone используй импорт после разговора.")
+                }
+                Section {
                     Toggle("Считать шаги", isOn: Binding(get: { journal.stepsEnabled }, set: journal.setStepsEnabled))
                     if journal.stepsEnabled {
                         LabeledContent("Шаги сегодня", value: journal.stepsToday?.formatted() ?? "Ожидаю данные")
@@ -1039,6 +1050,108 @@ struct GagarkaLeoJournalView: View {
             if await journal.pair(code) {
                 pairing = ""
                 showsPairingCode = false
+            }
+        }
+    }
+}
+
+@available(iOS 26.0, *)
+private struct GagarkaLeoCallImportView: View {
+    @ObservedObject var journal: GagarkaLeoJournal
+    @State private var processor = GagarkaLeoVoiceProcessing()
+    @State private var callDate = Date.now
+    @State private var pastedText = ""
+    @State private var audioParts: [GagarkaLeoCallPart] = []
+    @State private var choosingFile = false
+    @State private var audioFile: URL?
+    @State private var saving = false
+    @State private var status: String?
+
+    private var parts: [GagarkaLeoCallPart] {
+        if !audioParts.isEmpty { return audioParts }
+        let text = pastedText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? [] : [GagarkaLeoCallPart(text: text, offset: 0, duration: nil)]
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                DatePicker("Дата и время звонка", selection: $callDate, in: ...Date.now)
+                Button("Выбрать аудиофайл") { choosingFile = true }
+                    .disabled(audioFile != nil || saving)
+                if audioFile != nil {
+                    ProgressView("Распознаю на iPhone…")
+                }
+            } footer: {
+                Text("Выбирай файл разговора, записанного с согласия участников. «Гага» обрабатывает звук на iPhone. В очередь Obsidian попадает только текст.")
+            }
+            Section("Расшифровка") {
+                if audioParts.isEmpty {
+                    PasteButton(payloadType: String.self) { values in
+                        if let text = values.first { pastedText = text }
+                    }
+                    .accessibilityLabel("Вставить расшифровку")
+                    TextEditor(text: $pastedText)
+                        .frame(minHeight: 130)
+                        .accessibilityLabel("Текст разговора")
+                        .privacySensitive()
+                } else {
+                    ForEach(audioParts.indices, id: \.self) { index in
+                        Text(audioParts[index].text)
+                            .textSelection(.enabled)
+                            .privacySensitive()
+                    }
+                    Button("Очистить расшифровку", role: .destructive) { audioParts = [] }
+                }
+            }
+            .disabled(audioFile != nil || saving)
+            Section {
+                Button("Добавить в очередь Obsidian") {
+                    let transcript = parts
+                    let date = callDate
+                    saving = true
+                    Task {
+                        defer { saving = false }
+                        do {
+                            try await journal.saveCallTranscript(transcript, at: date)
+                            audioParts = []
+                            pastedText = ""
+                            status = "Расшифровка в очереди. Можно выгрузить её из дневника."
+                        } catch {
+                            status = "Не удалось сохранить текст. Расшифровка осталась на экране."
+                        }
+                    }
+                }
+                .disabled(parts.isEmpty || audioFile != nil || saving)
+                if let status { Text(status).foregroundStyle(.secondary) }
+            }
+        }
+        .navigationTitle("Импорт звонка")
+        .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.audio]) { result in
+            switch result {
+            case .success(let url):
+                status = nil
+                audioFile = url
+            case .failure:
+                status = "Не удалось открыть файл. Выбери его снова."
+            }
+        }
+        .task(id: audioFile) {
+            guard let url = audioFile else { return }
+            defer { audioFile = nil }
+            do {
+                let transcript = try await processor.transcribeCall(at: url)
+                try Task.checkCancellation()
+                if transcript.isEmpty {
+                    status = "Речь в файле не распознана. Можно вставить готовую расшифровку."
+                } else {
+                    audioParts = transcript
+                    pastedText = ""
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                status = "Не удалось расшифровать файл на iPhone. Можно вставить готовый текст."
             }
         }
     }
