@@ -1,4 +1,5 @@
 import AVFoundation
+import Accelerate
 import Foundation
 import Speech
 
@@ -17,24 +18,60 @@ enum GagarkaLeoVoiceError: LocalizedError {
 
 @available(iOS 26.0, *)
 actor GagarkaLeoVoiceProcessing {
-    private var russian: Locale?
+    private var speechLocale: Locale?
+    private var dictationLocale: Locale?
+    private var dictationReady = false
 
     func prepare() async throws {
-        guard russian == nil else { return }
-        guard let locale = await DictationTranscriber.supportedLocale(equivalentTo: Locale(identifier: "ru-RU")) else {
-            throw GagarkaLeoVoiceError.locale
+        guard speechLocale == nil, !dictationReady else { return }
+        let russian = Locale(identifier: "ru-RU")
+        dictationLocale = await DictationTranscriber.supportedLocale(equivalentTo: russian)
+        if SpeechTranscriber.isAvailable,
+           let locale = await SpeechTranscriber.supportedLocale(equivalentTo: russian) {
+            do {
+                try await install(SpeechTranscriber(locale: locale, preset: .progressiveTranscription))
+                speechLocale = locale
+                return
+            } catch {
+                try Task.checkCancellation()
+                if dictationLocale == nil { throw error }
+            }
         }
-        let module = DictationTranscriber(locale: locale, preset: .shortDictation)
+        try await prepareDictation()
+    }
+
+    private func install(_ module: any SpeechModule) async throws {
         if let installation = try await AssetInventory.assetInstallationRequest(supporting: [module]) {
             try await installation.downloadAndInstall()
         }
-        russian = locale
     }
 
-    func transcribe(_ samples: [Float], rate: Double) async throws -> String {
-        guard let russian else { throw GagarkaLeoVoiceError.locale }
+    private func prepareDictation() async throws {
+        guard let locale = dictationLocale else { throw GagarkaLeoVoiceError.locale }
+        guard !dictationReady else { return }
+        try await install(DictationTranscriber(locale: locale, preset: .progressiveLongDictation))
+        dictationReady = true
+    }
+
+    func transcribe(_ samples: [Float], rate: Double,
+                    onDraft: @escaping @MainActor @Sendable (String?) -> Void) async throws -> String {
         guard !samples.isEmpty else { return "" }
-        return try await recognize(samples, rate: rate, locale: russian)
+        let audio = try buffer(samples, rate: rate)
+        if let locale = speechLocale {
+            let module = SpeechTranscriber(locale: locale, preset: .progressiveTranscription)
+            do {
+                let text = try await recognize(audio, module: module, results: module.results, text: { $0.text },
+                                               onDraft: onDraft)
+                if !text.isEmpty || dictationLocale == nil { return text }
+            } catch {
+                try Task.checkCancellation()
+                if dictationLocale == nil { throw error }
+            }
+        }
+        try await prepareDictation()
+        guard let locale = dictationLocale else { throw GagarkaLeoVoiceError.locale }
+        let module = DictationTranscriber(locale: locale, preset: .progressiveLongDictation)
+        return try await recognize(audio, module: module, results: module.results, text: { $0.text }, onDraft: onDraft)
     }
 
     private func buffer(_ samples: [Float], rate: Double) throws -> AVAudioPCMBuffer {
@@ -42,8 +79,15 @@ actor GagarkaLeoVoiceProcessing {
               let audio = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)),
               let channel = audio.floatChannelData?.pointee else { throw GagarkaLeoVoiceError.format }
         audio.frameLength = audio.frameCapacity
-        samples.withUnsafeBufferPointer {
-            if let start = $0.baseAddress { channel.update(from: start, count: $0.count) }
+        // Gain is applied only to the copy passed to speech recognition. The meter still shows the real microphone level.
+        let finite = samples.map { $0.isFinite ? max(-1, min(1, $0)) : 0 }
+        let dc = finite.reduce(Float.zero, +) / Float(finite.count)
+        let centered = finite.map { $0 - dc }
+        let rms = vDSP.rootMeanSquare(centered)
+        let peak = centered.reduce(Float.zero) { max($0, abs($1)) }
+        let gain = rms > 0 && peak > 0 ? max(1, min(12, 0.06 / rms, 0.85 / peak)) : 1
+        for index in centered.indices {
+            channel[index] = max(-1, min(1, centered[index] * gain))
         }
         return audio
     }
@@ -67,31 +111,37 @@ actor GagarkaLeoVoiceProcessing {
         return output
     }
 
-    private func recognize(_ samples: [Float], rate: Double, locale: Locale) async throws -> String {
-        let module = DictationTranscriber(locale: locale, preset: .shortDictation)
+    private func recognize<Results: AsyncSequence & Sendable>(
+        _ input: AVAudioPCMBuffer, module: any SpeechModule, results: Results,
+        text: @escaping @Sendable (Results.Element) -> AttributedString,
+        onDraft: @escaping @MainActor @Sendable (String?) -> Void
+    ) async throws -> String where Results.Element: SpeechModuleResult {
         let analyzer = SpeechAnalyzer(modules: [module])
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module]) else {
             throw GagarkaLeoVoiceError.format
         }
-        let audio = try convert(buffer(samples, rate: rate), to: format)
+        let audio = try convert(input, to: format)
+        try await analyzer.prepareToAnalyze(in: format)
         let (stream, writer) = AsyncStream.makeStream(of: AnalyzerInput.self)
         writer.yield(AnalyzerInput(buffer: audio))
         writer.finish()
-        let results = Task {
+        let transcription = Task {
             var strings = [String]()
-            for try await result in module.results where result.isFinal {
-                strings.append(String(result.text.characters))
+            for try await result in results {
+                let phrase = String(text(result).characters).trimmingCharacters(in: .whitespacesAndNewlines)
+                if result.isFinal {
+                    if !phrase.isEmpty { strings.append(phrase) }
+                } else {
+                    await onDraft(phrase.isEmpty ? nil : phrase)
+                }
             }
-            return strings.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+            return strings.joined(separator: " ")
         }
-        defer { results.cancel() }
+        defer { transcription.cancel() }
         do {
-            if let end = try await analyzer.analyzeSequence(stream) {
-                try await analyzer.finalizeAndFinish(through: end)
-            } else {
-                await analyzer.cancelAndFinishNow()
-            }
-            return try await results.value
+            try await analyzer.start(inputSequence: stream)
+            try await analyzer.finalizeAndFinishThroughEndOfInput()
+            return try await transcription.value
         } catch {
             await analyzer.cancelAndFinishNow()
             throw error

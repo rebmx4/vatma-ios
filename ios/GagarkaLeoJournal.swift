@@ -46,6 +46,7 @@ final class GagarkaLeoJournal: ObservableObject {
     @Published private(set) var rmsLevel: Int?
     @Published private(set) var spectrumBands: [GagarkaLeoSpectrum.Band] = []
     @Published private(set) var latestTranscript: String?
+    @Published private(set) var draftTranscript: String?
     @Published private(set) var speechSeconds: Double = 0
     @Published private(set) var quietSeconds: Double = 0
     @Published private(set) var noSignalSeconds: Double = 0
@@ -130,6 +131,7 @@ final class GagarkaLeoJournal: ObservableObject {
         lastPhotoAttempt = nil
         readStatistics(on: .now)
         speechStatus = nil
+        draftTranscript = nil
         deliveryStatus = nil
         status = "Готовлю распознавание на iPhone"
         let id = UUID()
@@ -346,7 +348,7 @@ final class GagarkaLeoJournal: ObservableObject {
                 let size = min(interval, buffer.count - start)
                 var rms: Float = 0
                 vDSP_rmsqv(base + start, 1, &rms, vDSP_Length(size))
-                if decibels(rms) >= -53 { voicedFrames += size }
+                if decibels(rms) >= -56 { voicedFrames += size }
                 start += size
             }
         }
@@ -358,13 +360,20 @@ final class GagarkaLeoJournal: ObservableObject {
             return
         }
         speechPhase = "Расшифровываю речь"
+        draftTranscript = nil
         defer { speechPhase = nil }
-        let text = try await processor.transcribe(samples, rate: rate)
+        let session = attempt
+        let text = try await processor.transcribe(samples, rate: rate) { [weak self] draft in
+            guard let self, self.attempt == session else { return }
+            self.draftTranscript = draft
+        }
         try Task.checkCancellation()
         if text.isEmpty {
-            speechStatus = "В этом отрезке текст пока не распознан"
+            let db = Int(decibels(vDSP.rootMeanSquare(samples)).rounded())
+            speechStatus = "Диктовка не вернула итоговый текст · \(Int(rate)) Гц · \(db) дБFS"
             return
         }
+        draftTranscript = nil
         if lastSpeechEnd.map({ time.timeIntervalSince($0) >= 20 }) ?? true {
             conversation = UUID()
             lastPhotoAttempt = nil
@@ -831,6 +840,12 @@ struct GagarkaLeoJournalView: View {
                     }
                     if let text = journal.latestTranscript {
                         Text(text).textSelection(.enabled)
+                    }
+                    if let draft = journal.draftTranscript {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Черновик распознавания").font(.caption).foregroundStyle(.secondary)
+                            Text(draft).textSelection(.enabled)
+                        }
                     }
                     LabeledContent("Ожидают отправки", value: "\(journal.pending)")
                     if let delivery = journal.deliveryStatus {
