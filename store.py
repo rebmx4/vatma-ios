@@ -238,10 +238,28 @@ def addressed_tester(group_id, email):
         raise RuntimeError("The addressed TestFlight group already contains a different tester")
     if members:
         return members[0]
-    matching = read("/v1/betaTesters", **fields, **{"filter[email]": email})["data"]
+    filters = {"filter[apps]": APP_ID, "filter[email]": email}
+    matching = read("/v1/betaTesters", **fields, **filters)["data"]
     matching = [tester for tester in matching if tester["attributes"]["email"].casefold() == email.casefold()]
     if len(matching) > 1:
-        raise RuntimeError("Apple returned multiple records for the requested tester")
+        external_ids = [group["id"] for group in beta_groups()
+                        if not group["attributes"]["isInternalGroup"] and group["id"] != group_id]
+        if external_ids:
+            external_testers = read("/v1/betaTesters", **fields, **{
+                **filters, "filter[betaGroups]": ",".join(external_ids),
+            })["data"]
+            external_ids = {tester["id"] for tester in external_testers}
+            preferred = [tester for tester in matching if tester["id"] in external_ids]
+            if preferred:
+                matching = preferred
+        if len(matching) > 1:
+            for state in ("INSTALLED", "ACCEPTED", "INVITED"):
+                active = [tester for tester in matching if tester["attributes"].get("state") == state]
+                if active:
+                    matching = active
+                    break
+        if len(matching) > 1:
+            raise RuntimeError("Apple returned multiple indistinguishable tester records for Gaga")
     if matching:
         read(f"/v1/betaGroups/{group_id}/relationships/betaTesters", payload={
             "data": [{"type": "betaTesters", "id": matching[0]["id"]}],
@@ -290,13 +308,35 @@ def verify_addressed_build(version, number, build_id, recipient):
         raise RuntimeError("Expected a non-public external TestFlight group")
     tester = addressed_tester(group_id, recipient)
     assign_groups(build_id, {ADDRESSED_GROUP: group_id})
-    beta = read(f"/v1/builds/{build_id}/buildBetaDetail", **{
-        "fields[buildBetaDetails]": "externalBuildState",
-    })["data"]["attributes"]
-    external = submit_external_review(build_id, beta["externalBuildState"])
+    path = f"/v1/builds/{build_id}/buildBetaDetail"
+    fields = {"fields[buildBetaDetails]": "externalBuildState,autoNotifyEnabled"}
+    detail = read(path, **fields)["data"]
+    if detail["attributes"].get("autoNotifyEnabled") is not True:
+        detail_id = detail["id"]
+        read(f"/v1/buildBetaDetails/{detail_id}", method="PATCH", payload={
+            "data": {"type": "buildBetaDetails", "id": detail_id,
+                     "attributes": {"autoNotifyEnabled": True}},
+        })
+        detail = read(path, **fields)["data"]
+    if detail["attributes"].get("autoNotifyEnabled") is not True:
+        raise RuntimeError("Apple did not confirm automatic tester notifications")
+    external = submit_external_review(build_id, detail["attributes"]["externalBuildState"])
+    tester_state = addressed_tester(group_id, recipient)["attributes"].get("state", "unknown")
+    if tester_state == "NOT_INVITED" and external in {"READY_FOR_BETA_TESTING", "IN_BETA_TESTING"}:
+        read("/v1/betaTesterInvitations", payload={
+            "data": {
+                "type": "betaTesterInvitations",
+                "relationships": {
+                    "app": {"data": {"type": "apps", "id": APP_ID}},
+                    "betaTester": {"data": {"type": "betaTesters", "id": tester["id"]}},
+                },
+            },
+        })
+        print("Apple accepted the email invitation request", flush=True)
     print(f"Verified private external TestFlight {version} ({number}): {external}; "
-          f"tester state: {tester['attributes'].get('state', 'unknown')}", flush=True)
-    if external not in {"WAITING_FOR_BETA_REVIEW", "IN_BETA_REVIEW", "READY_FOR_BETA_TESTING", "IN_BETA_TESTING"}:
+          f"tester state: {tester_state}; automatic notifications enabled", flush=True)
+    if external not in {"WAITING_FOR_BETA_REVIEW", "IN_BETA_REVIEW", "READY_FOR_BETA_TESTING",
+                        "IN_BETA_TESTING", "BETA_APPROVED"}:
         raise RuntimeError(f"TestFlight external build is not ready for testing or review: {external}")
 
 
