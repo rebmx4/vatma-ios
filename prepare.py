@@ -24,8 +24,6 @@ META_CAMERA_SOURCES = ("GagarkaMetaCamera.swift", "GagarkaMetaCameraStartup.swif
 META_PACKAGE_URL = "https://github.com/meta/meta-wearables-dat-ios"
 META_PACKAGE_VERSION = "1.0.1"  # Ray-Ban Meta firmware V128 is supported.
 LEO_JOURNAL_SOURCES = ("GagarkaLeoJournal.swift", "GagarkaLeoNotesDelivery.swift", "GagarkaLeoVoiceProcessing.swift")
-LEO_VOICE_PACKAGE_URL = "https://github.com/FluidInference/FluidAudio.git"
-LEO_VOICE_PACKAGE_VERSION = "0.17.7"
 
 
 def verified_bytes(path, url, expected_hash):
@@ -112,7 +110,11 @@ def configure_meta_project(project, leo_journal=False):
     )
     specs = [("FA0000000000000000000001", META_PACKAGE_URL, META_PACKAGE_VERSION, ("MWDATCore", "MWDATCamera"))]
     if leo_journal:
-        specs.append(("FA0000000000000000000008", LEO_VOICE_PACKAGE_URL, LEO_VOICE_PACKAGE_VERSION, ("FluidAudio",)))
+        project = project.replace(
+            'IPHONEOS_DEPLOYMENT_TARGET = 17.2;',
+            'IPHONEOS_DEPLOYMENT_TARGET = 17.2;\n'
+            '\t\t\t\tOTHER_SWIFT_FLAGS = "$(inherited) -DGAGA_LEO_JOURNAL";',
+        )
     packages = []
     products = []
     framework_entries = []
@@ -247,8 +249,9 @@ def prepare(source_bytes, icon, output, *, meta_dat=False, leo_journal=False):
     if meta_dat:
         configure_meta_app(plist, resources)
     if leo_journal:
-        plist["UIBackgroundModes"] = list(dict.fromkeys(plist.get("UIBackgroundModes", []) + ["audio"]))
-        plist["NSMicrophoneUsageDescription"] = "Дневник Ле распознаёт твою речь через Bluetooth-микрофон Ray-Ban."
+        plist["UIBackgroundModes"] = list(dict.fromkeys(plist.get("UIBackgroundModes", []) + ["audio", "location"]))
+        plist["NSMicrophoneUsageDescription"] = "Дневник Ле расшифровывает речь через Bluetooth-микрофон Ray-Ban."
+        plist["NSLocationWhenInUseUsageDescription"] = "Дневник Ле добавляет место записи к заметке в Obsidian, пока дневник включён."
         plist["NSLocalNetworkUsageDescription"] = "Гага подключается к очкам для видео и к твоему ПК для отправки текста заметок."
         transport = plist.setdefault("NSAppTransportSecurity", {})
         exceptions = transport.setdefault("NSExceptionDomains", {})

@@ -18,7 +18,7 @@ struct GagarkaHome: View {
     #if canImport(MWDATCore) && canImport(MWDATCamera)
     @State private var showsMetaCamera = false
     #endif
-    #if canImport(FluidAudio)
+    #if GAGA_LEO_JOURNAL
     @State private var showsLeoJournal = false
     #endif
 
@@ -48,7 +48,7 @@ struct GagarkaHome: View {
             }
             .buttonStyle(.plain)
             #endif
-            #if canImport(FluidAudio)
+            #if GAGA_LEO_JOURNAL
             if #available(iOS 26.0, *) {
                 GagarkaPanel {
                     Button {
@@ -87,7 +87,7 @@ struct GagarkaHome: View {
         #if canImport(MWDATCore) && canImport(MWDATCamera)
         .sheet(isPresented: $showsMetaCamera) { GagarkaMetaCameraView() }
         #endif
-        #if canImport(FluidAudio)
+        #if GAGA_LEO_JOURNAL
         .sheet(isPresented: $showsLeoJournal) {
             if #available(iOS 26.0, *) { GagarkaLeoJournalView() }
         }

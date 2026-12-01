@@ -107,7 +107,7 @@ final class GagarkaMetaCamera: ObservableObject {
     }
 
     func connectOrPreview() async {
-        #if canImport(FluidAudio)
+        #if GAGA_LEO_JOURNAL
         if #available(iOS 26.0, *), GagarkaLeoJournal.shared.running || GagarkaLeoJournal.shared.busy {
             status = "Останови «Дневник Ле» перед запуском камеры"
             return

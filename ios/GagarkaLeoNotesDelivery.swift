@@ -134,13 +134,23 @@ private final class GagarkaLeoReceiverTrust: NSObject, URLSessionTaskDelegate, S
     }
 }
 
+struct GagarkaLeoLocationFix: Codable, Sendable {
+    let latitude: Double
+    let longitude: Double
+    let accuracyMeters: Double
+}
+
 actor GagarkaLeoNotesDelivery {
     static let shared = GagarkaLeoNotesDelivery()
+    private static let noteDuration: TimeInterval = 20
 
     private struct Note: Codable {
         let id: UUID
         let createdAt: Date
         var text: String
+        let timeZoneIdentifier: String?
+        let utcOffsetMinutes: Int?
+        let location: GagarkaLeoLocationFix?
     }
 
     private var http: URLSession?
@@ -196,14 +206,18 @@ actor GagarkaLeoNotesDelivery {
         }
     }
 
-    func enqueue(text: String, at time: Date) throws {
+    func enqueue(text: String, at time: Date, timeZone: TimeZone, location: GagarkaLeoLocationFix?) throws {
+        let offset = timeZone.secondsFromGMT(for: time) / 60
         var note = try draft()
-        if let current = note, time.timeIntervalSince(current.createdAt) >= 60 ||
+        if let current = note, time.timeIntervalSince(current.createdAt) >= Self.noteDuration ||
+            current.timeZoneIdentifier != timeZone.identifier || current.utcOffsetMinutes != offset ||
+            (current.location == nil && location != nil) ||
             current.text.utf8.count + text.utf8.count > 12_000 {
             try finishDraft()
             note = nil
         }
-        var updated = note ?? Note(id: UUID(), createdAt: time, text: "")
+        var updated = note ?? Note(id: UUID(), createdAt: time, text: "",
+                                   timeZoneIdentifier: timeZone.identifier, utcOffsetMinutes: offset, location: location)
         updated.text = updated.text.isEmpty ? text : updated.text + "\n\n" + text
         try write(updated, to: draftPath())
     }
@@ -244,7 +258,7 @@ actor GagarkaLeoNotesDelivery {
         uploading = true
         defer { uploading = false }
         do {
-            if let note = try draft(), Date().timeIntervalSince(note.createdAt) >= 60 {
+            if let note = try draft(), Date().timeIntervalSince(note.createdAt) >= Self.noteDuration {
                 try finishDraft()
             }
             for file in try pendingFiles() {

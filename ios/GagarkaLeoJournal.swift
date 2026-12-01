@@ -1,5 +1,6 @@
 import Accelerate
 import AVFoundation
+import CoreLocation
 import os
 import SwiftUI
 import VisionKit
@@ -11,22 +12,22 @@ final class GagarkaLeoJournal: ObservableObject {
     @Published private(set) var status = "Дневник выключен"
     @Published private(set) var running = false
     @Published private(set) var busy = false
-    @Published private(set) var profile = false
     @Published private(set) var paired = GagarkaLeoReceiver.stored() != nil
     @Published private(set) var pending = 0
     @Published private(set) var inputName: String?
     @Published private(set) var pairingStatus: String?
     @Published private(set) var pairingInProgress = false
     @Published private(set) var speechStatus: String?
-    @Published private(set) var speechPhase: GagarkaLeoSpeechPhase?
+    @Published private(set) var speechPhase: String?
     @Published private(set) var microphoneLevel: Int?
     @Published private(set) var deliveryStatus: String?
 
     private let processor = GagarkaLeoVoiceProcessing()
     private let delivery = GagarkaLeoNotesDelivery.shared
+    private let location = GagarkaLeoLocation()
     private let audio = AVAudioSession.sharedInstance()
     private var engine: AVAudioEngine?
-    private var writer: AsyncStream<[Float]>.Continuation?
+    private var writer: AsyncStream<AudioPacket>.Continuation?
     private var consumer: Task<Void, Never>?
     private var meter: Task<Void, Never>?
     private var watcher: Task<Void, Never>?
@@ -35,8 +36,12 @@ final class GagarkaLeoJournal: ObservableObject {
     private var preferredUID: String?
     private var attempt = UUID()
 
+    private struct AudioPacket: Sendable {
+        let samples: [Float]
+        let endTime: Date
+    }
+
     func refresh() async {
-        profile = await processor.hasProfile
         pending = await delivery.pendingCount()
     }
 
@@ -71,13 +76,9 @@ final class GagarkaLeoJournal: ObservableObject {
         return false
     }
 
-    func start(enrollment: Bool = false) {
+    func start() {
         guard !running, !busy, !pairingInProgress else { return }
-        if !enrollment, !profile {
-            status = "Сначала запиши образец голоса"
-            return
-        }
-        if !enrollment, !paired {
+        guard paired else {
             status = "Сначала подключи приёмник Obsidian"
             return
         }
@@ -91,40 +92,50 @@ final class GagarkaLeoJournal: ObservableObject {
             do {
                 guard await AVAudioApplication.requestRecordPermission() else { throw GagarkaLeoVoiceError.microphone }
                 try Task.checkCancellation()
-                try await processor.prepare(forEnrollment: enrollment)
+                try await processor.prepare()
                 guard attempt == id else { return }
-                if enrollment {
-                    try await connect(enrollment: true, attempt: id)
-                } else {
-                    running = true
-                    watch()
-                }
+                location.start()
+                running = true
+                watch()
             } catch {
                 guard attempt == id else { return }
                 detach()
                 status = error.localizedDescription
             }
-            if attempt == id { busy = enrollment && engine != nil }
+            if attempt == id {
+                preparation = nil
+                busy = false
+            }
         }
     }
 
     func stop() {
+        guard running || (busy && preparation != nil) else { return }
         attempt = UUID()
         preparation?.cancel()
         preparation = nil
         watcher?.cancel()
         watcher = nil
         running = false
-        busy = false
-        detach()
-        status = "Дневник выключен"
+        busy = true
+        status = "Завершаю запись"
+        engine?.stop()
+        writer?.finish()
+        let recording = consumer
         Task {
+            await recording?.value
+            detach()
+            location.stop()
             do {
                 try await delivery.finishDraft()
+                status = "Дневник выключен"
+                busy = false
                 await sendPending()
+                return
             } catch {
-                if !running && !busy { status = "Дневник выключен · проверь место на iPhone" }
+                status = "Дневник выключен · проверь место на iPhone"
             }
+            busy = false
         }
     }
 
@@ -139,7 +150,7 @@ final class GagarkaLeoJournal: ObservableObject {
                 }
                 if engine == nil, Date() >= nextReconnect {
                     do {
-                        try await connect(enrollment: false, attempt: id)
+                        try await connect(attempt: id)
                     } catch {
                         guard !Task.isCancelled, attempt == id else { return }
                         detach()
@@ -158,7 +169,7 @@ final class GagarkaLeoJournal: ObservableObject {
         return audio.currentRoute.inputs.contains { $0.portType == .bluetoothHFP && $0.uid == preferredUID }
     }
 
-    private func connect(enrollment: Bool, attempt id: UUID) async throws {
+    private func connect(attempt id: UUID) async throws {
         try audio.setCategory(.playAndRecord, mode: .default, options: [.allowBluetoothHFP, .mixWithOthers])
         try audio.setActive(true)
         let inputs = audio.availableInputs?.filter { port in
@@ -181,7 +192,7 @@ final class GagarkaLeoJournal: ObservableObject {
               format.commonFormat == .pcmFormatFloat32, !format.isInterleaved else {
             throw GagarkaLeoVoiceError.format
         }
-        let (stream, writer) = AsyncStream.makeStream(of: [Float].self, bufferingPolicy: .bufferingOldest(128))
+        let (stream, writer) = AsyncStream.makeStream(of: AudioPacket.self, bufferingPolicy: .bufferingOldest(128))
         self.writer = writer
         engine = recorder
         let capturedPeak = OSAllocatedUnfairLock(initialState: Float.zero)
@@ -192,7 +203,8 @@ final class GagarkaLeoJournal: ObservableObject {
             if peak.isFinite {
                 capturedPeak.withLock { $0 = max($0, peak) }
             }
-            if case .dropped = writer.yield(Array(UnsafeBufferPointer(start: channel, count: Int(packet.frameLength)))) {
+            let samples = Array(UnsafeBufferPointer(start: channel, count: Int(packet.frameLength)))
+            if case .dropped = writer.yield(AudioPacket(samples: samples, endTime: Date())) {
                 writer.finish()
             }
         }
@@ -215,75 +227,68 @@ final class GagarkaLeoJournal: ObservableObject {
         // Route switches can occur after setPreferredInput returns. Discard until iOS reports Ray-Ban.
         consumer = Task {
             var samples = [Float]()
-            let window = Int(rate * (enrollment ? 14 : 10))
-            var confirmed = false
+            let window = Int(rate * 10)
             var first = Date()
+            var timeZone = TimeZone.current
+            var fix: GagarkaLeoLocationFix?
             defer {
-                if !Task.isCancelled, engine === recorder {
-                    detach()
-                    if enrollment { busy = false }
-                }
+                if !Task.isCancelled, engine === recorder { detach() }
             }
-            for await packet in stream {
-                guard !Task.isCancelled, engine === recorder else { return }
-                guard hasGlassesRoute else {
-                    samples.removeAll(keepingCapacity: true)
-                    confirmed = false
-                    continue
-                }
-                if !confirmed {
-                    confirmed = true
-                    inputName = chosen.portName
-                    status = enrollment ? "Говори своим голосом 14 секунд" : "Слушаю через Ray-Ban"
-                }
-                if samples.isEmpty { first = Date() }
-                samples.append(contentsOf: packet)
-                guard samples.count >= window else { continue }
-                let chunk = Array(samples.prefix(window))
-                samples.removeFirst(window)
-                do {
-                    if enrollment {
-                        try await processor.enroll(chunk, rate: rate)
-                        guard !Task.isCancelled, engine === recorder, hasGlassesRoute else { return }
-                        profile = true
-                        status = "Образец голоса сохранён на iPhone"
-                        return
-                    }
-                    let result = try await processor.transcribe(chunk, rate: rate) { [weak self] phase in
-                        await self?.reportSpeechPhase(phase, attempt: id)
-                    }
-                    guard !Task.isCancelled, engine === recorder, hasGlassesRoute else { return }
-                    speechPhase = nil
-                    switch result {
-                    case .noSpeech:
-                        if speechStatus == nil { speechStatus = "Речь пока не обнаружена" }
-                    case .unverifiedSpeaker:
-                        speechStatus = "Речь обнаружена, голос не совпал с образцом"
-                    case .emptyDictation:
-                        speechStatus = "Голос совпал, диктовка не выдала текст"
-                    case .text(let text):
-                        try await delivery.enqueue(text: text, at: first)
-                        pending = await delivery.pendingCount()
-                        speechStatus = "Текст распознан"
-                        deliveryStatus = "Текст в очереди"
-                        scheduleDelivery()
-                    }
-                } catch {
+            do {
+                for await packet in stream {
                     guard !Task.isCancelled, engine === recorder else { return }
-                    status = error.localizedDescription
-                    if !enrollment { running = false }
-                    return
+                    if running, !hasGlassesRoute {
+                        samples.removeAll(keepingCapacity: true)
+                        continue
+                    }
+                    if samples.isEmpty {
+                        first = packet.endTime.addingTimeInterval(-Double(packet.samples.count) / rate)
+                        timeZone = .current
+                        fix = location.snapshot(at: first)
+                    }
+                    if running {
+                        inputName = chosen.portName
+                        status = "Слушаю через Ray-Ban"
+                    }
+                    samples.append(contentsOf: packet.samples)
+                    guard samples.count >= window else { continue }
+                    let chunk = Array(samples.prefix(window))
+                    samples.removeFirst(window)
+                    try await recognize(chunk, rate: rate, at: first, timeZone: timeZone, location: fix)
+                    first = first.addingTimeInterval(Double(window) / rate)
+                    fix = location.snapshot(at: first)
                 }
-            }
-            if !Task.isCancelled, engine === recorder {
-                status = "Пауза · iPhone не успевает обработать звук"
+                guard !Task.isCancelled, engine === recorder else { return }
+                if !samples.isEmpty {
+                    try await recognize(samples, rate: rate, at: first, timeZone: timeZone, location: fix)
+                }
+                if running { status = "Пауза · iPhone не успевает обработать звук" }
+            } catch {
+                guard !Task.isCancelled, engine === recorder else { return }
+                status = error.localizedDescription
+                if running {
+                    running = false
+                    location.stop()
+                }
             }
         }
     }
 
-    private func reportSpeechPhase(_ phase: GagarkaLeoSpeechPhase, attempt id: UUID) {
-        guard !Task.isCancelled, attempt == id else { return }
-        speechPhase = phase
+    private func recognize(_ samples: [Float], rate: Double, at time: Date,
+                           timeZone: TimeZone, location fix: GagarkaLeoLocationFix?) async throws {
+        speechPhase = "Расшифровываю речь"
+        defer { speechPhase = nil }
+        let text = try await processor.transcribe(samples, rate: rate)
+        try Task.checkCancellation()
+        if text.isEmpty {
+            speechStatus = "В этом отрезке текст пока не распознан"
+            return
+        }
+        try await delivery.enqueue(text: text, at: time, timeZone: timeZone, location: fix)
+        pending = await delivery.pendingCount()
+        speechStatus = "Текст распознан"
+        deliveryStatus = "Текст в очереди"
+        scheduleDelivery()
     }
 
     private func detach() {
@@ -324,6 +329,57 @@ final class GagarkaLeoJournal: ObservableObject {
     }
 }
 
+@MainActor
+private final class GagarkaLeoLocation: NSObject, @preconcurrency CLLocationManagerDelegate {
+    private lazy var manager: CLLocationManager = {
+        let manager = CLLocationManager()
+        manager.delegate = self
+        manager.desiredAccuracy = kCLLocationAccuracyHundredMeters
+        manager.distanceFilter = 50
+        manager.allowsBackgroundLocationUpdates = true
+        manager.showsBackgroundLocationIndicator = true
+        return manager
+    }()
+    private var requested = false
+    private var fixes: [CLLocation] = []
+
+    func start() {
+        requested = true
+        if manager.authorizationStatus == .notDetermined { manager.requestWhenInUseAuthorization() }
+        locationManagerDidChangeAuthorization(manager)
+    }
+
+    func stop() {
+        requested = false
+        manager.stopUpdatingLocation()
+        fixes.removeAll()
+    }
+
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        let status = manager.authorizationStatus
+        if requested, status == .authorizedWhenInUse || status == .authorizedAlways {
+            manager.startUpdatingLocation()
+        } else {
+            manager.stopUpdatingLocation()
+            fixes.removeAll()
+        }
+    }
+
+    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        guard requested else { return }
+        fixes.append(contentsOf: locations.filter { $0.horizontalAccuracy >= 0 })
+        if fixes.count > 20 { fixes.removeFirst(fixes.count - 20) }
+    }
+
+    func snapshot(at time: Date) -> GagarkaLeoLocationFix? {
+        guard let point = fixes.last(where: { (0...600).contains(time.timeIntervalSince($0.timestamp)) }) else {
+            return nil
+        }
+        return GagarkaLeoLocationFix(latitude: point.coordinate.latitude, longitude: point.coordinate.longitude,
+                                     accuracyMeters: point.horizontalAccuracy)
+    }
+}
+
 @available(iOS 26.0, *)
 struct GagarkaLeoJournalView: View {
     @Environment(\.dismiss) private var dismiss
@@ -356,7 +412,7 @@ struct GagarkaLeoJournalView: View {
                             Text("Уровень звука")
                         }
                     }
-                    if let speech = journal.speechPhase?.rawValue ?? journal.speechStatus {
+                    if let speech = journal.speechPhase ?? journal.speechStatus {
                         LabeledContent("Распознавание", value: speech)
                     }
                     LabeledContent("Ожидают отправки", value: "\(journal.pending)")
@@ -365,21 +421,13 @@ struct GagarkaLeoJournalView: View {
                     }
                     if journal.running || journal.busy {
                         Button("Остановить", role: .destructive) { journal.stop() }
+                            .disabled(journal.status == "Завершаю запись")
                     } else {
                         Button("Включить дневник") { journal.start() }
-                            .disabled(!journal.profile || !journal.paired || journal.pairingInProgress)
+                            .disabled(!journal.paired || journal.pairingInProgress)
                     }
                 } footer: {
-                    Text("Дневник может работать при заблокированном экране после включения. Расшифровка и проверка голоса выполняются на iPhone. В Obsidian отправляется текст.")
-                }
-                Section("Твой голос") {
-                    Button(journal.profile ? "Обновить образец голоса" : "Записать образец голоса") {
-                        journal.start(enrollment: true)
-                    }
-                    .disabled(pairingDisabled)
-                    Text("В тихом месте надень очки и говори своим обычным голосом 14 секунд.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                    Text("Дневник распознаёт все голоса через микрофон очков. В Obsidian отправляются текст, время и доступное местоположение iPhone.")
                 }
                 Section("Obsidian") {
                     if let message = journal.pairingStatus {
