@@ -1,6 +1,7 @@
 import argparse
 import hashlib
 import json
+import os
 import plistlib
 import struct
 import urllib.request
@@ -105,7 +106,7 @@ def add_project_files(project, files, start):
     return project
 
 
-def configure_meta_project(project, leo_journal=False):
+def configure_meta_project(project, leo_journal=False, meta_voice_test=False):
     project = project.replace(
         'IPHONEOS_DEPLOYMENT_TARGET = 17.0;',
         'IPHONEOS_DEPLOYMENT_TARGET = 17.2;\n'
@@ -113,10 +114,13 @@ def configure_meta_project(project, leo_journal=False):
     )
     specs = [("FA0000000000000000000001", META_PACKAGE_URL, META_PACKAGE_VERSION, ("MWDATCore", "MWDATCamera"))]
     if leo_journal:
+        flags = "-DGAGA_LEO_JOURNAL"
+        if meta_voice_test:
+            flags += " -DGAGA_META_VOICE_TEST"
         project = project.replace(
             'IPHONEOS_DEPLOYMENT_TARGET = 17.2;',
             'IPHONEOS_DEPLOYMENT_TARGET = 17.2;\n'
-            '\t\t\t\tOTHER_SWIFT_FLAGS = "$(inherited) -DGAGA_LEO_JOURNAL";',
+            f'\t\t\t\tOTHER_SWIFT_FLAGS = "$(inherited) {flags}";',
         )
     packages = []
     products = []
@@ -149,12 +153,19 @@ def configure_meta_project(project, leo_journal=False):
     return project[:start] + phase + project[end:]
 
 
-def configure_meta_app(plist, resources):
+def configure_meta_app(plist, resources, meta_voice_test=False):
     scheme = "gaga-meta-dat"
     plist.setdefault("CFBundleURLTypes", []).append({
         "CFBundleURLName": f"{BUNDLE_ID}.MetaWearables", "CFBundleURLSchemes": [scheme],
     })
     plist["MWDAT"] = dict(AppLinkURLScheme=f"{scheme}://", MetaAppID="0", ClientToken="", TeamID=TEAM_ID)
+    if meta_voice_test:
+        app_id = os.environ.get("GAGA_META_BETA_APP_ID", "").strip()
+        client_token = os.environ.get("GAGA_META_BETA_CLIENT_TOKEN", "").strip()
+        if app_id or client_token:
+            if not (app_id.isascii() and app_id.isdecimal() and int(app_id) > 0 and client_token):
+                raise ValueError("The Meta voice test requires both beta configuration values.")
+            plist["MWDAT"].update(MetaAppID=app_id, ClientToken=client_token)
     plist["UIBackgroundModes"] = list(dict.fromkeys(plist.get("UIBackgroundModes", []) + [
         "bluetooth-central", "bluetooth-peripheral",
     ]))
@@ -177,7 +188,7 @@ def configure_meta_app(plist, resources):
     app_file.write_text(app, encoding="utf-8", newline="\n")
 
 
-def configure_leo_background_upload(resources):
+def configure_leo_background_upload(resources, meta_voice_test=False):
     app_path = resources / "BFA7BridgeApp.swift"
     app = app_path.read_text(encoding="utf-8")
     app = replace(app, "struct BFA7BridgeApp: App {", r"""struct BFA7BridgeApp: App {
@@ -188,6 +199,10 @@ def configure_leo_background_upload(resources):
                         Task { await GagarkaLeoJournal.shared.setScenePhase(phase) }
                     }
                 }
+""")
+    if meta_voice_test:
+        app = replace(app, "            ContentView()\n", """            ContentView()
+                .task { await GagarkaMetaCamera.shared.observeVoiceLaunchDevices() }
 """)
     app = replace(app, "        }\n    }\n}\n", f"""        }}
         .backgroundTask(.appRefresh("{LEO_UPLOAD_TASK}")) {{
@@ -201,7 +216,7 @@ def configure_leo_background_upload(resources):
     app_path.write_text(app, encoding="utf-8", newline="\n")
 
 
-def prepare(source_bytes, icon, output, *, meta_dat=False, leo_journal=False):
+def prepare(source_bytes, icon, output, *, meta_dat=False, leo_journal=False, meta_voice_test=False):
     import io
 
     prefix = f"BFA7Bridge-{SOURCE_REVISION}/"
@@ -274,11 +289,11 @@ def prepare(source_bytes, icon, output, *, meta_dat=False, leo_journal=False):
             plist[key] = plist[key].replace("BFA7 Bridge", DISPLAY_NAME)
     plist["NSCameraUsageDescription"] = "Гага использует камеру для сканирования QR-кодов подключения очков и Obsidian, а также для работы с изображениями."
     if meta_dat:
-        configure_meta_app(plist, resources)
+        configure_meta_app(plist, resources, meta_voice_test)
     if leo_journal:
         plist["UIBackgroundModes"] = list(dict.fromkeys(plist.get("UIBackgroundModes", []) + ["audio", "location", "fetch"]))
         plist["BGTaskSchedulerPermittedIdentifiers"] = [LEO_UPLOAD_TASK]
-        configure_leo_background_upload(resources)
+        configure_leo_background_upload(resources, meta_voice_test)
         plist["NSMicrophoneUsageDescription"] = "Дневник Ле расшифровывает речь через Bluetooth-микрофон Ray-Ban."
         plist["NSMotionUsageDescription"] = "Гага показывает число шагов, измеренных iPhone, и добавляет его в дневник при выгрузке."
         plist["NSLocationWhenInUseUsageDescription"] = "Дневник Ле добавляет место записи к заметке в Obsidian, пока дневник включён."
@@ -295,7 +310,7 @@ def prepare(source_bytes, icon, output, *, meta_dat=False, leo_journal=False):
     files = sources + [(GAGARKA_DASHBOARD, "text.html", "Resources")]
     project = add_project_files(project_file.read_text(encoding="utf-8"), files, start=2)
     if meta_dat:
-        project = configure_meta_project(project, leo_journal)
+        project = configure_meta_project(project, leo_journal, meta_voice_test)
     project_file.write_text(project, encoding="utf-8", newline="\n")
     for name in (*source_names, GAGARKA_DASHBOARD):
         (resources / name).write_bytes((PACKAGING_DIR / "ios" / name).read_bytes())
@@ -312,12 +327,14 @@ if __name__ == "__main__":
     parser.add_argument("--icon", type=Path, default=APP_ICON)
     parser.add_argument("--meta-dat", action="store_true", help="Include the Ray-Ban Meta developer test screen")
     parser.add_argument("--leo-journal", action="store_true", help="Include the Ray-Ban voice journal")
+    parser.add_argument("--meta-voice-test", action="store_true", help="Include experimental Meta voice launch testing")
     args = parser.parse_args()
     prepare(
         verified_bytes(args.source, SOURCE_URL, SOURCE_SHA256),
         read_app_icon(args.icon),
         args.output,
-        meta_dat=args.meta_dat or args.leo_journal,
-        leo_journal=args.leo_journal,
+        meta_dat=args.meta_dat or args.leo_journal or args.meta_voice_test,
+        leo_journal=args.leo_journal or args.meta_voice_test,
+        meta_voice_test=args.meta_voice_test,
     )
     print(f"Prepared {DISPLAY_NAME} for {BUNDLE_ID} from {SOURCE_REVISION}")

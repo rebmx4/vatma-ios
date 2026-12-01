@@ -18,6 +18,24 @@ final class GagarkaMetaCamera: ObservableObject {
     @Published private(set) var deviceReport = ""
     @Published private(set) var batteryLabel = "Заряд пока неизвестен"
     @Published private(set) var selectedName: String?
+    #if GAGA_META_VOICE_TEST
+    @Published private(set) var voiceLaunchEnabled = UserDefaults.standard.bool(forKey: "leo.metaVoiceTest")
+    @Published private(set) var voiceLaunchStatus = "Выключен"
+    private var voiceStream: VoiceInvocationsStream?
+    private let voiceStreamListeners = ListenerTokenBag()
+    private let voiceDeviceListeners = ListenerTokenBag()
+    private var connectedVoiceDevice: DeviceIdentifier?
+    private var voiceStreamDevice: DeviceIdentifier?
+    private var deferredVoiceLaunch: Date?
+
+    var hasVoiceLaunchConfiguration: Bool {
+        guard let metadata = Bundle.main.infoDictionary?["MWDAT"] as? [String: Any],
+              let appID = metadata["MetaAppID"] as? String, let token = metadata["ClientToken"] as? String else {
+            return false
+        }
+        return appID != "0" && !appID.isEmpty && !token.isEmpty
+    }
+    #endif
 
     private let wearables: WearablesInterface?
     private let deviceSelector: AutoDeviceSelector?
@@ -106,6 +124,111 @@ final class GagarkaMetaCamera: ObservableObject {
         }
     }
 
+    #if GAGA_META_VOICE_TEST
+    func observeVoiceLaunchDevices() async {
+        guard hasVoiceLaunchConfiguration, let deviceSelector, let wearables else { return }
+        defer {
+            voiceDeviceListeners.clear()
+            connectedVoiceDevice = nil
+            refreshVoiceLaunch()
+        }
+        for await identifier in deviceSelector.activeDeviceStream() {
+            voiceDeviceListeners.clear()
+            connectedVoiceDevice = nil
+            guard let identifier, let device = wearables.deviceForIdentifier(identifier) else {
+                refreshVoiceLaunch()
+                continue
+            }
+            if device.linkState == .connected { connectedVoiceDevice = identifier }
+            device.addLinkStateListener { [weak self] state in
+                let connected = state == .connected
+                Task { @MainActor in
+                    guard let self, self.deviceSelector?.activeDevice == identifier else { return }
+                    self.connectedVoiceDevice = connected ? identifier : nil
+                    self.refreshVoiceLaunch()
+                }
+            }.store(in: voiceDeviceListeners)
+            refreshVoiceLaunch()
+        }
+    }
+
+    func setVoiceLaunchEnabled(_ enabled: Bool) {
+        guard hasVoiceLaunchConfiguration else { return }
+        voiceLaunchEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: "leo.metaVoiceTest")
+        if !enabled { deferredVoiceLaunch = nil }
+        refreshVoiceLaunch()
+    }
+
+    private func refreshVoiceLaunch() {
+        if voiceLaunchEnabled, let connectedVoiceDevice, voiceStreamDevice == connectedVoiceDevice { return }
+        voiceStream?.stop()
+        voiceStream = nil
+        voiceStreamDevice = nil
+        voiceStreamListeners.clear()
+        guard voiceLaunchEnabled, let wearables else {
+            voiceLaunchStatus = "Выключен"
+            return
+        }
+        guard let connectedVoiceDevice else {
+            voiceLaunchStatus = "Ожидаю подключение Ray-Ban"
+            return
+        }
+        do {
+            let stream = try VoiceInvocationsStream(wearables: wearables)
+            voiceStream = stream
+            stream.invocationsPublisher.listen { [weak self] invocation in
+                guard let launch = invocation as? LaunchApp else { return }
+                Task { @MainActor in
+                    self?.receiveVoiceLaunch()
+                    _ = await launch.responseHandle.sendSuccess(actionOutput: nil)
+                }
+            }.store(in: voiceStreamListeners)
+            stream.errorPublisher.listen { [weak self] _ in
+                Task { @MainActor in
+                    self?.voiceLaunchStatus = "Ошибка канала Meta"
+                    BFA7Diagnostics.shared.record("leo.voice_launch.channel_error")
+                }
+            }.store(in: voiceStreamListeners)
+            try stream.start(deviceIdentifier: connectedVoiceDevice)
+            voiceStreamDevice = connectedVoiceDevice
+            voiceLaunchStatus = "Жду Hey Meta, open Gaga"
+        } catch {
+            voiceStream?.stop()
+            voiceStream = nil
+            voiceStreamListeners.clear()
+            voiceLaunchStatus = "Канал запуска Meta недоступен"
+            BFA7Diagnostics.shared.record("leo.voice_launch.unavailable")
+        }
+    }
+
+    private func receiveVoiceLaunch() {
+        guard voiceLaunchEnabled else { return }
+        BFA7Diagnostics.shared.record("leo.voice_launch.received")
+        deferredVoiceLaunch = .now
+        voiceLaunchStatus = "Команда получена. Жду активный экран"
+        startVoiceDialogueIfForeground()
+    }
+
+    private func startVoiceDialogueIfForeground() {
+        guard foreground, UIApplication.shared.applicationState == .active, let received = deferredVoiceLaunch else { return }
+        deferredVoiceLaunch = nil
+        let elapsed = Date.now.timeIntervalSince(received)
+        guard elapsed <= 15, #available(iOS 26.0, *) else {
+            voiceLaunchStatus = "Команда получена, но «Гага» осталась в фоне"
+            BFA7Diagnostics.shared.record("leo.voice_launch.foreground_timeout")
+            return
+        }
+        let journal = GagarkaLeoJournal.shared
+        if journal.running || journal.busy || journal.pairingInProgress {
+            voiceLaunchStatus = "Дневник уже активен или занят"
+            return
+        }
+        voiceLaunchStatus = "Команда получена. Подключаю микрофон Ray-Ban"
+        journal.start(singleDialogue: true, voiceLaunchAt: received)
+    }
+    #endif
+
     func observeRegistration() async {
         guard let wearables else { return }
         registrationState = wearables.registrationState
@@ -139,6 +262,9 @@ final class GagarkaMetaCamera: ObservableObject {
            startup.phase == .startingStream || startup.phase == .streaming {
             stop(reason: "background")
         } else if foreground {
+            #if GAGA_META_VOICE_TEST
+            startVoiceDialogueIfForeground()
+            #endif
             advanceStartup()
         }
     }

@@ -44,7 +44,7 @@
           "name": "Compile the Ray-Ban Meta development app for Simulator",
           "if": "github.ref == 'refs/heads/test/gaga-ios-web-verify' || startsWith(github.ref, 'refs/heads/test/gaga-leo-journal-verify')",
           "timeout-minutes": 12,
-          "run": "set -euo pipefail\napp=\"$RUNNER_TEMP/GagaMeta\"\npython3 -B prepare.py \"$app\" --leo-journal\nplutil -lint \"$app/BFA7Bridge/Info.plist\" \"$app/BFA7Bridge/BFA7Bridge.entitlements\"\nxcodebuild -quiet build -project \"$app/BFA7Bridge.xcodeproj\" -scheme BFA7Bridge -configuration Debug -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO"
+          "run": "set -euo pipefail\napp=\"$RUNNER_TEMP/GagaMeta\"\nargs=(--leo-journal)\nif [[ \"$GITHUB_REF_NAME\" == test/gaga-leo-journal-verify-meta-voice-* ]]; then args+=(--meta-voice-test); fi\npython3 -B prepare.py \"$app\" \"${args[@]}\"\nplutil -lint \"$app/BFA7Bridge/Info.plist\" \"$app/BFA7Bridge/BFA7Bridge.entitlements\"\nxcodebuild -quiet build -project \"$app/BFA7Bridge.xcodeproj\" -scheme BFA7Bridge -configuration Debug -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO"
         },
         {
           "name": "Test glasses discovery, platform encryption and diagnostics",

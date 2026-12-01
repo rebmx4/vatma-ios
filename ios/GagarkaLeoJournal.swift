@@ -33,6 +33,10 @@ final class GagarkaLeoJournal: ObservableObject {
     @Published private(set) var routeRevision = 0
     @Published private(set) var routeStatus: String?
     @Published private(set) var transcriptRevision = 0
+    #if GAGA_META_VOICE_TEST
+    @Published private(set) var voiceTestAudioStatus: String?
+    private var pendingVoiceTest: (started: Date, source: String)?
+    #endif
     @Published var capturesPhotos = UserDefaults.standard.bool(forKey: "leo.capturePhotos") {
         didSet {
             UserDefaults.standard.set(capturesPhotos, forKey: "leo.capturePhotos")
@@ -183,8 +187,16 @@ final class GagarkaLeoJournal: ObservableObject {
         return false
     }
 
-    func start(singleDialogue: Bool = false) {
+    func start(singleDialogue: Bool = false, voiceLaunchAt: Date? = nil) {
         guard !running, !busy, !pairingInProgress else { return }
+        #if GAGA_META_VOICE_TEST
+        if singleDialogue {
+            let source = voiceLaunchAt == nil ? "manual" : "meta"
+            pendingVoiceTest = (voiceLaunchAt ?? .now, source)
+            voiceTestAudioStatus = "Подключаю микрофон"
+            BFA7Diagnostics.shared.record("leo.wake.start", result: source)
+        }
+        #endif
         busy = true
         lastSpeechEnd = nil
         lastPhotoAttempt = nil
@@ -226,6 +238,9 @@ final class GagarkaLeoJournal: ObservableObject {
         watcher = nil
         running = false
         singleDialogueStarted = nil
+        #if GAGA_META_VOICE_TEST
+        pendingVoiceTest = nil
+        #endif
         GagarkaMetaCamera.shared.cancelJournalPhoto()
         busy = true
         status = "Завершаю запись"
@@ -333,6 +348,14 @@ final class GagarkaLeoJournal: ObservableObject {
         }
         recorder.prepare()
         try recorder.start()
+        #if GAGA_META_VOICE_TEST
+        if let test = pendingVoiceTest {
+            pendingVoiceTest = nil
+            let elapsed = max(0, Int(Date.now.timeIntervalSince(test.started) * 1_000))
+            voiceTestAudioStatus = "Вход Ray-Ban запущен за \(elapsed) мс"
+            BFA7Diagnostics.shared.record("leo.wake.audio_ready", result: test.source, count: elapsed)
+        }
+        #endif
         inputName = nil
         let rate = format.sampleRate
         inputRate = Int(rate)
@@ -506,6 +529,9 @@ final class GagarkaLeoJournal: ObservableObject {
     }
 
     private func detach() {
+        #if GAGA_META_VOICE_TEST
+        let hadEngine = engine != nil
+        #endif
         consumer?.cancel()
         consumer = nil
         meter?.cancel()
@@ -524,7 +550,19 @@ final class GagarkaLeoJournal: ObservableObject {
         engine = nil
         preferredUID = nil
         inputName = nil
-        try? audio.setActive(false, options: .notifyOthersOnDeactivation)
+        do {
+            try audio.setActive(false, options: .notifyOthersOnDeactivation)
+            #if GAGA_META_VOICE_TEST
+            if hadEngine {
+                voiceTestAudioStatus = "Аудиосессия выключена"
+                BFA7Diagnostics.shared.record("leo.wake.audio_off")
+            }
+            #endif
+        } catch {
+            #if GAGA_META_VOICE_TEST
+            if hadEngine { BFA7Diagnostics.shared.record("leo.wake.audio_off_failed") }
+            #endif
+        }
     }
 
     func setScenePhase(_ phase: ScenePhase) async {
@@ -987,6 +1025,20 @@ struct GagarkaLeoJournalView: View {
                 } footer: {
                     Text("Дневник распознаёт все голоса через микрофон очков. В Obsidian отправляются текст, время и доступное местоположение iPhone.")
                 }
+                #if GAGA_META_VOICE_TEST
+                Section("Тест голосового запуска") {
+                    if glasses.hasVoiceLaunchConfiguration {
+                        Toggle("Запуск через Hey Meta",
+                               isOn: Binding(get: { glasses.voiceLaunchEnabled }, set: glasses.setVoiceLaunchEnabled))
+                        LabeledContent("Команда Meta", value: glasses.voiceLaunchStatus)
+                    } else {
+                        Text("Для проверки нужны настройки бета‑канала Meta.")
+                    }
+                    if let status = journal.voiceTestAudioStatus {
+                        LabeledContent("Аудиосессия", value: status)
+                    }
+                }
+                #endif
                 Section {
                     Toggle("Распознавать на ПК", isOn: $journal.preferPCRecognition)
                         .disabled(!journal.paired)
