@@ -192,6 +192,7 @@ final class GagarkaLeoMediaTest: ObservableObject {
         if !opened, testing, generation == id { status = "iPhone не открыл звонок" }
     }
 
+    @available(iOS 18.0, *)
     func translate(with session: TranslationSession) async {
         guard let request = translationRequest else { return }
         do {
