@@ -63,18 +63,18 @@ test('late preview responses cannot restore a closed tab or a previous URL',asyn
  assert.equal(f.root.querySelector('.tab-shot').src,'data:image/jpeg;base64,new');
 });
 
-test('private group shows its own real names and device models without requesting artwork or snapshots',async()=>{
+test('Incognito shows its tab snapshots and device models without requesting external artwork',async()=>{
  const f=fixture();let previewRequests=0,iconRequests=0;
  f.render({tabs:[{...f.options.tabs[0],privateBrowsing:true,profileId:'test-phone',iconUrl:'https://private.example/identifying.png'}],
   profiles:[{id:'test-phone',name:'iPhone 15'}],
-  loadPreviews:async()=>{previewRequests++;return {previews:{}};},
+  loadPreviews:async privateBrowsing=>{assert.equal(privateBrowsing,true);previewRequests++;return {previews:{one:'data:image/jpeg;base64,incognito'}};},
   loadIcon:async()=>{iconRequests++;return '';},
  });await settle();
- assert.equal(f.root.querySelectorAll('img').length,0);
+ assert.equal(f.root.querySelector('.tab-shot')?.src,'data:image/jpeg;base64,incognito');
  assert.equal(f.root.querySelector('.tab-title').textContent,'One');
  assert.equal(f.root.querySelector('.tab-device').textContent,'iPhone 15');
  assert.equal(f.root.querySelector('.tab-open').getAttribute('aria-label'),'Открыть вкладку: One, iPhone 15');
- assert.equal(previewRequests,0);
+ assert.equal(previewRequests,1);
  assert.equal(iconRequests,0);
  f.root.querySelector('#tabs-group-regular').dispatchEvent(new Event('click'));
  assert.equal(f.root.querySelector('.tab-title'),null,'Private titles must leave the ordinary group DOM');
@@ -104,7 +104,8 @@ test('a temporary preview and favicon failure recovers while the same card remai
 });
 
 test('a tab marked private discards a previously decoded ordinary preview',async()=>{
- const f=fixture();f.render();await settle();assert.ok(f.root.querySelector('.tab-shot'));
+ const f=fixture();const loadPreviews=f.options.loadPreviews;
+ f.render({loadPreviews:incognito=>incognito?Promise.resolve({previews:{}}):loadPreviews()});await settle();assert.ok(f.root.querySelector('.tab-shot'));
  f.render({tabs:[{...f.options.tabs[0],privateBrowsing:true}]});await settle();
  assert.equal(f.root.querySelector('.tab-shot'),null);assert.equal(f.root.querySelectorAll('img').length,0);
 });
@@ -175,21 +176,26 @@ test('ordinary and private desktops each show only their own tabs and Incognito 
  const vault={id:'vault',url:'https://vault.example/',title:'Vault page',privateDesktop:true};
  const vaultIncognito={id:'vault-incognito',url:'https://vault-incognito.example/',title:'Vault Incognito',privateDesktop:true,privateBrowsing:true};
  const tabs=[ordinary,incognito,vault,vaultIncognito];
- f.render({tabs,activeTabId:ordinary.id});await settle();
+ const images={one:'data:image/jpeg;base64,ordinary',incognito:'data:image/jpeg;base64,incognito',
+  vault:'data:image/jpeg;base64,vault','vault-incognito':'data:image/jpeg;base64,vaultIncognito'};
+ f.render({tabs,activeTabId:ordinary.id,loadPreviews:async()=>({previews:images})});await settle();
  assert.equal(f.root.querySelector('.tab-title').textContent,'One');
  assert.equal(f.root.querySelectorAll('[data-tab-id]').length,1);
  assert.equal(f.root.querySelector('#tabs-group-private').children.at(-1).textContent,'Инкогнито');
  f.root.querySelector('#tabs-group-private').dispatchEvent(new Event('click'));
+ await settle();
  assert.equal(f.root.querySelector('.tab-title').textContent,'Public Incognito');
- f.render({privateDesktop:true,activeTabId:vault.id,loadPreviews:async()=>({previews:{vault:'data:image/jpeg;base64,vault'}})});await settle();
+ assert.equal(f.root.querySelector('.tab-shot')?.src,images.incognito);
+ f.render({privateDesktop:true,activeTabId:vault.id});await settle();
  assert.equal(f.root.querySelector('.tab-title').textContent,'Vault page');
  assert.equal(f.root.querySelectorAll('[data-tab-id]').length,1);
  assert.equal(f.root.querySelector('.tab-shot')?.src,'data:image/jpeg;base64,vault');
  f.root.querySelector('#tabs-group-private').dispatchEvent(new Event('click'));
+ await settle();
  assert.equal(f.root.querySelector('.tab-title').textContent,'Vault Incognito');
  assert.equal(f.root.querySelectorAll('[data-tab-id]').length,1);
- assert.equal(f.root.querySelector('.tab-shot'),null);
+ assert.equal(f.root.querySelector('.tab-shot')?.src,images['vault-incognito']);
  f.render({privateDesktop:false,activeTabId:ordinary.id});await settle();
  assert.equal(f.root.querySelector('.tab-title').textContent,'One');
- assert.equal(f.root.querySelector('.tab-shot'),null);
+ assert.equal(f.root.querySelector('.tab-shot')?.src,images.one);
 });

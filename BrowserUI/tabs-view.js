@@ -162,7 +162,7 @@ function filterTabs(view) {
  view.selected.clear();
  view.deck.scrollTop = 0;
  updateGroup(view);
- if (view.group === 0 && view.visible.some(tab => tab.url && !view.cards.get(tab.id).src)) refreshPreviews(view);
+ if (view.visible.some(tab => tab.url && !view.cards.get(tab.id).src)) refreshPreviews(view);
 }
 
 function switchGroup(view, group) {
@@ -171,8 +171,7 @@ function switchGroup(view, group) {
  view.group = group;
  view.deck.scrollTop = 0;
  updateGroup(view);
- if (group === 0) refreshPreviews(view);
- else view.request++;
+ refreshPreviews(view);
 }
 
 function updateLayout(view) {
@@ -535,16 +534,17 @@ function handleKeyboard(view, event) {
 
 function refreshPreviews(view) {
  const request = ++view.request;
- const candidates = view.visible.filter(tab => tab.group === 0 && tab.url);
+ const group = view.group;
+ const candidates = view.visible.filter(tab => tab.url);
  if (!candidates.length || !view.options.loadPreviews) return;
- const isCurrent = () => view.shell.isConnected && view.group === 0 && view.request === request;
+ const isCurrent = () => view.shell.isConnected && view.group === group && view.request === request;
 
  retryArtwork(view.shell, async () => {
-  const {previews} = await view.options.loadPreviews();
+  const {previews} = await view.options.loadPreviews(group === 1);
   if (!isCurrent()) return;
   const decoded = await Promise.all(candidates.map(async tab => {
    const entry = view.cards.get(tab.id);
-   if (!entry || entry.tab.group !== 0) return true;
+   if (!entry || entry.tab.group !== group) return true;
    const source = previews?.[tab.id];
    if (!source) return Boolean(entry.src);
    if (source === entry.src) return true;
@@ -595,7 +595,7 @@ export function renderTabsOverview(root, options) {
  setText(view.cancel, label(view, 'Отмена'));
  updateLayout(view);
  updateGroup(view);
- if (view.group === 0) refreshPreviews(view);
+ refreshPreviews(view);
  if (initial) view.shell.focus({preventScroll:true});
 }
 

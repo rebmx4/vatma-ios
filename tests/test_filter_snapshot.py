@@ -16,7 +16,7 @@ class FilterSnapshotTests(unittest.TestCase):
         hosts = json.loads(HOSTS.read_text(encoding="utf-8"))["hosts"]
         rules = json.loads(build())
         self.assertEqual(len(hosts), 82498)
-        self.assertEqual(len(rules), 27 + len(hosts) + 19)
+        self.assertEqual(len(rules), 27 + len(hosts) + 21)
         self.assertEqual(rules[-8]["trigger"]["resource-type"], ["top-document"])
         self.assertEqual(rules[-8]["action"]["type"], "ignore-previous-rules")
         self.assertEqual(rules[-2]["trigger"]["if-domain"], ["*rutube.ru"])
@@ -46,12 +46,14 @@ class FilterSnapshotTests(unittest.TestCase):
         self.assertNotRegex("https://phncdn.com.example/pics/promobanners/image.jpg", pattern)
 
     def test_video_site_network_filters_target_ad_urls(self):
-        network_rules = json.loads(build())[-12:-8]
+        network_rules = json.loads(build())[-14:-8]
         cases = [
             ("https://www.youporn.com/_xa/ads?slot=1", "https://www.youporn.com/watch/123/", None),
             ("https://yandex.ru/ads/adfox/slot", "https://passport.yandex.ru/auth", ["*kinopoisk.ru"]),
             ("https://ya.ru/adfox/slot", "https://ya.ru/video", ["*kinopoisk.ru"]),
             ("https://deltarockme.com/services/?id=174265", "https://playcdnfb.top/kinobox.js", ["*gimobrimo.cfd"]),
+            ("https://rt.pornhub.com/_xa/ads", "https://rt.pornhub.com/view_video.php?viewkey=fixture", None),
+            ("https://www.pornhub.org/_xa/ads", "https://www.pornhub.org/view_video.php?viewkey=fixture", None),
         ]
         for rule, (ad_url, page_url, domains) in zip(network_rules, cases):
             with self.subTest(url=ad_url):

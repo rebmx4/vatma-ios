@@ -11,7 +11,7 @@ extension BrowserController {
     func returnHome(privateDesktop: Bool? = nil) {
         let scope = privateDesktop ?? model.active.isPrivateDesktop
         let leavingPrivateDesktop = model.active.isPrivateDesktop && !scope
-        defer { if leavingPrivateDesktop { clearPrivateDesktopPreviews() } }
+        defer { if leavingPrivateDesktop { cancelPrivateDesktopPreviewCaptures() } }
         view.endEditing(true)
         addressEditingTabID = nil
         if model.active.isPrivateDesktop != scope, let id = media.state["ownerTabId"] as? String,

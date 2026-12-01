@@ -40,3 +40,33 @@ test('VK adapter changes only the video.getAds response', async () => {
   const unknown = { response: { banners: [1], instream: [2] } };
   assert.equal(await new Response('https://api.vk.com/method/video.getAds', unknown).json(), unknown);
 });
+
+function installPage(href, options = {}) {
+  const delays = [];
+  const context = vm.createContext({ URL, location: new URL(href), setTimeout: (_, delay) => delays.push(delay) });
+  context.window = context;
+  vm.runInContext(source, context);
+  context.installAtmaSiteAdProtection(options);
+  return { evaluate: code => vm.runInContext(code, context), delays };
+}
+
+test('Pornhub removes the interstitial and preroll configuration while preserving video and player metadata', () => {
+  const { evaluate } = installPage('https://www.pornhub.com/view_video.php?viewkey=fixture');
+  assert.equal(evaluate(`
+    VIDEO_SHOW = { interUrl: 'https://rt.pornhub.com/interstitial?viewkey=fixture', title: 'Clip' };
+    const config = JSON.parse('{"player":{"vastXml":"advert","mediaDefinitions":[{"videoUrl":"main.mp4"}]}}');
+    JSON.stringify([VIDEO_SHOW, config]);
+  `), '[{"title":"Clip"},{"player":{"mediaDefinitions":[{"videoUrl":"main.mp4"}]}}]');
+  assert.equal(evaluate(`JSON.parse('{"interUrl":"https://other.example/interstitial","version":1}',
+    (key, value) => key === 'version' ? 2 : value).version`), 2);
+  const off = installPage('https://www.pornhub.com/view_video.php?viewkey=fixture', { enabled: false });
+  assert.equal(off.evaluate(`JSON.parse('{"vastXml":"advert"}').vastXml`), 'advert');
+  const other = installPage('https://notpornhub.com/view_video.php?viewkey=fixture');
+  assert.equal(other.evaluate(`JSON.parse('{"vastXml":"advert"}').vastXml`), 'advert');
+});
+
+test('the Pornhub interstitial skips its own wait without speeding up unrelated timers', () => {
+  const { evaluate, delays } = installPage('https://rt.pornhub.com/interstitial?viewkey=fixture');
+  evaluate(`setTimeout(() => continueToVideoUrl(), 5000); setTimeout(() => renderPage(), 5000);`);
+  assert.deepEqual(delays, [0, 5000]);
+});

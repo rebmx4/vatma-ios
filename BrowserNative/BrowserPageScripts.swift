@@ -11,6 +11,12 @@ enum BrowserPageScripts {
               let source = try? String(contentsOf: url, encoding: .utf8) else { return nil }
         return (name, source)
     }
+    private static let metalShineCSS: String = {
+        guard let url = Bundle.main.url(forResource: "metal-shine", withExtension: "css", subdirectory: "BrowserUI/assets"),
+              let css = try? String(contentsOf: url, encoding: .utf8),
+              let data = try? JSONEncoder().encode(css) else { return "\"\"" }
+        return String(decoding: data, as: UTF8.self)
+    }()
     private static var signatures: [ObjectIdentifier: String] = [:]
     private static var privateIdentities: [ObjectIdentifier: [String: Any]] = [:]
     private static var videoAccent = ""
@@ -46,7 +52,7 @@ enum BrowserPageScripts {
             switch name {
             case "site-media": options = "{background:\(backgroundEnabled),screenLocked:\(!UIApplication.shared.isProtectedDataAvailable)}"
             case "youtube-protection", "site-ad-protection": options = "{enabled:\(blocking)}"
-            case "site-video-controls": options = "{accent:'\(videoAccent)'}"
+            case "site-video-controls": options = "{accent:'\(videoAccent)',shineCSS:\(metalShineCSS)}"
             default: options = "{}"
             }
             let allFrames = ["youtube-protection", "site-ad-protection"].contains(name)

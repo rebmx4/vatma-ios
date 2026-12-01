@@ -69,7 +69,7 @@ case "${1:?Expected gate, prepare, smoke or archive}" in
     scope="${ATMA_TEST_SCOPE:-full}"
     case "$scope" in full|shortcut-rename|browser-fixes) ;; *) echo "Unknown test scope: $scope" >&2; exit 1 ;; esac
     printf '{"scope":"%s"}\n' "$scope" > out/native-test-scope.json
-    trap 'capture_ui_diagnostics; export_screenshots' EXIT
+    if [[ "$scope" != browser-fixes ]]; then trap 'capture_ui_diagnostics; export_screenshots' EXIT; fi
     simulator_sdk="$(xcrun --sdk iphonesimulator --show-sdk-version)"
     xcrun simctl list devices available -j | python3 -B release/simulators.py --ios-version "$simulator_sdk" > out/simulators.json
     for device in ipad iphone; do
@@ -78,22 +78,25 @@ case "${1:?Expected gate, prepare, smoke or archive}" in
       xcrun simctl bootstatus "$simulator" -b
       # macOS Bash 3.2 treats an empty array as unset under nounset.
       # Keep the command nonempty so iPhone tests cannot be skipped at expansion.
-      test_command=(xcodebuild test -project ATMA.xcodeproj -scheme ATMA -configuration Release
+      simulator_settings=(-project ATMA.xcodeproj -scheme ATMA -configuration Release
         -destination "platform=iOS Simulator,id=$simulator"
         -derivedDataPath "$task_root/.cache/derived-simulator"
-        -resultBundlePath "$task_root/out/ATMA-$device.xcresult"
         -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO ENABLE_TESTABILITY=YES ONLY_ACTIVE_ARCH=YES)
+      test_command=(xcodebuild test "${simulator_settings[@]}" -resultBundlePath "$task_root/out/ATMA-$device.xcresult")
       if [[ "$scope" = shortcut-rename ]]; then
         test_command+=(
           -only-testing:BrowserNativeTests/BrowserPrivateDesktopTests/testShortcutRenameUsesFocusedFieldAndPersistsToDesktop
           -only-testing:BrowserNativeUITests/BrowserPrivacyUITests/testRenameShortcutFromHome
         )
       elif [[ "$scope" = browser-fixes ]]; then
+        if [[ "$device" = ipad ]]; then
+          xcodebuild build-for-testing "${simulator_settings[@]}" 2>&1 | tee "$task_root/out/build-simulator-tests.log"
+        fi
+        test_command[1]=test-without-building
         test_command+=(
           -only-testing:BrowserNativeTests/BrowserContentBlockerTests/testBundledContentRulesCompile
           -only-testing:BrowserNativeTests/BrowserPreviewCompletionTests
           -only-testing:BrowserNativeTests/BrowserPrivacyTests/testPrivateDesktopHasSeparateTabsAndWebsiteDataInBothModes
-          -only-testing:BrowserNativeUITests/BrowserPrivacyUITests/testIncognitoDesktopIconOpensPrivateSearchScreen
         )
       elif [[ "$device" = ipad ]]; then
         test_command+=(-only-testing:BrowserNativeUITests)
@@ -104,12 +107,14 @@ case "${1:?Expected gate, prepare, smoke or archive}" in
           grep -Eq "Test Case .*${name}.* passed" "$task_root/out/test-$device.log" || { echo "Missing passing test: $name" >&2; exit 1; }
         done
       elif [[ "$scope" = browser-fixes ]]; then
-        for name in testBundledContentRulesCompile testPrivateDesktopPreviewsStayInMemoryAndAreClearedOnExit testPrivateDesktopHasSeparateTabsAndWebsiteDataInBothModes testIncognitoDesktopIconOpensPrivateSearchScreen; do
+        for name in testBundledContentRulesCompile testPrivateDesktopPreviewsStayInMemoryAndAreHiddenOnExit testIncognitoPreviewsNeverUseDiskInEitherWorkspace testPrivateDesktopHasSeparateTabsAndWebsiteDataInBothModes; do
           grep -Eq "Test Case .*${name}.* passed" "$task_root/out/test-$device.log" || { echo "Missing passing test: $name" >&2; exit 1; }
         done
       fi
-      capture_ui_diagnostics
-      xcrun simctl io "$simulator" screenshot "$task_root/out/$device-final.png"
+      if [[ "$scope" != browser-fixes ]]; then
+        capture_ui_diagnostics
+        xcrun simctl io "$simulator" screenshot "$task_root/out/$device-final.png"
+      fi
       xcrun simctl shutdown "$simulator"
     done
     git rev-parse HEAD > out/verified-commit.txt

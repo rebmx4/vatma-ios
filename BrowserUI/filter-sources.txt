@@ -36,3 +36,6 @@ References for Kinopoisk ad container identifiers and advertising paths:
 https://github.com/easylist/ruadlist/blob/cd28a032a664c19ab32f917de30824aaa7ae26ae/css-fixes-experimental.txt
 https://github.com/AdguardTeam/AdguardFilters/blob/master/CyrillicFilters/common-sections/specific.txt
 https://github.com/AdguardTeam/FiltersRegistry/blob/master/filters/filter_1_Russian/filter.txt
+References for Pornhub interstitial and player ad configuration identifiers:
+https://github.com/AdguardTeam/AdguardFilters/blob/master/MobileFilter/sections/general_extensions.txt
+https://github.com/AdguardTeam/AdguardFilters/blob/master/BaseFilter/sections/replace.txt

@@ -68,6 +68,10 @@ def build():
                               "url-filter-is-case-sensitive": True, "if-domain": ["*gimobrimo.cfd"],
                               "resource-type": ["script"]},
                   "action": {"type": "block"}})
+    for host in ("pornhub.com", "pornhub.org"):
+        rules.append({"trigger": {"url-filter": host_filter(host, "/_xa/ads"),
+                                  "url-filter-is-case-sensitive": True},
+                      "action": {"type": "block"}})
     # The ATMA2 baseline excludes main_frame. Apply that exception after
     # network blocks, then still allow cosmetic rules for the page itself.
     rules.append({"trigger": {"url-filter": ".*", "resource-type": ["top-document"]},
@@ -75,7 +79,7 @@ def build():
     rules.extend([
         {"trigger": {"url-filter": ".*", "if-domain": ["*pornhub.com", "*pornhub.org"]},
          "action": {"type": "css-display-none", "selector":
-                    ".adsbytrafficjunky, .watchpageAd, .middleAdContainer, .sideAds, .js_promoItem"}},
+                    ".adsbytrafficjunky, .watchpageAd, .middleAdContainer, .sideAds, .js_promoItem, .mgp_overlayContainer"}},
         {"trigger": {"url-filter": ".*", "if-domain": ["*redtube.com"]},
          "action": {"type": "css-display-none", "selector": "#popsByTrafficJunky"}},
         {"trigger": {"url-filter": ".*", "if-domain": ["*youporn.com"]},

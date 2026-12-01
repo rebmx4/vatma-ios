@@ -639,7 +639,7 @@ function renderTabs(){
   onHome:()=>$('go-home').click(),
   onSettings:()=>setPanel('settings'),
   onError:reportError,
-  loadPreviews:()=>api('tab-previews',{privateDesktop}),
+  loadPreviews:privateBrowsing=>api('tab-previews',{privateDesktop,privateBrowsing}),
   loadIcon:native?async url=>(await api('site-resource',{kind:'image',url})).dataUrl:null,
   loadHistory:native?()=>api('tabs/history'):null,
   onOpenHistory:async ({tabId,url})=>{

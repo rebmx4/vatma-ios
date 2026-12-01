@@ -90,13 +90,13 @@ final class BrowserPreviewCompletionTests: XCTestCase {
         XCTAssertEqual(controller.tabPreviews[id]?.url, page.previewURL)
     }
 
-    func testPrivateDesktopPreviewsStayInMemoryAndAreClearedOnExit() throws {
+    func testPrivateDesktopPreviewsStayInMemoryAndAreHiddenOnExit() throws {
         controller.model.tabs[0].privateDesktopBrowsing = true
         let tab = controller.model.active
         controller.captureCurrentPreview {}
         XCTAssertEqual(page.replies.count, 1)
         page.replies[0](image(.red), nil)
-        XCTAssertNotNil(controller.tabPreviewSource(for: tab))
+        let preview = try XCTUnwrap(controller.tabPreviewSource(for: tab))
         var ordinary = tab
         ordinary.privateDesktopBrowsing = nil
         XCTAssertNil(controller.tabPreviewStore.preview(for: ordinary))
@@ -108,7 +108,26 @@ final class BrowserPreviewCompletionTests: XCTestCase {
         XCTAssertNil(controller.tabPreviewSource(for: tab))
         page.replies[1](image(.blue), nil)
         controller.returnHome(privateDesktop: true)
-        XCTAssertNil(controller.tabPreviewSource(for: tab))
+        XCTAssertEqual(controller.tabPreviewSource(for: tab), preview)
+    }
+
+    func testIncognitoPreviewsNeverUseDiskInEitherWorkspace() throws {
+        for privateDesktop in [false, true] {
+            controller.model.tabs[0].privateDesktopBrowsing = privateDesktop
+            controller.model.tabs[0].privateBrowsing = true
+            let tab = controller.model.active
+            controller.captureCurrentPreview {}
+            let reply = try XCTUnwrap(page.replies.last)
+            reply(image(.red), nil)
+            XCTAssertNotNil(controller.tabPreviewSource(for: tab))
+            var ordinary = tab
+            ordinary.privateDesktopBrowsing = nil
+            ordinary.privateBrowsing = nil
+            XCTAssertNil(controller.tabPreviewStore.preview(for: ordinary))
+            controller.invalidatePreview(for: tab.id)
+            XCTAssertNil(controller.tabPreviewSource(for: tab))
+            page.replies.removeAll()
+        }
     }
 
     private func image(_ color: UIColor) -> UIImage {
