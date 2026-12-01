@@ -1,3 +1,4 @@
+import CoreMedia
 import MWDATCamera
 import MWDATCore
 import SwiftUI
@@ -59,6 +60,12 @@ final class GagarkaMetaCamera: ObservableObject {
     private var lastDeviceReport: [String]?
     private var journalPhoto: ((Data?, Date) -> Void)?
     private var photoRequestedAt: Date?
+    #if GAGA_LEO_JOURNAL
+    private var commandVideo: GagarkaLeoTestVideoWriter?
+    private var commandVideoStarted: (() -> Void)?
+    private var commandVideoEnded: ((URL?) -> Void)?
+    private var commandVideoLimit: Task<Void, Never>?
+    #endif
 
     private init() {
         do {
@@ -258,6 +265,9 @@ final class GagarkaMetaCamera: ObservableObject {
 
     func setScenePhase(_ scenePhase: ScenePhase) {
         foreground = scenePhase == .active
+        #if GAGA_LEO_JOURNAL
+        if scenePhase == .background, commandVideo != nil { stopCommandVideo() }
+        #endif
         if scenePhase == .background,
            startup.phase == .startingStream || startup.phase == .streaming {
             stop(reason: "background")
@@ -279,13 +289,62 @@ final class GagarkaMetaCamera: ObservableObject {
         await connectOrPreview()
     }
 
+    #if GAGA_LEO_JOURNAL
+    func startCommandVideo(onFirstFrame: @escaping () -> Void, completion: @escaping (URL?) -> Void) {
+        guard foreground, startup.phase == .idle, session == nil, journalPhoto == nil, commandVideo == nil,
+              wearables?.registrationState == .registered, deviceSelector?.activeDevice != nil,
+              let recording = try? GagarkaLeoTestVideoWriter() else {
+            completion(nil)
+            return
+        }
+        commandVideo = recording
+        commandVideoStarted = onFirstFrame
+        commandVideoEnded = completion
+        Task {
+            guard commandVideo === recording else { return }
+            await connectOrPreview()
+        }
+    }
+
+    func stopCommandVideo() {
+        guard commandVideo != nil else { return }
+        stop(reason: "voice_video_stopped")
+    }
+
+    private func appendCommandVideo(_ sample: CMSampleBuffer) {
+        guard let commandVideo else { return }
+        do {
+            if try commandVideo.append(sample) {
+                commandVideoStarted?()
+                commandVideoStarted = nil
+                commandVideoLimit = Task {
+                    try? await Task.sleep(for: .seconds(180))
+                    if !Task.isCancelled { stopCommandVideo() }
+                }
+            }
+        } catch {
+            fail("voice_video", error: error)
+        }
+    }
+
+    private func finalizeCommandVideo() {
+        guard let writing = commandVideo, let complete = commandVideoEnded else { return }
+        commandVideo = nil
+        commandVideoStarted = nil
+        commandVideoEnded = nil
+        commandVideoLimit?.cancel()
+        commandVideoLimit = nil
+        Task { complete(await writing.finish()) }
+    }
+    #endif
+
     func cancelJournalPhoto() {
         if journalPhoto != nil { stop(reason: "journal_photo_cancelled") }
     }
 
     func connectOrPreview() async {
         #if GAGA_LEO_JOURNAL
-        if #available(iOS 26.0, *), journalPhoto == nil,
+        if #available(iOS 26.0, *), journalPhoto == nil, commandVideo == nil,
            GagarkaLeoJournal.shared.running || GagarkaLeoJournal.shared.busy {
             status = "Останови «Дневник Ле» перед запуском камеры"
             return
@@ -443,9 +502,15 @@ final class GagarkaMetaCamera: ObservableObject {
             }
             nextCamera.stream.videoFramePublisher.listen { [weak self] frame in
                 guard let image = frame.makeUIImage() else { return }
+                #if GAGA_LEO_JOURNAL
+                let sample = frame.sampleBuffer
+                #endif
                 Task { @MainActor in
                     guard let self, self.operationID == id else { return }
                     self.receiveFrame(image)
+                    #if GAGA_LEO_JOURNAL
+                    self.appendCommandVideo(sample)
+                    #endif
                 }
             }.store(in: streamListeners)
             nextCamera.stream.errorPublisher.listen { [weak self] error in
@@ -575,6 +640,9 @@ final class GagarkaMetaCamera: ObservableObject {
     }
 
     func stop(message: String = "Камера отключена", reason: String = "stopped") {
+        #if GAGA_LEO_JOURNAL
+        finalizeCommandVideo()
+        #endif
         let interruptedPhoto = journalPhoto
         journalPhoto = nil
         photoRequestedAt = nil

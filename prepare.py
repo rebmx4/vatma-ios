@@ -27,7 +27,7 @@ META_PACKAGE_VERSION = "1.0.1"  # Ray-Ban Meta firmware V128 is supported.
 LEO_UPLOAD_TASK = f"{BUNDLE_ID}.leo.upload"
 LEO_JOURNAL_SOURCES = ("GagarkaLeoJournal.swift", "GagarkaLeoNotesDelivery.swift",
                        "GagarkaLeoVoiceProcessing.swift", "GagarkaLeoUploadSchedule.swift", "GagarkaLeoSpectrum.swift",
-                       "GagarkaLeoJournalStats.swift")
+                       "GagarkaLeoJournalStats.swift", "GagarkaLeoMediaCommand.swift", "GagarkaLeoMediaTest.swift")
 
 
 def verified_bytes(path, url, expected_hash):

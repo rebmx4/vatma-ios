@@ -33,6 +33,8 @@ final class GagarkaLeoJournal: ObservableObject {
     @Published private(set) var routeRevision = 0
     @Published private(set) var routeStatus: String?
     @Published private(set) var transcriptRevision = 0
+    @Published private(set) var isMediaTesting = false
+    let mediaTester = GagarkaLeoMediaTest()
     #if GAGA_META_VOICE_TEST
     @Published private(set) var voiceTestAudioStatus: String?
     private var pendingVoiceTest: (started: Date, source: String)?
@@ -187,8 +189,9 @@ final class GagarkaLeoJournal: ObservableObject {
         return false
     }
 
-    func start(singleDialogue: Bool = false, voiceLaunchAt: Date? = nil) {
+    func start(singleDialogue: Bool = false, voiceLaunchAt: Date? = nil, testMediaCommands: Bool = false) {
         guard !running, !busy, !pairingInProgress else { return }
+        isMediaTesting = testMediaCommands
         #if GAGA_META_VOICE_TEST
         if singleDialogue {
             let source = voiceLaunchAt == nil ? "manual" : "meta"
@@ -211,14 +214,20 @@ final class GagarkaLeoJournal: ObservableObject {
             do {
                 guard await AVAudioApplication.requestRecordPermission() else { throw GagarkaLeoVoiceError.microphone }
                 try Task.checkCancellation()
-                if !preferPCRecognition || !paired { try await processor.prepare() }
+                if testMediaCommands {
+                    try await mediaTester.prepare()
+                } else if !preferPCRecognition || !paired {
+                    try await processor.prepare()
+                }
+                try Task.checkCancellation()
                 guard attempt == id else { return }
-                location.start()
+                if !testMediaCommands { location.start() }
                 singleDialogueStarted = singleDialogue ? .now : nil
                 running = true
                 watch()
             } catch {
                 guard attempt == id else { return }
+                isMediaTesting = false
                 detach()
                 status = error.localizedDescription
             }
@@ -237,6 +246,8 @@ final class GagarkaLeoJournal: ObservableObject {
         watcher?.cancel()
         watcher = nil
         running = false
+        if isMediaTesting { mediaTester.stop() }
+        isMediaTesting = false
         singleDialogueStarted = nil
         #if GAGA_META_VOICE_TEST
         pendingVoiceTest = nil
@@ -372,6 +383,7 @@ final class GagarkaLeoJournal: ObservableObject {
             }
         }
         // Route switches can occur after setPreferredInput returns. Discard until iOS reports Ray-Ban.
+        let commandMode = isMediaTesting
         consumer = Task {
             var samples = [Float]()
             let window = Int(rate * 10)
@@ -397,6 +409,10 @@ final class GagarkaLeoJournal: ObservableObject {
                     if running {
                         inputName = chosen.portName
                         status = "Слушаю через Ray-Ban"
+                    }
+                    if commandMode {
+                        if running, isMediaTesting, hasGlassesRoute { mediaTester.process(packet.samples, rate: rate) }
+                        continue
                     }
                     let instant = ContinuousClock.now
                     if foreground, instant >= nextSpectrum, !packet.samples.isEmpty {
@@ -529,6 +545,7 @@ final class GagarkaLeoJournal: ObservableObject {
     }
 
     private func detach() {
+        if isMediaTesting { mediaTester.endRecognition() }
         #if GAGA_META_VOICE_TEST
         let hadEngine = engine != nil
         #endif
@@ -568,6 +585,7 @@ final class GagarkaLeoJournal: ObservableObject {
     func setScenePhase(_ phase: ScenePhase) async {
         foreground = phase == .active
         GagarkaMetaCamera.shared.setScenePhase(phase)
+        if phase == .background, isMediaTesting { stop() }
         if foreground { readStatistics(on: .now) }
         updateStepMonitoring()
         await refresh()
@@ -1051,6 +1069,9 @@ struct GagarkaLeoJournalView: View {
                     LabeledContent("Нет сигнала", value: Duration.seconds(Int(journal.noSignalSeconds)).formatted(.time(pattern: .hourMinuteSecond)))
                     NavigationLink("История расшифровок") { GagarkaLeoUploadHistory() }
                     NavigationLink("Статистика и маршрут") { GagarkaLeoJournalStatsView(journal: journal) }
+                    NavigationLink("Проверить голосовые команды") {
+                        GagarkaLeoMediaTestView(journal: journal, tester: journal.mediaTester)
+                    }
                 }
                 Section {
                     NavigationLink("Импортировать звонок") { GagarkaLeoCallImportView(journal: journal) }

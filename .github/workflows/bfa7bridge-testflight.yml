@@ -59,6 +59,10 @@
           "run": "set -euo pipefail\nswiftc -swift-version 5 ios/GagarkaLeoUploadSchedule.swift leo_upload_schedule_test.swift -o \"$RUNNER_TEMP/leo-upload-schedule-test\"\n\"$RUNNER_TEMP/leo-upload-schedule-test\""
         },
         {
+          "name": "Test Leo camera voice command matching",
+          "run": "set -euo pipefail\nswiftc -swift-version 5 ios/GagarkaLeoMediaCommand.swift leo_media_command_test.swift -o \"$RUNNER_TEMP/leo-media-command-test\"\n\"$RUNNER_TEMP/leo-media-command-test\""
+        },
+        {
           "name": "Test automatic TestFlight group assignment",
           "run": "python3 -B -m unittest -v test_store.py"
         },
