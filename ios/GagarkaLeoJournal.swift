@@ -2,6 +2,7 @@ import Accelerate
 import AVFoundation
 import BackgroundTasks
 import CoreLocation
+import CoreMotion
 import os
 import SwiftUI
 import UIKit
@@ -23,6 +24,10 @@ final class GagarkaLeoJournal: ObservableObject {
     @Published private(set) var paired = GagarkaLeoReceiver.stored() != nil
     @Published private(set) var pending = 0
     @Published private(set) var pendingPhotos = 0
+    @Published private(set) var pendingSteps = 0
+    @Published private(set) var stepsEnabled = UserDefaults.standard.bool(forKey: "leo.steps.enabled")
+    @Published private(set) var stepsToday: Int?
+    @Published private(set) var stepStatus: String?
     @Published var capturesPhotos = UserDefaults.standard.bool(forKey: "leo.capturePhotos") {
         didSet {
             UserDefaults.standard.set(capturesPhotos, forKey: "leo.capturePhotos")
@@ -65,6 +70,10 @@ final class GagarkaLeoJournal: ObservableObject {
     private var preparation: Task<Void, Never>?
     private var preferredUID: String?
     private var attempt = UUID()
+    private let pedometer = CMPedometer()
+    private var stepUpdates: UUID?
+    private var stepDisplayDay: Date?
+    private var stepsViewVisible = false
     private lazy var spectrum = GagarkaLeoSpectrum()
     private var conversation = UUID()
     private var lastSpeechEnd: Date?
@@ -79,6 +88,7 @@ final class GagarkaLeoJournal: ObservableObject {
     func refresh() async {
         pending = await delivery.pendingCount()
         pendingPhotos = await delivery.pendingPhotoCount()
+        pendingSteps = await delivery.pendingStepCount()
         updateDailyUpload()
     }
 
@@ -425,7 +435,102 @@ final class GagarkaLeoJournal: ObservableObject {
         foreground = phase == .active
         GagarkaMetaCamera.shared.setScenePhase(phase)
         if foreground { readStatistics(on: .now) }
+        updateStepMonitoring()
         await refresh()
+    }
+
+    func setStepsEnabled(_ enabled: Bool) {
+        stepsEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: "leo.steps.enabled")
+        if enabled { UserDefaults.standard.set(Date(), forKey: "leo.steps.enabledAt") }
+        stepsToday = nil
+        stepStatus = nil
+        updateStepMonitoring()
+        updateDailyUpload()
+    }
+
+    func setStepsViewVisible(_ visible: Bool) {
+        stepsViewVisible = visible
+        updateStepMonitoring()
+    }
+
+    func updateStepMonitoring() {
+        pedometer.stopUpdates()
+        stepUpdates = nil
+        guard foreground, stepsViewVisible, stepsEnabled else { return }
+        guard CMPedometer.isStepCountingAvailable() else {
+            stepStatus = "Шагомер недоступен на этом устройстве"
+            return
+        }
+        let status = CMPedometer.authorizationStatus()
+        guard status != .denied, status != .restricted else {
+            stepStatus = "Разреши доступ к «Движению и фитнесу» в настройках iPhone"
+            return
+        }
+        let start = Calendar.current.startOfDay(for: .now)
+        if stepDisplayDay != start {
+            stepDisplayDay = start
+            stepsToday = nil
+        }
+        let observation = UUID()
+        stepUpdates = observation
+        pedometer.startUpdates(from: start) { [weak self] data, error in
+            let count = data?.numberOfSteps.intValue
+            let end = data?.endDate
+            let failed = error != nil
+            Task { @MainActor in
+                guard let self, self.stepUpdates == observation else { return }
+                guard Calendar.current.isDateInToday(start) else {
+                    self.stepsToday = nil
+                    self.updateStepMonitoring()
+                    return
+                }
+                if let count, let end {
+                    await self.saveStepCount(count, day: start, measuredAt: end)
+                } else if failed {
+                    self.stepStatus = CMPedometer.authorizationStatus() == .denied
+                        ? "Разреши доступ к «Движению и фитнесу» в настройках iPhone"
+                        : "Данные шагомера пока недоступны"
+                }
+            }
+        }
+    }
+
+    private var canQuerySteps: Bool {
+        stepsEnabled && CMPedometer.isStepCountingAvailable() && CMPedometer.authorizationStatus() == .authorized
+    }
+
+    var hasPendingUpload: Bool { pending > 0 || pendingPhotos > 0 || pendingSteps > 0 || canQuerySteps }
+
+    private func saveStepCount(_ count: Int, day: Date, measuredAt: Date) async {
+        if Calendar.current.isDateInToday(day) { stepsToday = count }
+        do {
+            try await delivery.saveSteps(count, for: day, measuredAt: measuredAt)
+            stepStatus = nil
+            pendingSteps = await delivery.pendingStepCount()
+            updateDailyUpload()
+        } catch { stepStatus = "Не удалось сохранить шаги. Проверь место на iPhone." }
+    }
+
+    private func captureStepsBeforeUpload() async {
+        guard canQuerySteps else { return }
+        let now = Date()
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: now)
+        var days = [(today, now)]
+        if let enabledAt = UserDefaults.standard.object(forKey: "leo.steps.enabledAt") as? Date,
+           enabledAt < today, let yesterday = calendar.date(byAdding: .day, value: -1, to: today) {
+            days.insert((yesterday, today), at: 0)
+        }
+        for (start, end) in days {
+            let count: Int? = await withCheckedContinuation { continuation in
+                pedometer.queryPedometerData(from: start, to: end) { data, _ in
+                    continuation.resume(returning: data?.numberOfSteps.intValue)
+                }
+            }
+            if Task.isCancelled || !stepsEnabled { return }
+            if let count { await saveStepCount(count, day: start, measuredAt: end) }
+        }
     }
 
     private func decibels(_ amplitude: Float) -> Float {
@@ -477,7 +582,7 @@ final class GagarkaLeoJournal: ObservableObject {
     }
 
     private func nextDailyUpload(at now: Date) -> Date? {
-        guard dailyUploadEnabled, paired, pending > 0 || pendingPhotos > 0 else { return nil }
+        guard dailyUploadEnabled, paired, hasPendingUpload else { return nil }
         let defaults = UserDefaults.standard
         return GagarkaLeoUploadSchedule(minuteOfDay: dailyUploadMinute).nextAttempt(
             after: now, since: defaults.object(forKey: Self.dailyConfiguredKey) as? Date ?? now,
@@ -519,6 +624,7 @@ final class GagarkaLeoJournal: ObservableObject {
         scheduledRefresh = nil
         pending = await delivery.pendingCount()
         pendingPhotos = await delivery.pendingPhotoCount()
+        pendingSteps = await delivery.pendingStepCount()
         await uploadIfDue()
         updateDailyUpload()
     }
@@ -532,20 +638,26 @@ final class GagarkaLeoJournal: ObservableObject {
     }
 
     func sendPending(allowPhotoCellular: Bool = true) async {
-        guard paired, !uploading, !pairingInProgress, pending > 0 || pendingPhotos > 0 else { return }
+        guard paired, !uploading, !pairingInProgress, hasPendingUpload else { return }
         uploading = true
         deliveryStatus = "Выгружаю записи…"
+        await captureStepsBeforeUpload()
         let result = await delivery.flush(allowPhotoCellular: allowPhotoCellular)
         pending = await delivery.pendingCount()
         pendingPhotos = await delivery.pendingPhotoCount()
-        if result.sent > 0 || result.photos > 0 {
+        pendingSteps = await delivery.pendingStepCount()
+        if result.sent > 0 || result.photos > 0 || result.stepDays > 0 {
             let time = Date()
             lastUpload = time
             UserDefaults.standard.set(time, forKey: Self.uploadSuccessKey)
         }
-        deliveryStatus = result.failed
-            ? "Выгрузка не завершена. Проверь Tailscale и доступность ПК."
-            : "Приёмник принял записи и фото · \(result.sent) / \(result.photos)"
+        if result.failed {
+            deliveryStatus = "Выгрузка не завершена. Проверь Tailscale и доступность ПК."
+        } else if result.sent + result.photos + result.stepDays > 0 {
+            deliveryStatus = "Принято · Записи \(result.sent) · Фото \(result.photos) · Дни с шагами \(result.stepDays)"
+        } else {
+            deliveryStatus = "Новых данных для выгрузки нет"
+        }
         uploading = false
         updateDailyUpload()
     }
@@ -741,6 +853,18 @@ struct GagarkaLeoJournalView: View {
                     NavigationLink("История расшифровок") { GagarkaLeoUploadHistory() }
                 }
                 Section {
+                    Toggle("Считать шаги", isOn: Binding(get: { journal.stepsEnabled }, set: journal.setStepsEnabled))
+                    if journal.stepsEnabled {
+                        LabeledContent("Шаги сегодня", value: journal.stepsToday?.formatted() ?? "Ожидаю данные")
+                        if let text = journal.stepStatus { Text(text).foregroundStyle(.secondary) }
+                    }
+                    if journal.pendingSteps > 0 {
+                        LabeledContent("Дни с шагами в очереди", value: "\(journal.pendingSteps)")
+                    }
+                } footer: {
+                    Text("Шаги измеряет iPhone. При выгрузке в Obsidian появляется сводка по дате.")
+                }
+                Section {
                     Toggle("Фото во время разговора", isOn: $journal.capturesPhotos)
                     if let status = journal.photoStatus { Text(status) }
                     if let bytes = journal.lastPhotoData, let image = UIImage(data: bytes) {
@@ -762,7 +886,7 @@ struct GagarkaLeoJournalView: View {
                     Button("Выгрузить сейчас") {
                         Task { await journal.sendPending() }
                     }
-                    .disabled(!journal.paired || (journal.pending == 0 && journal.pendingPhotos == 0) ||
+                    .disabled(!journal.paired || !journal.hasPendingUpload ||
                               journal.uploading || journal.pairingInProgress)
                     Toggle("Ежедневная выгрузка", isOn: Binding(get: { journal.dailyUploadEnabled },
                                                                set: journal.setDailyUploadEnabled))
@@ -782,6 +906,11 @@ struct GagarkaLeoJournalView: View {
             .toolbar { Button("Готово") { dismiss() } }
             .task { await journal.refresh() }
             .task { await glasses.observeJournalGlasses() }
+            .onAppear { journal.setStepsViewVisible(true) }
+            .onDisappear { journal.setStepsViewVisible(false) }
+            .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
+                journal.updateStepMonitoring()
+            }
             .onChange(of: scenePhase) { _, phase in
                 if phase != .active {
                     editingPairingCode = false

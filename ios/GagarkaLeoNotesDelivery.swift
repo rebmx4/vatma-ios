@@ -147,7 +147,14 @@ actor GagarkaLeoNotesDelivery {
     struct UploadResult: Sendable {
         var sent = 0
         var photos = 0
+        var stepDays = 0
         var failed = false
+    }
+
+    private struct Steps: Codable {
+        let day: String
+        let steps: Int
+        let measuredAt: Date
     }
 
     struct Entry: Identifiable, Sendable {
@@ -286,6 +293,38 @@ actor GagarkaLeoNotesDelivery {
 
     func pendingPhotoCount() -> Int { (try? pendingPhotoFiles().count) ?? 0 }
 
+    private func stepsFolder() throws -> URL {
+        let folder = try queue().appendingPathComponent("Steps", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
+                                               attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+        return folder
+    }
+
+    private func pendingStepFiles() throws -> [URL] {
+        try FileManager.default.contentsOfDirectory(at: stepsFolder(), includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "json" }
+    }
+
+    func pendingStepCount() -> Int { (try? pendingStepFiles().count) ?? 0 }
+
+    func saveSteps(_ count: Int, for date: Date, measuredAt: Date) throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        guard let year = parts.year, let month = parts.month, let day = parts.day, count >= 0 else { return }
+        let key = String(format: "%04d-%02d-%02d", year, month, day)
+        let file = try stepsFolder().appendingPathComponent(key).appendingPathExtension("json")
+        let uploaded = file.deletingPathExtension().appendingPathExtension("sent")
+        for prior in [file, uploaded] {
+            if let data = try? Data(contentsOf: prior), let snapshot = try? decoder.decode(Steps.self, from: data) {
+                if snapshot.measuredAt >= measuredAt || snapshot.steps == count { return }
+                break
+            }
+        }
+        try encoder.encode(Steps(day: key, steps: count, measuredAt: measuredAt))
+            .write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+
     func savePhoto(_ bytes: Data, conversation: UUID, capturedAt: Date) throws {
         guard (4...4_194_304).contains(bytes.count), bytes.starts(with: [0xff, 0xd8, 0xff]) else {
             throw GagarkaLeoDeliveryError.storage
@@ -372,6 +411,26 @@ actor GagarkaLeoNotesDelivery {
                 }
                 try FileManager.default.removeItem(at: file)
                 result.photos += 1
+            }
+            for file in try pendingStepFiles() {
+                try Task.checkCancellation()
+                let data = try Data(contentsOf: file)
+                var request = try receiver.request()
+                request.url?.appendPathComponent("steps")
+                request.httpMethod = "POST"
+                request.httpBody = data
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                let (_, response) = try await http.data(for: request)
+                guard let status = (response as? HTTPURLResponse)?.statusCode, status == 200 || status == 201 else {
+                    result.failed = true
+                    return result
+                }
+                let uploaded = file.deletingPathExtension().appendingPathExtension("sent")
+                try data.write(to: uploaded, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                if try Data(contentsOf: file) == data {
+                    try FileManager.default.removeItem(at: file)
+                }
+                result.stepDays += 1
             }
         } catch {
             result.failed = true
