@@ -26,10 +26,10 @@ actor GagarkaLeoVoiceProcessing {
         guard speechLocale == nil, !dictationReady else { return }
         let russian = Locale(identifier: "ru-RU")
         dictationLocale = await DictationTranscriber.supportedLocale(equivalentTo: russian)
-        if SpeechTranscriber.isAvailable,
-           let locale = await SpeechTranscriber.supportedLocale(equivalentTo: russian) {
+        if Speech.SpeechTranscriber.isAvailable,
+           let locale = await Speech.SpeechTranscriber.supportedLocale(equivalentTo: russian) {
             do {
-                try await install(SpeechTranscriber(locale: locale, preset: .progressiveTranscription))
+                try await install(Speech.SpeechTranscriber(locale: locale, preset: .progressiveTranscription))
                 speechLocale = locale
                 return
             } catch {
@@ -58,7 +58,7 @@ actor GagarkaLeoVoiceProcessing {
         guard !samples.isEmpty else { return "" }
         let audio = try buffer(samples, rate: rate)
         if let locale = speechLocale {
-            let module = SpeechTranscriber(locale: locale, preset: .progressiveTranscription)
+            let module = Speech.SpeechTranscriber(locale: locale, preset: .progressiveTranscription)
             do {
                 let text = try await recognize(audio, module: module, results: module.results, text: { $0.text },
                                                onDraft: onDraft)
@@ -72,6 +72,36 @@ actor GagarkaLeoVoiceProcessing {
         guard let locale = dictationLocale else { throw GagarkaLeoVoiceError.locale }
         let module = DictationTranscriber(locale: locale, preset: .progressiveLongDictation)
         return try await recognize(audio, module: module, results: module.results, text: { $0.text }, onDraft: onDraft)
+    }
+
+    func wavForPC(_ samples: [Float], rate: Double) throws -> Data {
+        guard !samples.isEmpty, let format = AVAudioFormat(commonFormat: .pcmFormatInt16,
+                                                           sampleRate: 16_000, channels: 1, interleaved: true) else {
+            throw GagarkaLeoVoiceError.format
+        }
+        let pcm = try convert(buffer(samples, rate: rate), to: format)
+        let bytes = Int(pcm.frameLength) * 2
+        guard bytes > 0, let frames = pcm.audioBufferList.pointee.mBuffers.mData else {
+            throw GagarkaLeoVoiceError.format
+        }
+        var wav = Data("RIFF".utf8)
+        func append<T: FixedWidthInteger>(_ value: T) {
+            var littleEndian = value.littleEndian
+            withUnsafeBytes(of: &littleEndian) { wav.append(contentsOf: $0) }
+        }
+        append(UInt32(bytes + 36))
+        wav.append(contentsOf: "WAVEfmt ".utf8)
+        append(UInt32(16))
+        append(UInt16(1))
+        append(UInt16(1))
+        append(UInt32(16_000))
+        append(UInt32(32_000))
+        append(UInt16(2))
+        append(UInt16(16))
+        wav.append(contentsOf: "data".utf8)
+        append(UInt32(bytes))
+        wav.append(frames.assumingMemoryBound(to: UInt8.self), count: bytes)
+        return wav
     }
 
     private func buffer(_ samples: [Float], rate: Double) throws -> AVAudioPCMBuffer {

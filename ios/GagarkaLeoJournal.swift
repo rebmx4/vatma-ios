@@ -47,6 +47,9 @@ final class GagarkaLeoJournal: ObservableObject {
     @Published private(set) var spectrumBands: [GagarkaLeoSpectrum.Band] = []
     @Published private(set) var latestTranscript: String?
     @Published private(set) var draftTranscript: String?
+    @Published var preferPCRecognition = UserDefaults.standard.bool(forKey: "leo.preferPCRecognition") {
+        didSet { UserDefaults.standard.set(preferPCRecognition, forKey: "leo.preferPCRecognition") }
+    }
     @Published private(set) var speechSeconds: Double = 0
     @Published private(set) var quietSeconds: Double = 0
     @Published private(set) var noSignalSeconds: Double = 0
@@ -140,7 +143,7 @@ final class GagarkaLeoJournal: ObservableObject {
             do {
                 guard await AVAudioApplication.requestRecordPermission() else { throw GagarkaLeoVoiceError.microphone }
                 try Task.checkCancellation()
-                try await processor.prepare()
+                if !preferPCRecognition || !paired { try await processor.prepare() }
                 guard attempt == id else { return }
                 location.start()
                 running = true
@@ -359,18 +362,36 @@ final class GagarkaLeoJournal: ObservableObject {
             speechStatus = "Ожидаю речь"
             return
         }
-        speechPhase = "Расшифровываю речь"
+        speechPhase = "Расшифровываю на iPhone"
         draftTranscript = nil
         defer { speechPhase = nil }
         let session = attempt
-        let text = try await processor.transcribe(samples, rate: rate) { [weak self] draft in
-            guard let self, self.attempt == session else { return }
-            self.draftTranscript = draft
+        var source = "iPhone"
+        var text = ""
+        if preferPCRecognition, paired {
+            speechPhase = "Расшифровываю на ПК · GigaAM"
+            do {
+                let wav = try await processor.wavForPC(samples, rate: rate)
+                text = try await delivery.recognizeOnPC(wav)
+                if !text.isEmpty { source = "ПК · GigaAM" }
+                speechPhase = "GigaAM не вернул текст · пробую iPhone"
+            } catch {
+                try Task.checkCancellation()
+                speechPhase = "ПК недоступен · пробую iPhone"
+            }
+        }
+        let attemptedPC = preferPCRecognition && paired
+        if text.isEmpty {
+            try await processor.prepare()
+            text = try await processor.transcribe(samples, rate: rate) { [weak self] draft in
+                guard let self, self.attempt == session else { return }
+                self.draftTranscript = draft
+            }
         }
         try Task.checkCancellation()
         if text.isEmpty {
             let db = Int(decibels(vDSP.rootMeanSquare(samples)).rounded())
-            speechStatus = "Диктовка не вернула итоговый текст · \(Int(rate)) Гц · \(db) дБFS"
+            speechStatus = "\(attemptedPC ? "ПК и iPhone" : "iPhone") не вернули итоговый текст · \(Int(rate)) Гц · \(db) дБFS"
             return
         }
         draftTranscript = nil
@@ -382,7 +403,7 @@ final class GagarkaLeoJournal: ObservableObject {
         try await delivery.enqueue(text: text, at: time, duration: duration, conversation: conversation,
                                    timeZone: timeZone, location: fix)
         latestTranscript = text
-        speechStatus = "Текст распознан"
+        speechStatus = "Текст распознан · \(source)"
         await refresh()
         if capturesPhotos, running {
             await capturePhotoIfDue()
@@ -860,6 +881,12 @@ struct GagarkaLeoJournalView: View {
                     }
                 } footer: {
                     Text("Дневник распознаёт все голоса через микрофон очков. В Obsidian отправляются текст, время и доступное местоположение iPhone.")
+                }
+                Section {
+                    Toggle("Распознавать на ПК", isOn: $journal.preferPCRecognition)
+                        .disabled(!journal.paired)
+                } footer: {
+                    Text("Короткие фрагменты речи идут через Tailscale на твой ПК. GigaAM обрабатывает их без сохранения аудио. При недоступности ПК работает диктовка iPhone.")
                 }
                 Section("Сегодня · оценка по аудиосигналу") {
                     LabeledContent("Речевая активность", value: Duration.seconds(Int(journal.speechSeconds)).formatted(.time(pattern: .hourMinuteSecond)))

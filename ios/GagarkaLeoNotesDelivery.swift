@@ -368,6 +368,20 @@ actor GagarkaLeoNotesDelivery {
         return try decoder.decode(Receipt.self, from: data)
     }
 
+    func recognizeOnPC(_ wav: Data) async throws -> String {
+        struct Response: Decodable { let text: String }
+        guard let receiver, let http else { throw GagarkaLeoDeliveryError.receiver }
+        var request = try receiver.request()
+        request.url?.appendPathComponent("recognize")
+        request.httpMethod = "POST"
+        request.timeoutInterval = 16
+        request.httpBody = wav
+        request.setValue("audio/wav", forHTTPHeaderField: "Content-Type")
+        let (data, response) = try await http.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw GagarkaLeoDeliveryError.rejected }
+        return try decoder.decode(Response.self, from: data).text
+    }
+
     func flush(allowPhotoCellular: Bool) async -> UploadResult {
         guard let receiver, let http, !uploading else { return UploadResult(failed: true) }
         uploading = true
