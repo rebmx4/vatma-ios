@@ -395,23 +395,6 @@ actor GagarkaLeoNotesDelivery {
                 }
                 result.sent += 1
             }
-            for file in photos {
-                try Task.checkCancellation()
-                var request = try receiver.request()
-                request.url?.appendPathComponent("photo")
-                request.url?.appendPathComponent(file.lastPathComponent)
-                request.httpMethod = "POST"
-                request.allowsCellularAccess = allowPhotoCellular
-                request.httpBody = try Data(contentsOf: file)
-                request.setValue("image/jpeg", forHTTPHeaderField: "Content-Type")
-                let (_, response) = try await http.data(for: request)
-                guard let status = (response as? HTTPURLResponse)?.statusCode, status == 200 || status == 201 else {
-                    result.failed = true
-                    return result
-                }
-                try FileManager.default.removeItem(at: file)
-                result.photos += 1
-            }
             for file in try pendingStepFiles() {
                 try Task.checkCancellation()
                 let data = try Data(contentsOf: file)
@@ -431,6 +414,23 @@ actor GagarkaLeoNotesDelivery {
                     try FileManager.default.removeItem(at: file)
                 }
                 result.stepDays += 1
+            }
+            for file in photos {
+                try Task.checkCancellation()
+                var request = try receiver.request()
+                request.url?.appendPathComponent("photo")
+                request.url?.appendPathComponent(file.lastPathComponent)
+                request.httpMethod = "POST"
+                request.allowsCellularAccess = allowPhotoCellular
+                request.httpBody = try Data(contentsOf: file)
+                request.setValue("image/jpeg", forHTTPHeaderField: "Content-Type")
+                let (_, response) = try await http.data(for: request)
+                guard let status = (response as? HTTPURLResponse)?.statusCode, status == 200 || status == 201 else {
+                    result.failed = true
+                    return result
+                }
+                try FileManager.default.removeItem(at: file)
+                result.photos += 1
             }
         } catch {
             result.failed = true
