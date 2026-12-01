@@ -240,6 +240,9 @@ final class BrowserController: UIViewController {
         // End the native WebKit input session before shrinking its view into chrome.
         view.endEditing(true)
         addressEditingTabID = nil
+        if model.active.initialURL == nil {
+            model.tabs[model.activeIndex].initialURL = startPageURL(for: model.active)?.absoluteString ?? url.absoluteString
+        }
         model.tabs[model.activeIndex].url = url.absoluteString
         model.tabs[model.activeIndex].error = nil
         if let shortcutId {
@@ -250,6 +253,22 @@ final class BrowserController: UIViewController {
         let renderer = renderer(for: model.active)
         blocker.load(request, in: renderer)
         changed()
+    }
+
+    func startPageURL(for tab: BrowserTab) -> URL? {
+        if let saved = tab.shortcutStartURL ?? tab.initialURL,
+           let url = try? AddressResolver.validated(saved) { return url }
+        if let list = renderers[tab.id]?.backForwardList {
+            for item in list.backList {
+                if let url = try? AddressResolver.validated(item.url.absoluteString) { return url }
+            }
+        }
+        return try? AddressResolver.validated(tab.url)
+    }
+
+    func goToTabStart() throws {
+        guard mode == "browse", let url = startPageURL(for: model.active) else { return }
+        if currentRenderer?.url != url { try open(URLRequest(url: url)) }
     }
 
     func openShortcut(_ input: String, shortcutId: String) throws {
@@ -267,6 +286,7 @@ final class BrowserController: UIViewController {
             }
             // An edited shortcut starts a new page; keep the old tab as a normal tab.
             model.tabs[index].privateDesktopBrowsing = tab.isPrivateDesktop
+            model.tabs[index].initialURL = tab.shortcutStartURL ?? tab.initialURL
             model.tabs[index].shortcutId = nil
             model.tabs[index].shortcutStartURL = nil
         }
@@ -325,6 +345,7 @@ final class BrowserController: UIViewController {
                 "privateDesktop": tab.isPrivateDesktop,
                 "canGoBack": mode == "browse" && currentRenderer?.canGoBack == true,
                 "canGoForward": mode == "browse" && currentRenderer?.canGoForward == true,
+                "canGoToTabStart": mode == "browse" && startPageURL(for: tab) != nil,
                 "canDownloadPDF": mode == "browse" && currentRenderer.flatMap(pdfDownloadURL(for:)) != nil,
                 "loading": tab.loading, "error": nativeError as Any? ?? tab.error as Any? ?? NSNull(),
                 "translationStatus": pageTranslation.status, "translationOffered": pageTranslation.offered,
@@ -358,6 +379,10 @@ final class BrowserController: UIViewController {
         guard let entry = renderers.first(where: { $0.value === webView }),
               let index = model.tabs.firstIndex(where: { $0.id == entry.key }) else { return }
         if let url = webView.url, ["http", "https"].contains(url.scheme ?? "") || url.absoluteString == "about:blank" {
+            let tab = model.tabs[index]
+            if tab.initialURL == nil, url.absoluteString != "about:blank" {
+                model.tabs[index].initialURL = startPageURL(for: tab)?.absoluteString ?? url.absoluteString
+            }
             if model.tabs[index].url != url.absoluteString { model.tabs[index].iconUrl = "" }
             model.tabs[index].url = url.absoluteString
             model.tabs[index].siteName = url.host ?? ""

@@ -43,6 +43,7 @@ const paths = {
   search: '<circle cx="10.7" cy="10.7" r="6.7"/><path d="m16 16 4.8 4.8"/>',
   translate: '<path d="M2 6h11M7.5 3v3m3.5 0c-1 5-4 8-9 10m2-7c1 3 3 5 6 6m3 6 4.5-10L22 21m-7.5-3h6"/>',
   left: '<path d="m14.5 5-7 7 7 7"/>', right: '<path d="m9.5 5 7 7-7 7"/>',
+  'tab-start': '<path d="M4 5v14M20 12H8m5-5-5 5 5 5"/>',
   up: '<path d="m7 14 5-5 5 5"/>', down: '<path d="m7 10 5 5 5-5"/>',
   home: '<path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z"/>',
   arrow: '<path d="M5 12h14m-6-6 6 6-6 6"/>',
@@ -75,7 +76,7 @@ const paths = {
 };
 const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] || paths.phone}</svg>`;
 $('lock-private').innerHTML=icon('lock');
-$('share-page').innerHTML=icon('share');
+$('go-start').innerHTML=icon('tab-start');
 $('show-original').innerHTML=icon('translate');
 $('incognito-mark').innerHTML=icon('incognito');
 $('go-home').innerHTML=`<span class="home-glyph">${icon('home')}</span>`;
@@ -542,10 +543,11 @@ function consume(next) {
   document.documentElement.style.setProperty('--native-safe-area-bottom',`${safeBottom}px`);
   updateTabSurface();
   $('go-back').disabled = next.mode !== 'browse' || next.canGoBack !== true;
-  $('go-forward').disabled = next.mode !== 'browse' || next.canGoForward !== true;
-  $('go-forward').hidden = next.canGoForward !== true;
-  $('share-page').hidden = next.canGoForward === true;
-  $('share-page').disabled = next.mode !== 'browse' || !next.url;
+  const canGoForward = next.mode === 'browse' && next.canGoForward === true;
+  $('go-forward').disabled = !canGoForward;
+  $('go-forward').hidden = !canGoForward;
+  $('go-start').hidden = next.mode !== 'browse';
+  $('go-start').disabled = next.mode !== 'browse' || !(next.canGoToTabStart ?? next.url);
   $('refresh').disabled = next.mode !== 'browse';
   if(translationChanged){
     const translateButton=$('show-original');
@@ -1532,7 +1534,7 @@ function renderPanel() {
   $('overlay').hidden = !panel;
   $('sheet-content').replaceChildren();
   if (!panel) return;
-  const titles = {tabs:'Вкладки', settings: 'Настройки', cookies:'Куки', 'private-device':'Устройство инкогнито', wallpaper: 'Обои', appearance:'Оформление', 'app-icon':'Иконка приложения', add: 'Новое веб-приложение', edit: 'Веб-приложение', privacy:'Политика конфиденциальности',support:'Поддержка',about: window.webkit?.messageHandlers?.atma?'О браузере':'О предпросмотре' };
+  const titles = {tabs:'Вкладки', 'tab-history':'История вкладки', settings: 'Настройки', cookies:'Куки', 'private-device':'Устройство инкогнито', wallpaper: 'Обои', appearance:'Оформление', 'app-icon':'Иконка приложения', add: 'Новое веб-приложение', edit: 'Веб-приложение', privacy:'Политика конфиденциальности',support:'Поддержка',about: window.webkit?.messageHandlers?.atma?'О браузере':'О предпросмотре' };
   $('sheet-title').textContent = titles[panel] || 'ATMA';
   if(panel==='desktop-menu')$('sheet-title').textContent='Меню браузера';
   if(panel==='media')$('sheet-title').textContent='Медиаплеер';
@@ -1547,6 +1549,7 @@ function renderPanel() {
   else if(panel==='appearance')renderAppearance();
   else if(panel==='app-icon')renderAppIconPicker();
   else if(panel==='tabs')renderTabs();
+  else if(panel==='tab-history')renderTabHistory();
   else if(panel==='private-device')renderPrivateDevices();
   else if(panel==='cookies')renderCookieBrowser($('sheet-content'),{api,onBack:()=>setPanel(null),reportError,t:localization.t,backLabel:'Рабочий стол'});
   else if (panel === 'files') {$('sheet-title').textContent='Загрузки';renderFiles();}
@@ -1554,6 +1557,47 @@ function renderPanel() {
   else if (panel === 'add') renderAppForm();
   else if (panel === 'about') $('sheet-content').innerHTML = window.webkit?.messageHandlers?.atma?'<div class="setting-card"><div class="setting-row">Независимый браузер ATMA на WebKit Apple</div></div><p class="sheet-note">Сайты открываются через системный WebKit текущего iPhone или iPad. Cookie и входы сохраняются в браузере.</p>':'<div class="setting-card"><div class="setting-row">Локальный прототип ATMA в Responsively</div></div><p class="sheet-note">Это предпросмотр интерфейса. Работа сайтов в приложении iOS использует системный WebKit.</p><p class="sheet-note">Уведомления, синхронизация, перевод и диктовка Apple в этом этапе не подключены.</p>';
 }
+async function renderTabHistory() {
+  const list = document.createElement('div');
+  list.className = 'setting-card tab-history-list';
+  $('sheet-content').append(list);
+  const tabId = state?.activeTabId;
+  try {
+    const {entries, currentURL} = await api('tabs/navigation-history', {tabId});
+    if (!list.isConnected || state?.activeTabId !== tabId) return;
+    if (!entries.length) {
+      list.className = 'sheet-note';
+      list.textContent = 'В этой вкладке пока нет истории';
+      return;
+    }
+    for (const {offset, title, url} of entries) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'setting-row tab-history-entry';
+      if (offset === 0) button.setAttribute('aria-current', 'page');
+      const labels = document.createElement('span');
+      labels.dataset.noTranslate = '';
+      const heading = document.createElement('strong');
+      heading.textContent = title || url;
+      const address = document.createElement('small');
+      address.textContent = url;
+      labels.append(heading, address);
+      button.append(labels);
+      button.insertAdjacentHTML('beforeend', icon(offset === 0 ? 'check' : 'right'));
+      button.addEventListener('click', () => {
+        action('tabs/navigation-history/open', {tabId, currentURL, offset, url}).catch(() => {});
+      });
+      list.append(button);
+    }
+    list.querySelector('[aria-current=page]')?.scrollIntoView({block:'nearest'});
+  } catch {
+    if (list.isConnected) {
+      list.className = 'sheet-note';
+      list.textContent = 'Не удалось загрузить историю вкладки';
+    }
+  }
+}
+
 function settingButton(text, glyph, handler) {
   const button = document.createElement('button'); button.className = 'setting-row'; button.innerHTML = `${icon(glyph)}<span>${escape(text)}</span>${icon('right')}`;
   button.addEventListener('click', handler); return button;
@@ -2372,14 +2416,36 @@ $('incognito-device').addEventListener('click',event=>{
 });
 $('go-back').addEventListener('click', () => action('back').catch(() => {}));
 $('go-forward').addEventListener('click', () => action('forward').catch(() => {}));
-$('share-page').addEventListener('click', async () => {
-  const url=normalizedSiteUrl(state?.url);
-  if (!url || state.mode!=='browse' || state.canGoForward) return;
-  try {
-    if (window.webkit?.messageHandlers?.atma) await api('share-page');
-    else if (navigator.share) await navigator.share({url});
-    else await navigator.clipboard.writeText(url);
-  } catch (error) { if (error.name!=='AbortError') reportError('Не удалось поделиться ссылкой'); }
+const tabStartButton = $('go-start');
+let tabStartPress, suppressTabStartTap = false;
+tabStartButton.addEventListener('pointerdown', event => {
+  if (!event.isPrimary || event.button !== 0) return;
+  suppressTabStartTap = false;
+  const press = {id:event.pointerId, x:event.clientX, y:event.clientY, tabId:state?.activeTabId};
+  press.timer = setTimeout(() => {
+    if (state?.activeTabId !== press.tabId || state?.mode !== 'browse' || panel || tabStartButton.hidden) return;
+    suppressTabStartTap = true;
+    setPanel('tab-history');
+  }, 1000);
+  tabStartPress = press;
+  tabStartButton.setPointerCapture(event.pointerId);
+});
+function endTabStartPress(event) {
+  if (tabStartPress?.id !== event.pointerId) return;
+  clearTimeout(tabStartPress.timer);
+  tabStartPress = null;
+}
+tabStartButton.addEventListener('pointermove', event => {
+  if (tabStartPress?.id !== event.pointerId ||
+      Math.hypot(event.clientX - tabStartPress.x, event.clientY - tabStartPress.y) <= 12) return;
+  suppressTabStartTap = true;
+  endTabStartPress(event);
+});
+for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) tabStartButton.addEventListener(name, endTabStartPress);
+tabStartButton.addEventListener('contextmenu', event => event.preventDefault());
+tabStartButton.addEventListener('click', event => {
+  if (suppressTabStartTap && event?.detail !== 0) return;
+  if (!panel) return action('tabs/start').catch(() => {});
 });
 $('refresh').addEventListener('click', () => action('refresh').catch(() => {}));
 $('show-original').addEventListener('click', () => action('translation/toggle').catch(() => reportError('Не удалось запустить перевод страницы')));

@@ -97,6 +97,30 @@ final class BrowserPrivateNavigationTests: XCTestCase {
         try await fixture.wait("document.title==='Page-c'", in: edited)
     }
 
+    func testReturnToTabStartAfterTheOriginalHistoryEntryIsReplaced() async throws {
+        let fixture = try BrowserControllerFixture(); defer { fixture.close() }
+        let root = try await fixture.start()
+        let initial = root.appendingPathComponent("a").absoluteString
+        let destination = root.appendingPathComponent("b").absoluteString
+        for shortcut in [false, true] {
+            if shortcut {
+                _ = try await fixture.rpc("shortcut/open", body: ["url": initial, "shortcutId": "public:start-test"])
+            } else {
+                _ = try await fixture.open(root)
+            }
+            let page = try XCTUnwrap(fixture.controller.currentRenderer)
+            let tabID = fixture.controller.model.activeTabId
+            try await fixture.wait("document.title==='Page-a'", in: page)
+            _ = try await fixture.script("location.replace(destination);", in: page, arguments: ["destination": destination])
+            try await fixture.wait("document.title==='Page-b'", in: page)
+            try await fixture.wait("!document.getElementById('go-start').disabled", in: fixture.controller.ui)
+            _ = try await fixture.script("document.getElementById('go-start').click();", in: fixture.controller.ui)
+            try await fixture.wait("document.title==='Page-a'", in: page)
+            XCTAssertEqual(fixture.controller.model.activeTabId, tabID)
+            XCTAssertEqual(page.url?.absoluteString, initial)
+        }
+    }
+
     func testSwitchingOpenTabsKeepsEachLivePage() async throws {
         let fixture = try BrowserControllerFixture(); defer { fixture.close() }
         let root = try await fixture.start()

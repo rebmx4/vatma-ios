@@ -7,9 +7,9 @@ function setup(){
  const begin=source.indexOf("$('address').addEventListener('input'"),end=source.indexOf("document.addEventListener('keydown'",begin);
  assert.ok(begin>0&&end>begin);
  const nodes=new Map(),documentEvents=new Map(),effects=[],timers=new Map();let timerId=0;
- class Element{constructor(){this.events=new Map();this.value='typed address';}addEventListener(name,fn){this.events.set(name,fn);}closest(selector){return selector==='.home'?get('home'):null;}}
+ class Element{constructor(){this.events=new Map();this.value='typed address';}addEventListener(name,fn){this.events.set(name,fn);}setPointerCapture(){}closest(selector){return selector==='.home'?get('home'):null;}}
  const get=id=>{if(!nodes.has(id))nodes.set(id,new Element());return nodes.get(id);};
- const context={Element,Math,Date,DESKTOP_HOLD_MS:Number(source.match(/DESKTOP_HOLD_MS\s*=\s*(\d+)/)[1]),setTimeout:fn=>{const id=++timerId;timers.set(id,fn);return id;},clearTimeout:id=>timers.delete(id),$:get,state:{activeTabId:'active',tabs:[{id:'active'}]},editing:false,panel:null,gesture:null,desktopPage:2,
+ const context={Element,Math,Date,DESKTOP_HOLD_MS:Number(source.match(/DESKTOP_HOLD_MS\s*=\s*(\d+)/)[1]),setTimeout:fn=>{const id=++timerId;timers.set(id,fn);return id;},clearTimeout:id=>timers.delete(id),$:get,state:{activeTabId:'active',mode:'browse',tabs:[{id:'active'}]},editing:false,panel:null,gesture:null,desktopPage:2,
  document:{body:{dataset:{surface:'home'}},querySelector:()=>get('home'),addEventListener:(name,fn)=>documentEvents.set(name,fn)},
  action:async name=>effects.push(['action',name]),setPanel:name=>effects.push(['panel',name]),saveCurrentSite:()=>effects.push(['pin']),
  newBrowserTab:()=>effects.push(['new-tab']),setEditing:value=>{context.editing=value;effects.push(['editing',value]);},
@@ -19,10 +19,24 @@ function setup(){
  const click=async id=>{const handler=get(id).events.get('click');assert.equal(typeof handler,'function','Missing button action: '+id);await handler();};
  return{context,effects,get,click,documentEvents,runHolds:()=>{const work=[...timers.values()];timers.clear();work.forEach(fn=>fn());}};
 }
-test('back, forward, reload and Home remain usable without the device chooser',async()=>{
- const f=setup();for(const id of ['go-back','go-forward','refresh','go-home'])await f.click(id);
- assert.deepEqual(f.effects.filter(e=>e[0]==='action'),[['action','back'],['action','forward'],['action','refresh'],['action','home']]);
+test('back, tab start, forward, reload and Home retain distinct actions',async()=>{
+ const f=setup();for(const id of ['go-back','go-start','go-forward','refresh','go-home'])await f.click(id);
+ assert.deepEqual(f.effects.filter(e=>e[0]==='action'),[['action','back'],['action','tabs/start'],['action','forward'],['action','refresh'],['action','home']]);
  assert.ok(f.effects.some(e=>e[0]==='desktop'&&e[1]==='active'));assert.equal(f.context.desktopPage,0);assert.equal(f.get('address').value,'');
+});
+test('a one-second hold opens tab history without invoking tab start',async()=>{
+ const f=setup(),button=f.get('go-start');
+ const event={isPrimary:true,button:0,pointerId:1,clientX:20,clientY:20};
+ button.events.get('pointerdown')(event);
+ assert.deepEqual(f.effects,[]);
+ f.runHolds();
+ button.events.get('pointerup')(event);
+ button.events.get('click')({detail:1});
+ assert.deepEqual(f.effects,[['panel','tab-history']]);
+ button.events.get('pointerdown')(event);
+ button.events.get('pointerup')(event);
+ await button.events.get('click')({detail:1});
+ assert.deepEqual(f.effects,[['panel','tab-history'],['action','tabs/start']]);
 });
 test('Home and the tab overview leave the private desktop unlocked',async()=>{
  const f=setup();f.context.state.privateDesktop=true;f.context.desktopPage=3;

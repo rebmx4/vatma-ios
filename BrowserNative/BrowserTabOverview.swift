@@ -84,11 +84,37 @@ extension BrowserController {
         copy.id = UUID().uuidString
         copy.privateDesktopBrowsing = copy.isPrivateDesktop
         copy.shortcutId = nil
+        copy.initialURL = copy.shortcutStartURL ?? copy.initialURL
         copy.shortcutStartURL = nil
         copy.loading = false
         copy.error = nil
         model.tabs.insert(copy, at: index + 1)
         try selectTab(copy.id, keepOverview: panel == "tabs")
+    }
+
+    func tabNavigationHistory(tabID: String) throws -> [String: Any] {
+        guard mode == "browse", tabID == model.activeTabId, let list = currentRenderer?.backForwardList else {
+            throw BrowserFailure.invalid("Не удалось загрузить историю вкладки")
+        }
+        let entries: [[String: Any]] = (-list.backList.count...list.forwardList.count).compactMap { offset in
+            guard let item = list.item(at: offset),
+                  (try? AddressResolver.validated(item.url.absoluteString)) != nil else { return nil }
+            return ["offset": offset, "title": item.title ?? "", "url": item.url.absoluteString]
+        }
+        return ["currentURL": list.currentItem?.url.absoluteString ?? "", "entries": entries]
+    }
+
+    func goToTabHistoryItem(tabID: String, currentURL: String, offset: Int, url: String) throws {
+        guard mode == "browse", panel == "tab-history", tabID == model.activeTabId, let page = currentRenderer,
+              page.backForwardList.currentItem?.url.absoluteString == currentURL,
+              offset >= -page.backForwardList.backList.count, offset <= page.backForwardList.forwardList.count,
+              let item = page.backForwardList.item(at: offset), item.url.absoluteString == url else {
+            throw BrowserFailure.invalid("Не удалось открыть страницу")
+        }
+        _ = try AddressResolver.validated(url)
+        panel = nil
+        if offset != 0 { page.go(to: item) }
+        changed()
     }
 
     func overviewHistory() -> [OverviewHistoryEntry] {

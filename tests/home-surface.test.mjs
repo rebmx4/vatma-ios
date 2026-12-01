@@ -78,13 +78,21 @@ test('a loaded first page keeps both history arrows disabled',()=>{
  const page=browser();page.consume({...payload('first'),mode:'browse',url:'https://example.test/a',canGoBack:false,canGoForward:false});
  assert.equal(page.$('go-back').disabled,true);assert.equal(page.$('go-forward').disabled,true);
 });
-test('history arrows follow native navigation and a return to an earlier page',()=>{
+test('forward appears only when available while tab start stays visible',()=>{
  const page=browser();const state={...payload('active'),mode:'browse',url:'https://example.test/b'};
  page.consume({...state,canGoBack:true,canGoForward:false});
- assert.equal(page.$('go-back').disabled,false);assert.equal(page.$('go-forward').disabled,true);
+ assert.equal(page.$('go-back').disabled,false);
+ assert.equal(page.$('go-start').hidden,false);
+ assert.equal(page.$('go-forward').hidden,true);
+ assert.equal(page.$('go-forward').disabled,true);
  page.consume({...state,url:'https://example.test/a',canGoBack:false,canGoForward:true});
- assert.equal(page.$('go-back').disabled,true);assert.equal(page.$('go-forward').disabled,false);
- page.consume({...state,url:'https://example.test/c',canGoBack:true,canGoForward:false});
+ assert.equal(page.$('go-back').disabled,true);
+ assert.equal(page.$('go-start').hidden,false);
+ assert.equal(page.$('go-forward').hidden,false);
+ assert.equal(page.$('go-forward').disabled,false);
+ page.consume({...state,canGoBack:true,canGoForward:false});
+ assert.equal(page.$('go-start').hidden,false);
+ assert.equal(page.$('go-forward').hidden,true);
  assert.equal(page.$('go-forward').disabled,true);
 });
 test('switching tabs and returning home cannot reuse another tabs history availability',()=>{

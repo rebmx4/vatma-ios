@@ -32,21 +32,23 @@ body[data-mode=browse]{background:transparent}.home{transition:opacity .12s}body
 body[data-wallpaper=solid] .wallpaper:after{display:none}body[data-wallpaper=solid][data-mode=home] .browser-bar{background:#173b46}
 
 /* Native frames and this chrome use the same footerHeight from native state. */
-body[data-web-app=true] .browser-bar{display:grid;grid-template-columns:36px 36px minmax(0,1fr) 42px;grid-template-rows:52px;column-gap:4px;align-items:center;padding:0 12px}
+body[data-web-app=true] .browser-bar{display:grid;grid-template-columns:36px 36px [address] minmax(0,1fr) [home] 42px;grid-template-rows:52px;column-gap:4px;align-items:center;padding:0 12px}
+body[data-web-app=true] .browser-bar:has(#go-forward:not([hidden])){grid-template-columns:36px 36px 36px [address] minmax(0,1fr) [home] 42px}
 body[data-web-app=true] .device-row,body[data-web-app=true] .home-indicator,body[data-web-app=true] #pin-site,body[data-web-app=true] .search-symbol{display:none}
 body[data-web-app=true] .browser-nav{display:contents}
 body[data-web-app=true] .browser-nav>button{display:none;grid-row:1}
-body[data-web-app=true] #go-back,body[data-web-app=true] #go-forward,body[data-web-app=true] #refresh,body[data-web-app=true] #go-home{display:grid}
+body[data-web-app=true] :is(#go-back,#go-start,#go-forward,#refresh,#go-home){display:grid}
 body[data-web-app=true] #go-back{grid-column:1;width:36px;height:36px}
-body[data-web-app=true] #go-forward{grid-column:2;width:36px;height:36px}
-body[data-web-app=true] .address-form{grid-column:3;grid-row:1;width:100%;height:44px;min-width:0;margin:0;padding:0}
+body[data-web-app=true] #go-start{grid-column:2;width:36px;height:36px}
+body[data-web-app=true] #go-forward{grid-column:3;width:36px;height:36px}
+body[data-web-app=true] .address-form{grid-column:address;grid-row:1;width:100%;height:44px;min-width:0;margin:0;padding:0}
 body[data-web-app=true] .address-entry{height:44px;width:100%;padding:0 6px 0 12px;border-radius:22px;gap:3px}
 body[data-web-app=true] .address-form input{font-size:calc(14px * var(--text-scale,1))}
 body[data-web-app=true] .address-go{visibility:hidden;flex-shrink:0}
 body[data-web-app=true] .address-form:focus-within .address-go{visibility:visible}
-body[data-web-app=true] #refresh{grid-column:3;justify-self:end;z-index:1;margin-right:5px;width:29px;height:36px}
+body[data-web-app=true] #refresh{grid-column:address;justify-self:end;z-index:1;margin-right:5px;width:29px;height:36px}
 body[data-web-app=true]:has(.address-form:focus-within) #refresh{display:none}
-body[data-web-app=true] #go-home{grid-column:4;justify-self:end}
+body[data-web-app=true] #go-home{grid-column:home;justify-self:end}
 
 #address,#incognito-address{touch-action:manipulation;user-select:text;-webkit-user-select:text}
 .address-clear,#incognito-form .address-clear{display:none;place-items:center;flex:0 0 32px;width:32px;height:36px;padding:0;background:transparent;color:inherit;font-size:23px;line-height:1}

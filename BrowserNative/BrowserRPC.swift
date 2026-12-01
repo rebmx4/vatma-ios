@@ -21,7 +21,7 @@ extension BrowserController: WKScriptMessageHandlerWithReply {
 
     private func dispatch(_ action: String, body: [String: Any], reply: @escaping (Any?, String?) -> Void) throws {
         if ["home", "panel", "tabs/new", "tabs/select", "tabs/close", "tabs/close-many", "tabs/duplicate", "private-device"].contains(action),
-           mode == "browse", panel == nil {
+           mode == "browse", panel == nil, body["panel"] as? String != "tab-history" {
             let scope = model.active.isPrivateDesktop
             captureCurrentPreview { [weak self] in
                 guard let self else { reply(nil, "Browser closed."); return }
@@ -159,15 +159,17 @@ extension BrowserController: WKScriptMessageHandlerWithReply {
         case "preferences": try preferences(body)
         case "back": currentRenderer?.goBack()
         case "forward": currentRenderer?.goForward()
-        case "share-page", "share-shortcut":
-            let address: URL?
-            if action == "share-shortcut" {
-                address = try AddressResolver.validated(try string("url", body))
-            } else {
-                address = mode == "browse" ? currentRenderer?.url : nil
-            }
-            guard presentedViewController == nil, let url = address,
-                  ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
+        case "tabs/start": try goToTabStart()
+        case "tabs/navigation-history":
+            reply(try tabNavigationHistory(tabID: string("tabId", body)), nil)
+            return
+        case "tabs/navigation-history/open":
+            guard let offset = body["offset"] as? Int else { throw BrowserFailure.invalid("Invalid history entry.") }
+            try goToTabHistoryItem(tabID: string("tabId", body), currentURL: string("currentURL", body),
+                                  offset: offset, url: string("url", body))
+        case "share-shortcut":
+            let url = try AddressResolver.validated(try string("url", body))
+            guard presentedViewController == nil else {
                 throw BrowserFailure.invalid("Не удалось поделиться ссылкой")
             }
             let activity = UIActivityViewController(activityItems: [url], applicationActivities: nil)

@@ -51,8 +51,24 @@ body[data-theme] .site-add-badge { background:#e6e6eb; color:#28282e; opacity:1 
 body[data-theme=light] .site-add-badge { background:#3d4048; color:#fff }
 body[data-theme] .pin-site[data-saved=true] .site-add-badge { background:#087f65; color:#fff }
 .browser-nav { grid-template-columns:repeat(6,minmax(0,1fr)) }
-.browser-nav #share-page { grid-column:2 }
-body[data-web-app=true] #share-page { display:grid; width:36px; height:36px }
+.browser-nav #go-start { grid-column:2 }
+body[data-theme] .browser-nav #go-back:disabled { opacity:.42 }
+body:not([data-web-app=true])[data-mode=browse] .browser-nav:has(#go-forward:not([hidden])) {
+  grid-template-columns:repeat(7,minmax(0,1fr));
+  .nav-button { width:min(43px,100%); padding:0 }
+  #go-forward { grid-column:3 }
+  :is(#refresh,#lock-private) { grid-column:4 }
+  #go-home { grid-column:5 }
+  #tabs-button { grid-column:6 }
+  #new-tab-button { grid-column:7 }
+}
+#go-start { touch-action:none; -webkit-touch-callout:none; user-select:none }
+.tab-history-entry > span { min-width:0 }
+.tab-history-entry :is(strong,small) { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+.tab-history-entry small { margin-top:3px; color:var(--appearance-muted) }
+.tab-history-entry svg { flex-shrink:0 }
+body[data-theme] .tab-history-entry[aria-current=page] { background:var(--chrome-active) }
+body[data-theme] .tab-history-entry[aria-current=page] svg { color:var(--chrome-accent) }
 .browser-nav [hidden],body[data-web-app=true] .browser-nav [hidden] { display:none!important }
 body:not([data-surface=home]) .browser-nav #settings,
 body[data-web-app=true] .toolbar-message-badge { display:none }
