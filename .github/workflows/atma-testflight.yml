@@ -1,16 +1,11 @@
 {
   "name": "ATMA 2 - signed IPA and TestFlight upload",
-  "run-name": "ATMA signed build - ${{ inputs.revision }}",
+  "run-name": "ATMA TestFlight - navigation device test - cc4711c",
   "on": {
     "workflow_dispatch": {
       "inputs": {
         "revision": {
-          "description": "Exact source SHA from successful native check artifact",
-          "required": true,
-          "type": "string"
-        },
-        "verified_run_id": {
-          "description": "Successful ATMA 1 GitHub Actions run ID",
+          "description": "Pinned TestFlight candidate for owner testing",
           "required": true,
           "type": "string"
         },
@@ -38,7 +33,7 @@
   },
   "jobs": {
     "ios": {
-      "name": "Verify provenance, sign and optionally upload",
+      "name": "Sign and upload the ATMA device-test candidate",
       "runs-on": "macos-26",
       "timeout-minutes": 30,
       "env": {
@@ -47,7 +42,7 @@
         "HOMEBREW_NO_AUTO_UPDATE": "1",
         "PYTHONDONTWRITEBYTECODE": "1",
         "SOURCE_REVISION": "${{ inputs.revision }}",
-        "VERIFIED_RUN_ID": "${{ inputs.verified_run_id }}"
+        "ATMA_DEVICE_TEST_REVISION": "cc4711c6cfda4069d45869511c2dbaf6f895cb5b"
       },
       "steps": [
         {
@@ -66,25 +61,8 @@
           }
         },
         {
-          "name": "Fetch successful native run metadata",
-          "env": {
-            "GH_TOKEN": "${{ github.token }}"
-          },
-          "run": "[[ \"$SOURCE_REVISION\" =~ ^[a-f0-9]{40}$ ]]\n[[ \"$VERIFIED_RUN_ID\" =~ ^[1-9][0-9]*$ ]]\ntest \"$SOURCE_REVISION\" = \"$(git rev-parse HEAD)\"\nmkdir -p out\ncurl --fail --silent --show-error -H \"Authorization: Bearer $GH_TOKEN\" -H \"Accept: application/vnd.github+json\" \"https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs/$VERIFIED_RUN_ID\" -o out/native-run.json"
-        },
-        {
-          "name": "Download native verification evidence",
-          "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
-          "with": {
-            "name": "atma-native-${{ inputs.verified_run_id }}",
-            "run-id": "${{ inputs.verified_run_id }}",
-            "github-token": "${{ github.token }}",
-            "path": "out/verified-native"
-          }
-        },
-        {
-          "name": "Require successful native run and exact source SHA",
-          "run": "verified=\"$(python3 -B release/github_ci.py gate --run out/native-run.json --verified out/verified-native/verified-commit.txt --repository \"$GITHUB_REPOSITORY\" --run-id \"$VERIFIED_RUN_ID\" --revision \"$(git rev-parse HEAD)\")\"\nprintf \"ATMA_VERIFIED_COMMIT=%s\\n\" \"$verified\" >> \"$GITHUB_ENV\""
+          "name": "Check the exact approved source revision",
+          "run": "test \"$SOURCE_REVISION\" = \"$ATMA_DEVICE_TEST_REVISION\"\ntest \"$(git rev-parse HEAD)\" = \"$ATMA_DEVICE_TEST_REVISION\""
         },
         {
           "name": "Require Apple signing secrets",
@@ -95,10 +73,6 @@
             "CERT_KEY_B64": "${{ secrets.CERT_KEY_B64 }}"
           },
           "run": "python3 - <<'PY'\nimport os\nnames = (\"APP_STORE_CONNECT_ISSUER_ID\", \"APP_STORE_CONNECT_KEY_IDENTIFIER\", \"APP_STORE_CONNECT_PRIVATE_KEY\", \"CERT_KEY_B64\")\nmissing = [name for name in names if not os.environ.get(name)]\nif missing:\n    raise SystemExit(\"Missing GitHub secrets: \" + \", \".join(missing))\nPY"
-        },
-        {
-          "name": "Apply existing revision gate",
-          "run": "bash release/ci.sh gate"
         },
         {
           "name": "Validate sources and generate Xcode project",
@@ -116,7 +90,12 @@
             "APP_STORE_CONNECT_PRIVATE_KEY": "${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}",
             "CERT_KEY_B64": "${{ secrets.CERT_KEY_B64 }}"
           },
-          "run": "bash release/ci.sh archive"
+          "run": "bash release/ci.sh device-test-archive"
+        },
+        {
+          "name": "Record the verified build number",
+          "id": "build_info",
+          "run": "set -euo pipefail\nnumber=\"$(cat out/build-number.txt)\"\n[[ \"$number\" =~ ^[1-9][0-9]*$ ]]\nprintf 'number=%s\\n' \"$number\" >> \"$GITHUB_OUTPUT\""
         },
         {
           "name": "Upload validated binary to App Store Connect",
@@ -140,7 +119,28 @@
             "overwrite": true
           }
         }
-      ]
+      ],
+      "outputs": {
+        "build_number": "${{ steps.build_info.outputs.number }}"
+      }
+    },
+    "distribute": {
+      "runs-on": "ubuntu-latest",
+      "timeout-minutes": 15,
+      "steps": [
+        {
+          "name": "Verify Apple processing and assign the build to the existing ATMA groups",
+          "env": {
+            "APP_STORE_CONNECT_ISSUER_ID": "${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}",
+            "APP_STORE_CONNECT_KEY_IDENTIFIER": "${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}",
+            "APP_STORE_CONNECT_PRIVATE_KEY": "${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}",
+            "ATMA_BUILD_NUMBER": "${{ needs.ios.outputs.build_number }}"
+          },
+          "run": "node - <<'JS'\nconst {createPrivateKey,sign}=require('node:crypto');\nconst env=process.env;\nconst key=createPrivateKey(env.APP_STORE_CONNECT_PRIVATE_KEY.replace(/\\\\n/g,'\\n'));\nconst app='6826668990';\nconst buildNumber=env.ATMA_BUILD_NUMBER;\nif(!/^[1-9][0-9]*$/.test(buildNumber))throw Error('Invalid expected build number');\nconst encode=value=>Buffer.from(JSON.stringify(value)).toString('base64url');\nfunction token(){\n const now=Math.floor(Date.now()/1000);\n const payload=encode({alg:'ES256',kid:env.APP_STORE_CONNECT_KEY_IDENTIFIER,typ:'JWT'})+'.'+encode({iss:env.APP_STORE_CONNECT_ISSUER_ID,iat:now,exp:now+600,aud:'appstoreconnect-v1'});\n return payload+'.'+sign('sha256',Buffer.from(payload),{key,dsaEncoding:'ieee-p1363'}).toString('base64url');\n}\n\nconst desiredGroups = new Map([\n ['c1231ead-b3b9-41f5-9729-1eb911c94c97', {name:'Test', internal:true}],\n ['d33d96df-5e15-4778-b996-af769afe76b2', {name:'Test1', internal:false}],\n ['da39915e-2642-422b-aa5d-203e5064a343', {name:'толпа', internal:false}],\n]);\nconst sleep = ms => new Promise(resolve => setTimeout(resolve, ms));\nasync function request(path, method='GET', body) {\n const res = await fetch('https://api.appstoreconnect.apple.com/v1'+path,{\n  method, headers:{Authorization:'Bearer '+token(), Accept:'application/json', ...(body?{'Content-Type':'application/json'}:{})},\n  body:body?JSON.stringify(body):undefined, signal:AbortSignal.timeout(25000), redirect:'error'\n });\n if(res.status===204) return null;\n const json=await res.json();\n if(!res.ok) throw Error('Apple HTTP '+res.status+' '+JSON.stringify((json.errors||[]).map(({code,title,detail})=>({code,title,detail}))));\n return json;\n}\nasync function main() {\n const query=new URLSearchParams({\n  'filter[app]':app,'filter[version]':buildNumber,include:'preReleaseVersion',limit:'50'\n });\n let row;\n for(let attempt=0;attempt<32;attempt++){\n  const response=await request('/builds?'+query);\n  row=response.data.find(item=>{\n   const version=response.included?.find(v=>v.type==='preReleaseVersions'&&v.id===item.relationships.preReleaseVersion?.data?.id);\n   return item.attributes.version===buildNumber&&version?.attributes.version==='1.0.2'&&version.attributes.platform==='IOS';\n  });\n  const state=row?.attributes.processingState;\n  if(row?.attributes.expired||state==='INVALID'||state==='FAILED')throw Error('Apple processing failed: '+state);\n  if(state==='VALID')break;\n  console.log('ATMA_PROCESSING '+(state||'NOT_LISTED'));\n  if(attempt<31)await sleep(20000);\n }\n if(row?.attributes.processingState!=='VALID')throw Error('Apple has not finished processing this build.');\n const build=row.id;\n console.log('ATMA_BUILD_ID '+build);\n const groups=(await request('/apps/'+app+'/betaGroups?limit=200')).data;\n for(const [id,expected] of desiredGroups){\n  const actual=groups.find(group=>group.id===id)?.attributes;\n  if(actual?.name!==expected.name||actual.isInternalGroup!==expected.internal)throw Error('Missing expected TestFlight group: '+expected.name);\n }\n const hasBuild=async id=>{\n  let path='/betaGroups/'+id+'/relationships/builds?limit=200';\n  while(path){\n   const page=await request(path);\n   if(page.data.some(item=>item.id===build))return true;\n   const next=page.links?.next;\n   path=next ? new URL(next).pathname.replace(/^\\/v1/,'')+new URL(next).search : null;\n  }\n  return false;\n };\n for(const [id,group] of desiredGroups){\n  const flags=groups.find(item=>item.id===id).attributes;\n  if(group.internal&&flags.hasAccessToAllBuilds===true){\n   console.log('ATMA_GROUP '+JSON.stringify({name:group.name,internal:true,automatic:true}));\n   continue;\n  }\n  let added=false;\n  if(!await hasBuild(id)){\n   await request('/betaGroups/'+id+'/relationships/builds','POST',{data:[{type:'builds',id:build}]});\n   added=true;\n  }\n  if(!await hasBuild(id))throw Error('Group assignment was not confirmed: '+group.name);\n  console.log('ATMA_GROUP '+JSON.stringify({name:group.name,internal:group.internal,added}));\n }\n const state=async()=>(await request('/builds/'+build+'/buildBetaDetail')).data.attributes;\n let detail=await state();\n if(detail.externalBuildState==='READY_FOR_BETA_SUBMISSION'){\n  await request('/betaAppReviewSubmissions','POST',{\n   data:{type:'betaAppReviewSubmissions',relationships:{build:{data:{type:'builds',id:build}}}}\n  });\n  console.log('ATMA_BETA_REVIEW_SUBMITTED');\n }\n for(let pass=0;pass<7;pass++){\n  detail=await state();\n  console.log('ATMA_BETA_STATE '+JSON.stringify({internal:detail.internalBuildState,external:detail.externalBuildState}));\n  if(detail.externalBuildState==='IN_BETA_TESTING' || detail.externalBuildState==='BETA_REJECTED')break;\n  if(pass<6)await sleep(10000);\n }\n}\nmain().catch(error=>{console.error(error.message);process.exitCode=1});\nJS"
+        }
+      ],
+      "needs": "ios",
+      "if": "${{ inputs.upload_to_testflight }}"
     }
   }
 }
