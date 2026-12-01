@@ -1,5 +1,6 @@
 import Accelerate
 import AVFoundation
+import BackgroundTasks
 import CoreLocation
 import os
 import SwiftUI
@@ -9,6 +10,12 @@ import VisionKit
 @MainActor
 final class GagarkaLeoJournal: ObservableObject {
     static let shared = GagarkaLeoJournal()
+    nonisolated static let uploadTaskIdentifier = "ru.atma.gaga.leo.upload"
+    private static let dailyEnabledKey = "leo.dailyUpload.enabled"
+    private static let dailyMinuteKey = "leo.dailyUpload.minute"
+    private static let dailyConfiguredKey = "leo.dailyUpload.configuredAt"
+    private static let dailyAttemptKey = "leo.dailyUpload.lastAttempt"
+    private static let uploadSuccessKey = "leo.upload.lastSuccess"
     @Published private(set) var status = "Дневник выключен"
     @Published private(set) var running = false
     @Published private(set) var busy = false
@@ -21,6 +28,10 @@ final class GagarkaLeoJournal: ObservableObject {
     @Published private(set) var speechPhase: String?
     @Published private(set) var microphoneLevel: Int?
     @Published private(set) var deliveryStatus: String?
+    @Published private(set) var uploading = false
+    @Published private(set) var dailyUploadEnabled = UserDefaults.standard.bool(forKey: GagarkaLeoJournal.dailyEnabledKey)
+    @Published private(set) var dailyUploadMinute = UserDefaults.standard.object(forKey: GagarkaLeoJournal.dailyMinuteKey) as? Int ?? 21 * 60
+    @Published private(set) var lastUpload = UserDefaults.standard.object(forKey: GagarkaLeoJournal.uploadSuccessKey) as? Date
 
     private let processor = GagarkaLeoVoiceProcessing()
     private let delivery = GagarkaLeoNotesDelivery.shared
@@ -31,7 +42,9 @@ final class GagarkaLeoJournal: ObservableObject {
     private var consumer: Task<Void, Never>?
     private var meter: Task<Void, Never>?
     private var watcher: Task<Void, Never>?
-    private var sender: Task<Void, Never>?
+    private var dailyTimer: Task<Void, Never>?
+    private var scheduledRefresh: Date?
+    private var foreground = false
     private var preparation: Task<Void, Never>?
     private var preferredUID: String?
     private var attempt = UUID()
@@ -43,10 +56,11 @@ final class GagarkaLeoJournal: ObservableObject {
 
     func refresh() async {
         pending = await delivery.pendingCount()
+        updateDailyUpload()
     }
 
     func pair(_ pairing: String) async -> Bool {
-        guard !running, !busy, !pairingInProgress else { return false }
+        guard !running, !busy, !pairingInProgress, !uploading else { return false }
         guard let receiver = GagarkaLeoReceiver(pairing: pairing) else {
             pairingStatus = "Код неполный или содержит лишние символы. Отсканируй QR с ПК или вставь код целиком."
             return false
@@ -58,7 +72,7 @@ final class GagarkaLeoJournal: ObservableObject {
             try await delivery.configure(receiver)
             paired = true
             pairingStatus = "Приёмник Obsidian подключён"
-            await sendPending()
+            await refresh()
             return true
         } catch GagarkaLeoDeliveryError.rejected {
             pairingStatus = "Приёмник ответил, но отклонил подключение. Используй актуальный QR с ПК."
@@ -78,10 +92,6 @@ final class GagarkaLeoJournal: ObservableObject {
 
     func start() {
         guard !running, !busy, !pairingInProgress else { return }
-        guard paired else {
-            status = "Сначала подключи приёмник Obsidian"
-            return
-        }
         busy = true
         speechStatus = nil
         deliveryStatus = nil
@@ -130,7 +140,7 @@ final class GagarkaLeoJournal: ObservableObject {
                 try await delivery.finishDraft()
                 status = "Дневник выключен"
                 busy = false
-                await sendPending()
+                await refresh()
                 return
             } catch {
                 status = "Дневник выключен · проверь место на iPhone"
@@ -158,7 +168,6 @@ final class GagarkaLeoJournal: ObservableObject {
                         nextReconnect = Date().addingTimeInterval(8)
                     }
                 }
-                scheduleDelivery()
                 try? await Task.sleep(for: .seconds(2))
             }
         }
@@ -285,10 +294,8 @@ final class GagarkaLeoJournal: ObservableObject {
             return
         }
         try await delivery.enqueue(text: text, at: time, timeZone: timeZone, location: fix)
-        pending = await delivery.pendingCount()
         speechStatus = "Текст распознан"
-        deliveryStatus = "Текст в очереди"
-        scheduleDelivery()
+        await refresh()
     }
 
     private func detach() {
@@ -310,22 +317,102 @@ final class GagarkaLeoJournal: ObservableObject {
         try? audio.setActive(false, options: .notifyOthersOnDeactivation)
     }
 
-    private var nextSend = Date.distantPast
+    func setForeground(_ value: Bool) async {
+        foreground = value
+        await refresh()
+    }
 
-    private func scheduleDelivery() {
-        guard sender == nil, Date() >= nextSend else { return }
-        sender = Task {
-            await sendPending()
-            nextSend = Date().addingTimeInterval(12)
-            sender = nil
+    func setDailyUploadEnabled(_ enabled: Bool) {
+        dailyUploadEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: Self.dailyEnabledKey)
+        UserDefaults.standard.set(Date(), forKey: Self.dailyConfiguredKey)
+        updateDailyUpload()
+    }
+
+    var dailyUploadTime: Date {
+        get {
+            Calendar.current.date(bySettingHour: dailyUploadMinute / 60, minute: dailyUploadMinute % 60,
+                                  second: 0, of: .now) ?? .now
+        }
+        set {
+            let time = Calendar.current.dateComponents([.hour, .minute], from: newValue)
+            dailyUploadMinute = (time.hour ?? 21) * 60 + (time.minute ?? 0)
+            UserDefaults.standard.set(dailyUploadMinute, forKey: Self.dailyMinuteKey)
+            UserDefaults.standard.set(Date(), forKey: Self.dailyConfiguredKey)
+            updateDailyUpload()
         }
     }
 
-    func sendPending() async {
-        let hadNotes = pending > 0
-        let success = await delivery.flush()
+    private func nextDailyUpload(at now: Date) -> Date? {
+        guard dailyUploadEnabled, paired, pending > 0 else { return nil }
+        let defaults = UserDefaults.standard
+        return GagarkaLeoUploadSchedule(minuteOfDay: dailyUploadMinute).nextAttempt(
+            after: now, since: defaults.object(forKey: Self.dailyConfiguredKey) as? Date ?? now,
+            lastAttempt: defaults.object(forKey: Self.dailyAttemptKey) as? Date
+        )
+    }
+
+    private func updateDailyUpload() {
+        let now = Date()
+        let next = nextDailyUpload(at: now)
+        if next != scheduledRefresh {
+            BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.uploadTaskIdentifier)
+            scheduledRefresh = next
+            if let next {
+                let request = BGAppRefreshTaskRequest(identifier: Self.uploadTaskIdentifier)
+                request.earliestBeginDate = max(next, now)
+                do {
+                    try BGTaskScheduler.shared.submit(request)
+                } catch {
+                    Logger(subsystem: "ru.atma.gaga", category: "LeoUpload")
+                        .warning("Daily background refresh unavailable: \(error.localizedDescription, privacy: .public)")
+                }
+            }
+        }
+
+        dailyTimer?.cancel()
+        dailyTimer = nil
+        guard let next, (foreground || running), !uploading, !pairingInProgress else { return }
+        dailyTimer = Task {
+            try? await Task.sleep(for: .seconds(max(0, next.timeIntervalSinceNow)))
+            guard !Task.isCancelled else { return }
+            // Clear the task handle before sending so rescheduling cannot cancel the upload.
+            dailyTimer = nil
+            await uploadIfDue()
+        }
+    }
+
+    func handleBackgroundUpload() async {
+        scheduledRefresh = nil
         pending = await delivery.pendingCount()
-        if hadNotes, success, pending == 0 { deliveryStatus = "Приёмник Obsidian сохранил текст" }
+        await uploadIfDue()
+        updateDailyUpload()
+    }
+
+    private func uploadIfDue() async {
+        let now = Date()
+        guard !Task.isCancelled, !uploading, !pairingInProgress,
+              let next = nextDailyUpload(at: now), next <= now else { return }
+        UserDefaults.standard.set(now, forKey: Self.dailyAttemptKey)
+        await sendPending()
+    }
+
+    func sendPending() async {
+        guard paired, !uploading, !pairingInProgress, pending > 0 else { return }
+        uploading = true
+        deliveryStatus = "Выгружаю записи…"
+        let result = await delivery.flush()
+        pending = await delivery.pendingCount()
+        if result.sent > 0 {
+            let time = Date()
+            lastUpload = time
+            UserDefaults.standard.set(time, forKey: Self.uploadSuccessKey)
+        }
+        deliveryStatus = result.failed
+            ? "Выгрузка не завершена. Проверь Tailscale и доступность ПК."
+            : "Приёмник Obsidian принял записей: \(result.sent)"
+        uploading = false
+        updateDailyUpload()
     }
 }
 
@@ -392,7 +479,7 @@ struct GagarkaLeoJournalView: View {
     @FocusState private var editingPairingCode: Bool
 
     private var pairingDisabled: Bool {
-        journal.running || journal.busy || journal.pairingInProgress
+        journal.running || journal.busy || journal.pairingInProgress || journal.uploading
     }
 
     var body: some View {
@@ -424,22 +511,34 @@ struct GagarkaLeoJournalView: View {
                             .disabled(journal.status == "Завершаю запись")
                     } else {
                         Button("Включить дневник") { journal.start() }
-                            .disabled(!journal.paired || journal.pairingInProgress)
+                            .disabled(journal.pairingInProgress)
                     }
                 } footer: {
                     Text("Дневник распознаёт все голоса через микрофон очков. В Obsidian отправляются текст, время и доступное местоположение iPhone.")
                 }
-                Section("Obsidian") {
+                Section {
                     if let message = journal.pairingStatus {
                         Text(message)
                     } else {
                         Text(journal.paired ? "Приёмник подключён" : "Нужен код приёмника с ПК")
                     }
                     pairingControls
-                    Button("Отправить ожидающие") {
+                    Button("Выгрузить сейчас") {
                         Task { await journal.sendPending() }
                     }
-                    .disabled(!journal.paired || journal.pending == 0)
+                    .disabled(!journal.paired || journal.pending == 0 || journal.uploading || journal.pairingInProgress)
+                    Toggle("Ежедневная выгрузка", isOn: Binding(get: { journal.dailyUploadEnabled },
+                                                               set: journal.setDailyUploadEnabled))
+                    if journal.dailyUploadEnabled {
+                        DatePicker("Время выгрузки", selection: $journal.dailyUploadTime, displayedComponents: .hourAndMinute)
+                    }
+                    if let time = journal.lastUpload {
+                        LabeledContent("Последняя успешная выгрузка", value: time.formatted(date: .abbreviated, time: .shortened))
+                    }
+                } header: {
+                    Text("Obsidian")
+                } footer: {
+                    Text("Для выгрузки нужны Tailscale и доступный ПК. iOS может запустить фоновую отправку позже выбранного времени.")
                 }
             }
             .navigationTitle("Дневник Ле")

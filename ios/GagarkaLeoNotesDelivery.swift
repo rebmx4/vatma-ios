@@ -144,6 +144,11 @@ actor GagarkaLeoNotesDelivery {
     static let shared = GagarkaLeoNotesDelivery()
     private static let noteDuration: TimeInterval = 20
 
+    struct UploadResult: Sendable {
+        var sent = 0
+        var failed = false
+    }
+
     private struct Note: Codable {
         let id: UUID
         let createdAt: Date
@@ -252,29 +257,30 @@ actor GagarkaLeoNotesDelivery {
                                                    options: .skipsHiddenFiles).filter { $0.pathExtension == "json" }
     }
 
-    @discardableResult
-    func flush() async -> Bool {
-        guard let receiver, let http, !uploading else { return false }
+    func flush() async -> UploadResult {
+        guard let receiver, let http, !uploading else { return UploadResult(failed: true) }
         uploading = true
         defer { uploading = false }
+        var result = UploadResult()
         do {
-            if let note = try draft(), Date().timeIntervalSince(note.createdAt) >= Self.noteDuration {
-                try finishDraft()
-            }
+            try finishDraft()
             for file in try pendingFiles() {
+                try Task.checkCancellation()
                 var request = try receiver.request()
                 request.httpMethod = "POST"
                 request.httpBody = try Data(contentsOf: file)
                 request.setValue("application/json", forHTTPHeaderField: "Content-Type")
                 let (_, response) = try await http.data(for: request)
                 guard let status = (response as? HTTPURLResponse)?.statusCode, status == 200 || status == 201 else {
-                    return false
+                    result.failed = true
+                    return result
                 }
                 try FileManager.default.removeItem(at: file)
+                result.sent += 1
             }
-            return true
         } catch {
-            return false
+            result.failed = true
         }
+        return result
     }
 }

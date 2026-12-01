@@ -5,7 +5,7 @@
       "branches": [
         "test/gaga-standalone-20261129",
         "test/gaga-ios-web-verify",
-        "test/gaga-leo-journal-verify"
+        "test/gaga-leo-journal-verify*"
       ]
     }
   },
@@ -42,7 +42,7 @@
         },
         {
           "name": "Compile the Ray-Ban Meta development app for Simulator",
-          "if": "github.ref == 'refs/heads/test/gaga-ios-web-verify' || github.ref == 'refs/heads/test/gaga-leo-journal-verify'",
+          "if": "github.ref == 'refs/heads/test/gaga-ios-web-verify' || startsWith(github.ref, 'refs/heads/test/gaga-leo-journal-verify')",
           "timeout-minutes": 12,
           "run": "set -euo pipefail\napp=\"$RUNNER_TEMP/GagaMeta\"\npython3 -B prepare.py \"$app\" --leo-journal\nplutil -lint \"$app/BFA7Bridge/Info.plist\" \"$app/BFA7Bridge/BFA7Bridge.entitlements\"\nxcodebuild -quiet build -project \"$app/BFA7Bridge.xcodeproj\" -scheme BFA7Bridge -configuration Debug -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO"
         },
@@ -53,6 +53,10 @@
         {
           "name": "Test the Ray-Ban camera startup transitions",
           "run": "set -euo pipefail\nswiftc -swift-version 5 ios/GagarkaMetaCameraStartup.swift meta_camera_startup_test.swift -o \"$RUNNER_TEMP/meta-camera-startup-test\"\n\"$RUNNER_TEMP/meta-camera-startup-test\""
+        },
+        {
+          "name": "Test Leo daily upload scheduling",
+          "run": "set -euo pipefail\nswiftc -swift-version 5 ios/GagarkaLeoUploadSchedule.swift leo_upload_schedule_test.swift -o \"$RUNNER_TEMP/leo-upload-schedule-test\"\n\"$RUNNER_TEMP/leo-upload-schedule-test\""
         },
         {
           "name": "Test automatic TestFlight group assignment",

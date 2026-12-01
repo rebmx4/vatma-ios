@@ -23,7 +23,9 @@ GAGARKA_DASHBOARD = "GagarkaDashboard.html"
 META_CAMERA_SOURCES = ("GagarkaMetaCamera.swift", "GagarkaMetaCameraStartup.swift")
 META_PACKAGE_URL = "https://github.com/meta/meta-wearables-dat-ios"
 META_PACKAGE_VERSION = "1.0.1"  # Ray-Ban Meta firmware V128 is supported.
-LEO_JOURNAL_SOURCES = ("GagarkaLeoJournal.swift", "GagarkaLeoNotesDelivery.swift", "GagarkaLeoVoiceProcessing.swift")
+LEO_UPLOAD_TASK = f"{BUNDLE_ID}.leo.upload"
+LEO_JOURNAL_SOURCES = ("GagarkaLeoJournal.swift", "GagarkaLeoNotesDelivery.swift",
+                       "GagarkaLeoVoiceProcessing.swift", "GagarkaLeoUploadSchedule.swift")
 
 
 def verified_bytes(path, url, expected_hash):
@@ -174,6 +176,30 @@ def configure_meta_app(plist, resources):
     app_file.write_text(app, encoding="utf-8", newline="\n")
 
 
+def configure_leo_background_upload(resources):
+    app_path = resources / "BFA7BridgeApp.swift"
+    app = app_path.read_text(encoding="utf-8")
+    app = replace(app, "struct BFA7BridgeApp: App {", r"""struct BFA7BridgeApp: App {
+    @Environment(\.scenePhase) private var scenePhase""")
+    app = replace(app, "            ContentView()\n", """            ContentView()
+                .onChange(of: scenePhase, initial: true) { _, phase in
+                    if #available(iOS 26.0, *) {
+                        Task { await GagarkaLeoJournal.shared.setForeground(phase == .active) }
+                    }
+                }
+""")
+    app = replace(app, "        }\n    }\n}\n", f"""        }}
+        .backgroundTask(.appRefresh("{LEO_UPLOAD_TASK}")) {{
+            if #available(iOS 26.0, *) {{
+                await GagarkaLeoJournal.shared.handleBackgroundUpload()
+            }}
+        }}
+    }}
+}}
+""")
+    app_path.write_text(app, encoding="utf-8", newline="\n")
+
+
 def prepare(source_bytes, icon, output, *, meta_dat=False, leo_journal=False):
     import io
 
@@ -249,7 +275,9 @@ def prepare(source_bytes, icon, output, *, meta_dat=False, leo_journal=False):
     if meta_dat:
         configure_meta_app(plist, resources)
     if leo_journal:
-        plist["UIBackgroundModes"] = list(dict.fromkeys(plist.get("UIBackgroundModes", []) + ["audio", "location"]))
+        plist["UIBackgroundModes"] = list(dict.fromkeys(plist.get("UIBackgroundModes", []) + ["audio", "location", "fetch"]))
+        plist["BGTaskSchedulerPermittedIdentifiers"] = [LEO_UPLOAD_TASK]
+        configure_leo_background_upload(resources)
         plist["NSMicrophoneUsageDescription"] = "Дневник Ле расшифровывает речь через Bluetooth-микрофон Ray-Ban."
         plist["NSLocationWhenInUseUsageDescription"] = "Дневник Ле добавляет место записи к заметке в Obsidian, пока дневник включён."
         plist["NSLocalNetworkUsageDescription"] = "Гага подключается к очкам для видео и к твоему ПК для отправки текста заметок."
