@@ -27,6 +27,12 @@ final class GagarkaLeoJournal: ObservableObject {
     @Published private(set) var speechStatus: String?
     @Published private(set) var speechPhase: String?
     @Published private(set) var microphoneLevel: Int?
+    @Published private(set) var inputRate: Int?
+    @Published private(set) var rmsLevel: Int?
+    @Published private(set) var spectrumBands: [GagarkaLeoSpectrum.Band] = []
+    @Published private(set) var latestTranscript: String?
+    @Published private(set) var speechSeconds: Double = 0
+    @Published private(set) var quietSeconds: Double = 0
     @Published private(set) var deliveryStatus: String?
     @Published private(set) var uploading = false
     @Published private(set) var dailyUploadEnabled = UserDefaults.standard.bool(forKey: GagarkaLeoJournal.dailyEnabledKey)
@@ -48,6 +54,9 @@ final class GagarkaLeoJournal: ObservableObject {
     private var preparation: Task<Void, Never>?
     private var preferredUID: String?
     private var attempt = UUID()
+    private lazy var spectrum = GagarkaLeoSpectrum()
+    private var conversation = UUID()
+    private var lastSpeechEnd: Date?
 
     private struct AudioPacket: Sendable {
         let samples: [Float]
@@ -93,6 +102,8 @@ final class GagarkaLeoJournal: ObservableObject {
     func start() {
         guard !running, !busy, !pairingInProgress else { return }
         busy = true
+        lastSpeechEnd = nil
+        readStatistics(on: .now)
         speechStatus = nil
         deliveryStatus = nil
         status = "Готовлю распознавание на iPhone"
@@ -221,6 +232,7 @@ final class GagarkaLeoJournal: ObservableObject {
         try recorder.start()
         inputName = nil
         let rate = format.sampleRate
+        inputRate = Int(rate)
         meter = Task {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(250))
@@ -240,6 +252,7 @@ final class GagarkaLeoJournal: ObservableObject {
             var first = Date()
             var timeZone = TimeZone.current
             var fix: GagarkaLeoLocationFix?
+            var nextSpectrum = ContinuousClock.now
             defer {
                 if !Task.isCancelled, engine === recorder { detach() }
             }
@@ -258,6 +271,12 @@ final class GagarkaLeoJournal: ObservableObject {
                     if running {
                         inputName = chosen.portName
                         status = "Слушаю через Ray-Ban"
+                    }
+                    let instant = ContinuousClock.now
+                    if foreground, instant >= nextSpectrum, !packet.samples.isEmpty {
+                        nextSpectrum = instant.advanced(by: .milliseconds(250))
+                        spectrumBands = spectrum?.bands(packet.samples, sampleRate: rate) ?? []
+                        rmsLevel = Int(decibels(vDSP.rootMeanSquare(packet.samples)).rounded())
                     }
                     samples.append(contentsOf: packet.samples)
                     guard samples.count >= window else { continue }
@@ -285,6 +304,26 @@ final class GagarkaLeoJournal: ObservableObject {
 
     private func recognize(_ samples: [Float], rate: Double, at time: Date,
                            timeZone: TimeZone, location fix: GagarkaLeoLocationFix?) async throws {
+        let interval = max(1, Int(rate * 0.02))
+        var voicedFrames = 0
+        var start = 0
+        samples.withUnsafeBufferPointer { buffer in
+            guard let base = buffer.baseAddress else { return }
+            while start < buffer.count {
+                let size = min(interval, buffer.count - start)
+                var rms: Float = 0
+                vDSP_rmsqv(base + start, 1, &rms, vDSP_Length(size))
+                if decibels(rms) >= -53 { voicedFrames += size }
+                start += size
+            }
+        }
+        let duration = Double(samples.count) / rate
+        let voiced = Double(voicedFrames) / rate
+        recordActivity(at: time, voiced: voiced, quiet: duration - voiced)
+        guard voiced >= 0.06 else {
+            speechStatus = "Ожидаю речь"
+            return
+        }
         speechPhase = "Расшифровываю речь"
         defer { speechPhase = nil }
         let text = try await processor.transcribe(samples, rate: rate)
@@ -293,7 +332,13 @@ final class GagarkaLeoJournal: ObservableObject {
             speechStatus = "В этом отрезке текст пока не распознан"
             return
         }
-        try await delivery.enqueue(text: text, at: time, timeZone: timeZone, location: fix)
+        if lastSpeechEnd.map({ time.timeIntervalSince($0) >= 20 }) ?? true {
+            conversation = UUID()
+        }
+        lastSpeechEnd = time.addingTimeInterval(duration)
+        try await delivery.enqueue(text: text, at: time, duration: duration, conversation: conversation,
+                                   timeZone: timeZone, location: fix)
+        latestTranscript = text
         speechStatus = "Текст распознан"
         await refresh()
     }
@@ -304,6 +349,9 @@ final class GagarkaLeoJournal: ObservableObject {
         meter?.cancel()
         meter = nil
         microphoneLevel = nil
+        inputRate = nil
+        rmsLevel = nil
+        spectrumBands = []
         speechPhase = nil
         writer?.finish()
         writer = nil
@@ -319,7 +367,30 @@ final class GagarkaLeoJournal: ObservableObject {
 
     func setForeground(_ value: Bool) async {
         foreground = value
+        if value { readStatistics(on: .now) }
         await refresh()
+    }
+
+    private func decibels(_ amplitude: Float) -> Float {
+        20 * log10(max(0.001, min(1, amplitude)))
+    }
+
+    private func statisticsKey(_ time: Date) -> String {
+        let day = Calendar.current.dateComponents([.year, .month, .day], from: time)
+        return "leo.activity.\(day.year ?? 0).\(day.month ?? 0).\(day.day ?? 0)"
+    }
+
+    private func readStatistics(on time: Date) {
+        let values = UserDefaults.standard.array(forKey: statisticsKey(time)) as? [Double]
+        speechSeconds = values?.first ?? 0
+        quietSeconds = values?.last ?? 0
+    }
+
+    private func recordActivity(at time: Date, voiced: Double, quiet: Double) {
+        let key = statisticsKey(time)
+        let values = UserDefaults.standard.array(forKey: key) as? [Double]
+        UserDefaults.standard.set([(values?.first ?? 0) + voiced, (values?.last ?? 0) + quiet], forKey: key)
+        if Calendar.current.isDateInToday(time) { readStatistics(on: time) }
     }
 
     func setDailyUploadEnabled(_ enabled: Bool) {
@@ -467,11 +538,78 @@ private final class GagarkaLeoLocation: NSObject, @preconcurrency CLLocationMana
     }
 }
 
+private struct GagarkaLeoUploadHistory: View {
+    @State private var entries: [GagarkaLeoNotesDelivery.Entry] = []
+    @State private var receipts: [UUID: GagarkaLeoNotesDelivery.Receipt] = [:]
+    @State private var errors: Set<UUID> = []
+    @State private var storageError = false
+
+    var body: some View {
+        List {
+            if storageError {
+                Text("Не удалось прочитать историю")
+            } else if entries.isEmpty {
+                Text("Пока нет расшифровок")
+            }
+            ForEach(entries) { entry in
+                Section {
+                    Text(entry.text).textSelection(.enabled)
+                    if let receipt = receipts[entry.id] {
+                        LabeledContent("Приёмник ПК", value: "Сохранено")
+                        LabeledContent("Хранилище на ПК", value: receipt.presentInVault ? "Появилось" : "Ожидает синхронизации")
+                        LabeledContent("Разбор", value: receipt.analyzed ? "Готов" : "В ожидании")
+                        if let url = obsidianURL(receipt.path) {
+                            Link("Открыть заметку в Obsidian", destination: url)
+                        }
+                    } else {
+                        LabeledContent("Доставка", value: entry.delivered ? "Принято на ПК" : "Ожидает выгрузки")
+                    }
+                    if entry.delivered {
+                        Button("Проверить в Obsidian") { Task { await check(entry.id) } }
+                    }
+                    if errors.contains(entry.id) {
+                        Text("Статус недоступен. Проверь Tailscale и ПК.")
+                            .foregroundStyle(.secondary)
+                    }
+                } header: {
+                    Text(entry.createdAt.formatted(date: .abbreviated, time: .shortened))
+                }
+            }
+        }
+        .navigationTitle("История расшифровок")
+        .task { await load() }
+        .refreshable { await load() }
+    }
+
+    private func load() async {
+        do {
+            entries = try await GagarkaLeoNotesDelivery.shared.recentEntries()
+            storageError = false
+        } catch { storageError = true }
+    }
+
+    private func check(_ id: UUID) async {
+        do {
+            receipts[id] = try await GagarkaLeoNotesDelivery.shared.receipt(for: id)
+            errors.remove(id)
+        } catch { errors.insert(id) }
+    }
+
+    private func obsidianURL(_ path: String) -> URL? {
+        var components = URLComponents()
+        components.scheme = "obsidian"
+        components.host = "open"
+        components.queryItems = [URLQueryItem(name: "vault", value: "ALI"), URLQueryItem(name: "file", value: path)]
+        return components.url
+    }
+}
+
 @available(iOS 26.0, *)
 struct GagarkaLeoJournalView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var journal = GagarkaLeoJournal.shared
+    @ObservedObject private var glasses = GagarkaMetaCamera.shared
     @State private var pairing = ""
     @State private var showsPairingCode = false
     @State private var scansPairingCode = false
@@ -487,6 +625,8 @@ struct GagarkaLeoJournalView: View {
             Form {
                 Section {
                     LabeledContent("Состояние", value: journal.status)
+                    LabeledContent("Связь с очками", value: glasses.selectedName ?? "Нет активных очков в Meta SDK")
+                    LabeledContent("Заряд очков", value: glasses.batteryLabel)
                     if let name = journal.inputName {
                         LabeledContent("Микрофон", value: name)
                     }
@@ -502,6 +642,20 @@ struct GagarkaLeoJournalView: View {
                     if let speech = journal.speechPhase ?? journal.speechStatus {
                         LabeledContent("Распознавание", value: speech)
                     }
+                    if let rate = journal.inputRate {
+                        LabeledContent("Дискретизация", value: "\(rate) Гц")
+                    }
+                    if let rms = journal.rmsLevel {
+                        LabeledContent("Средний уровень", value: "\(rms) дБFS")
+                    }
+                    ForEach(journal.spectrumBands) { band in
+                        LabeledContent("\(band.lower)–\(band.upper) Гц") {
+                            ProgressView(value: band.level)
+                        }
+                    }
+                    if let text = journal.latestTranscript {
+                        Text(text).textSelection(.enabled)
+                    }
                     LabeledContent("Ожидают отправки", value: "\(journal.pending)")
                     if let delivery = journal.deliveryStatus {
                         LabeledContent("Доставка", value: delivery)
@@ -515,6 +669,11 @@ struct GagarkaLeoJournalView: View {
                     }
                 } footer: {
                     Text("Дневник распознаёт все голоса через микрофон очков. В Obsidian отправляются текст, время и доступное местоположение iPhone.")
+                }
+                Section("Сегодня · оценка по аудиосигналу") {
+                    LabeledContent("Речевая активность", value: Duration.seconds(Int(journal.speechSeconds)).formatted(.time(pattern: .hourMinuteSecond)))
+                    LabeledContent("Тишина", value: Duration.seconds(Int(journal.quietSeconds)).formatted(.time(pattern: .hourMinuteSecond)))
+                    NavigationLink("История расшифровок") { GagarkaLeoUploadHistory() }
                 }
                 Section {
                     if let message = journal.pairingStatus {
@@ -544,6 +703,7 @@ struct GagarkaLeoJournalView: View {
             .navigationTitle("Дневник Ле")
             .toolbar { Button("Готово") { dismiss() } }
             .task { await journal.refresh() }
+            .task { await glasses.observeJournalGlasses() }
             .onChange(of: scenePhase) { _, phase in
                 if phase != .active {
                     editingPairingCode = false

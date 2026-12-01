@@ -16,6 +16,8 @@ final class GagarkaMetaCamera: ObservableObject {
     @Published private(set) var hasEligibleDevice = false
     @Published private(set) var discoveredDeviceCount = 0
     @Published private(set) var deviceReport = ""
+    @Published private(set) var batteryLabel = "Заряд пока неизвестен"
+    @Published private(set) var selectedName: String?
 
     private let wearables: WearablesInterface?
     private let deviceSelector: AutoDeviceSelector?
@@ -25,6 +27,8 @@ final class GagarkaMetaCamera: ObservableObject {
     private var camera: MWDATCamera.Camera?
     private let sessionListeners = ListenerTokenBag()
     private let streamListeners = ListenerTokenBag()
+    private let deviceListeners = ListenerTokenBag()
+    private var batteryObservation = UUID()
     private var operationID = UUID()
     private var foreground = true
     private var monitor: Task<Void, Never>?
@@ -58,6 +62,37 @@ final class GagarkaMetaCamera: ObservableObject {
             if startup.phase != .idle { reportDevices() }
             advanceStartup()
         }
+    }
+
+    func observeJournalGlasses() async {
+        guard let deviceSelector, let wearables else { return }
+        defer { deviceListeners.clear() }
+        for await identifier in deviceSelector.activeDeviceStream() {
+            deviceListeners.clear()
+            let observation = UUID()
+            batteryObservation = observation
+            batteryLabel = "Заряд пока неизвестен"
+            selectedName = nil
+            guard let identifier, let device = wearables.deviceForIdentifier(identifier) else { continue }
+            selectedName = device.nameOrId()
+            updateBattery(device.batteryLevel, charging: device.chargingState == .charging)
+            device.addDeviceStateListener { [weak self] state in
+                let level = state.batteryLevel
+                let charging = state.chargingState == .charging
+                Task { @MainActor in
+                    guard let self, self.batteryObservation == observation else { return }
+                    self.updateBattery(level, charging: charging)
+                }
+            }.store(in: deviceListeners)
+        }
+    }
+
+    private func updateBattery(_ level: Int?, charging: Bool) {
+        guard let level, (0...100).contains(level) else {
+            batteryLabel = "Заряд пока неизвестен"
+            return
+        }
+        batteryLabel = charging ? "\(level) % · Заряжаются" : "\(level) %"
     }
 
     func observeDiscoveredDevices() async {

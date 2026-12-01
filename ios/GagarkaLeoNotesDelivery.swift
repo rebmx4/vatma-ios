@@ -142,11 +142,24 @@ struct GagarkaLeoLocationFix: Codable, Sendable {
 
 actor GagarkaLeoNotesDelivery {
     static let shared = GagarkaLeoNotesDelivery()
-    private static let noteDuration: TimeInterval = 20
+    private static let noteDuration: TimeInterval = 180
 
     struct UploadResult: Sendable {
         var sent = 0
         var failed = false
+    }
+
+    struct Entry: Identifiable, Sendable {
+        let id: UUID
+        let createdAt: Date
+        let text: String
+        let delivered: Bool
+    }
+
+    struct Receipt: Decodable, Sendable {
+        let path: String
+        let presentInVault: Bool
+        let analyzed: Bool
     }
 
     private struct Note: Codable {
@@ -156,6 +169,8 @@ actor GagarkaLeoNotesDelivery {
         let timeZoneIdentifier: String?
         let utcOffsetMinutes: Int?
         let location: GagarkaLeoLocationFix?
+        let conversationID: UUID?
+        var durationSeconds: Double?
     }
 
     private var http: URLSession?
@@ -211,18 +226,22 @@ actor GagarkaLeoNotesDelivery {
         }
     }
 
-    func enqueue(text: String, at time: Date, timeZone: TimeZone, location: GagarkaLeoLocationFix?) throws {
+    func enqueue(text: String, at time: Date, duration: Double, conversation: UUID,
+                 timeZone: TimeZone, location: GagarkaLeoLocationFix?) throws {
         let offset = timeZone.secondsFromGMT(for: time) / 60
         var note = try draft()
-        if let current = note, time.timeIntervalSince(current.createdAt) >= Self.noteDuration ||
+        if let current = note, time.timeIntervalSince(current.createdAt) + duration > Self.noteDuration ||
+            current.conversationID != conversation ||
             current.timeZoneIdentifier != timeZone.identifier || current.utcOffsetMinutes != offset ||
             (current.location == nil && location != nil) ||
-            current.text.utf8.count + text.utf8.count > 12_000 {
+            current.text.utf8.count + text.utf8.count + 2 > 12_000 {
             try finishDraft()
             note = nil
         }
         var updated = note ?? Note(id: UUID(), createdAt: time, text: "",
-                                   timeZoneIdentifier: timeZone.identifier, utcOffsetMinutes: offset, location: location)
+                                   timeZoneIdentifier: timeZone.identifier, utcOffsetMinutes: offset, location: location,
+                                   conversationID: conversation, durationSeconds: duration)
+        updated.durationSeconds = max(0, time.timeIntervalSince(updated.createdAt)) + duration
         updated.text = updated.text.isEmpty ? text : updated.text + "\n\n" + text
         try write(updated, to: draftPath())
     }
@@ -257,6 +276,35 @@ actor GagarkaLeoNotesDelivery {
                                                    options: .skipsHiddenFiles).filter { $0.pathExtension == "json" }
     }
 
+    private func historyFolder() throws -> URL {
+        let folder = try queue().appendingPathComponent("Delivered", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
+                                               attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+        return folder
+    }
+
+    func recentEntries() throws -> [Entry] {
+        let sent = try FileManager.default.contentsOfDirectory(at: historyFolder(), includingPropertiesForKeys: nil)
+        var entries: [UUID: Entry] = [:]
+        for (files, delivered) in [(try pendingFiles() + [draftPath()], false), (sent, true)] {
+            for path in files {
+                guard let bytes = try? Data(contentsOf: path),
+                      let note = try? decoder.decode(Note.self, from: bytes) else { continue }
+                entries[note.id] = Entry(id: note.id, createdAt: note.createdAt, text: note.text, delivered: delivered)
+            }
+        }
+        return Array(entries.values.sorted { $0.createdAt > $1.createdAt }.prefix(30))
+    }
+
+    func receipt(for id: UUID) async throws -> Receipt {
+        guard let receiver, let http else { throw GagarkaLeoDeliveryError.receiver }
+        var request = try receiver.request()
+        request.url?.appendPathComponent(id.uuidString)
+        let (data, response) = try await http.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw GagarkaLeoDeliveryError.rejected }
+        return try decoder.decode(Receipt.self, from: data)
+    }
+
     func flush() async -> UploadResult {
         guard let receiver, let http, !uploading else { return UploadResult(failed: true) }
         uploading = true
@@ -275,7 +323,12 @@ actor GagarkaLeoNotesDelivery {
                     result.failed = true
                     return result
                 }
-                try FileManager.default.removeItem(at: file)
+                let archive = try historyFolder().appendingPathComponent(file.lastPathComponent)
+                if FileManager.default.fileExists(atPath: archive.path) {
+                    try FileManager.default.removeItem(at: file)
+                } else {
+                    try FileManager.default.moveItem(at: file, to: archive)
+                }
                 result.sent += 1
             }
         } catch {
