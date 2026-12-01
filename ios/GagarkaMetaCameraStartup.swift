@@ -35,3 +35,19 @@ struct GagarkaMetaCameraStartup {
         }
     }
 }
+
+enum GagarkaLeoVideoPhase {
+    case idle, awaitingFirstFrame, recording, saving
+
+    var canStop: Bool { self == .awaitingFirstFrame || self == .recording }
+
+    enum StopAction: Equatable { case cancelStart, saveClip }
+
+    var stopAction: StopAction? {
+        switch self {
+        case .awaitingFirstFrame: .cancelStart
+        case .recording: .saveClip
+        case .idle, .saving: nil
+        }
+    }
+}

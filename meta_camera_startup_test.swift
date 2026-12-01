@@ -47,6 +47,10 @@ struct MetaCameraStartupTest {
                                             sessionStarted: true, foreground: true) == .startStream)
             startup.phase = .idle
         }
-        print("Meta camera startup passed")
+        precondition(GagarkaLeoVideoPhase.awaitingFirstFrame.stopAction == .cancelStart)
+        precondition(GagarkaLeoVideoPhase.recording.stopAction == .saveClip)
+        precondition(GagarkaLeoVideoPhase.saving.stopAction == nil)
+        precondition(GagarkaLeoVideoPhase.idle.stopAction == nil)
+        print("Meta camera startup and clip stop actions passed")
     }
 }

@@ -67,10 +67,17 @@ final class GagarkaMetaCamera: ObservableObject {
     private var voiceCameraStopTimeout: Task<Void, Never>?
     private var voiceVideoPhotoTimeout: Task<Void, Never>?
     #if GAGA_LEO_JOURNAL
+    enum CommandVideoResult {
+        case saved(URL), cancelled, failed(String)
+    }
+
+    @Published private(set) var commandVideoPhase = GagarkaLeoVideoPhase.idle
     private var commandVideo: GagarkaLeoTestVideoWriter?
     private var commandVideoStarted: (() -> Void)?
-    private var commandVideoEnded: ((URL?) -> Void)?
+    private var commandVideoEnded: ((CommandVideoResult) -> Void)?
     private var commandVideoLimit: Task<Void, Never>?
+    private var commandVideoStartTimeout: Task<Void, Never>?
+    private var commandVideoStartDeadline: ContinuousClock.Instant?
     #endif
 
     private init() {
@@ -272,7 +279,8 @@ final class GagarkaMetaCamera: ObservableObject {
     func setScenePhase(_ scenePhase: ScenePhase) {
         foreground = scenePhase == .active
         #if GAGA_LEO_JOURNAL
-        if scenePhase == .background, commandVideo != nil { stopCommandVideo() }
+        if scenePhase == .background { stopCommandVideo() }
+        if foreground { checkCommandVideoDeadline() }
         #endif
         if scenePhase == .background,
            voiceCameraSession || startup.phase == .startingStream || startup.phase == .streaming {
@@ -286,9 +294,11 @@ final class GagarkaMetaCamera: ObservableObject {
     }
 
     func captureJournalPhoto(reuseVoiceSession: Bool = false, _ completion: @escaping (Data?, Date) -> Void) async {
-        if reuseVoiceSession, voiceVideoReady, let camera, journalPhoto == nil {
+        if foreground, reuseVoiceSession, voiceVideoReady, let camera, journalPhoto == nil {
             journalPhoto = completion
-            photoRequestedAt = .now
+            let requestedAt = Date.now
+            photoRequestedAt = requestedAt
+            record("stream_photo", result: "requested")
             if !camera.stream.capturePhoto(format: .jpeg) {
                 finishVideoStreamPhoto(nil, operation: operationID)
                 return
@@ -296,8 +306,9 @@ final class GagarkaMetaCamera: ObservableObject {
             let id = operationID
             voiceVideoPhotoTimeout = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(12))
-                guard !Task.isCancelled else { return }
-                self?.finishVideoStreamPhoto(nil, operation: id)
+                guard let self, !Task.isCancelled, self.photoRequestedAt == requestedAt else { return }
+                self.record("stream_photo", result: "timeout")
+                self.finishVideoStreamPhoto(nil, operation: id)
             }
             return
         }
@@ -317,18 +328,32 @@ final class GagarkaMetaCamera: ObservableObject {
     }
 
     #if GAGA_LEO_JOURNAL
-    func startCommandVideo(onFirstFrame: @escaping () -> Void, completion: @escaping (URL?) -> Void) {
+    func startCommandVideo(onFirstFrame: @escaping () -> Void, completion: @escaping (CommandVideoResult) -> Void) {
         guard foreground, voiceVideoReady || canStartCapture(reuseVoiceSession: true),
-              journalPhoto == nil, commandVideo == nil,
-              wearables?.registrationState == .registered, deviceSelector?.activeDevice != nil,
-              let recording = try? GagarkaLeoTestVideoWriter() else {
-            completion(nil)
+              journalPhoto == nil, commandVideoPhase == .idle,
+              wearables?.registrationState == .registered, deviceSelector?.activeDevice != nil else {
+            completion(.failed("Камера пока недоступна. Проверь связь с Ray-Ban."))
+            return
+        }
+        guard let recording = try? GagarkaLeoTestVideoWriter() else {
+            completion(.failed("Не удалось подготовить файл для записи видео."))
             return
         }
         commandVideo = recording
         commandVideoStarted = onFirstFrame
         commandVideoEnded = completion
-        if voiceVideoReady { return }
+        commandVideoPhase = .awaitingFirstFrame
+        let deadline = clock.now + .seconds(voiceVideoReady ? 8 : 45)
+        commandVideoStartDeadline = deadline
+        commandVideoStartTimeout = Task { [weak self] in
+            try? await ContinuousClock().sleep(until: deadline)
+            guard !Task.isCancelled else { return }
+            self?.checkCommandVideoDeadline()
+        }
+        if voiceVideoReady {
+            record("clip", result: "reuse_stream")
+            return
+        }
         voiceVideoStream = true
         Task {
             guard commandVideo === recording else { return }
@@ -336,23 +361,51 @@ final class GagarkaMetaCamera: ObservableObject {
         }
     }
 
-    func stopCommandVideo() {
-        guard commandVideo != nil else { return }
-        if voiceVideoReady {
-            finalizeCommandVideo()
-            return
+    private func checkCommandVideoDeadline() {
+        guard let deadline = commandVideoStartDeadline, clock.now >= deadline,
+              commandVideoPhase == .awaitingFirstFrame else { return }
+        record("clip_timeout", result: startup.phase.rawValue)
+        let message: String
+        switch startup.phase {
+        case .checkingPermission, .requestingPermission:
+            message = "Камера не получила разрешение вовремя. Проверь доступ в Meta AI."
+        case .startingStream, .streaming:
+            message = "Камера не передала кадр для записи. Проверь подключение и повтори «Ле видео»."
+        default:
+            message = "Ray-Ban не подготовили сеанс камеры вовремя. Повтори «Ле видео»."
         }
-        finishVoiceCapture(reason: "voice_video_stopped") { [weak self] in
-            self?.finalizeCommandVideo()
+        stop(message: message, reason: "clip_first_frame_timeout")
+    }
+
+    func stopCommandVideo() {
+        switch commandVideoPhase.stopAction {
+        case .saveClip:
+            finalizeCommandVideo()
+        case .cancelStart:
+            record("clip", result: "cancel_start")
+            if !voiceVideoReady {
+                if startup.phase == .idle {
+                    voiceVideoStream = false
+                } else if camera != nil {
+                    finishVoiceCapture(reason: "voice_video_cancelled") {}
+                } else {
+                    abortCommandVideo(.cancelled)
+                    stop(reason: "voice_video_cancelled")
+                    return
+                }
+            }
+            abortCommandVideo(.cancelled)
+        case nil:
+            break
         }
     }
 
     func closeVoiceVideoMode() {
         guard voiceVideoStream else { return }
+        stopCommandVideo()
+        guard voiceVideoStream, voiceCaptureDidStop == nil else { return }
         voiceVideoReady = false
-        finishVoiceCapture(reason: "voice_camera_closed") { [weak self] in
-            self?.finalizeCommandVideo()
-        }
+        finishVoiceCapture(reason: "voice_camera_closed") {}
     }
 
     func stopVoiceMediaTest() {
@@ -363,16 +416,41 @@ final class GagarkaMetaCamera: ObservableObject {
         guard let commandVideo else { return }
         do {
             if try commandVideo.append(sample) {
-                commandVideoStarted?()
+                commandVideoPhase = .recording
+                clearCommandVideoDeadline()
+                record("clip", result: "first_frame")
+                let started = commandVideoStarted
                 commandVideoStarted = nil
+                started?()
                 commandVideoLimit = Task {
                     try? await Task.sleep(for: .seconds(180))
                     if !Task.isCancelled { stopCommandVideo() }
                 }
             }
         } catch {
-            fail("voice_video", error: error)
+            record("voice_video_error", result: code(error), count: (error as NSError).code)
+            abortCommandVideo(.failed("Не удалось записать ролик на iPhone."))
         }
+    }
+
+    private func clearCommandVideoDeadline() {
+        commandVideoStartTimeout?.cancel()
+        commandVideoStartTimeout = nil
+        commandVideoStartDeadline = nil
+    }
+
+    private func abortCommandVideo(_ result: CommandVideoResult) {
+        guard let writing = commandVideo else { return }
+        let complete = commandVideoEnded
+        commandVideo = nil
+        commandVideoStarted = nil
+        commandVideoEnded = nil
+        commandVideoLimit?.cancel()
+        commandVideoLimit = nil
+        clearCommandVideoDeadline()
+        writing.discard()
+        commandVideoPhase = .idle
+        complete?(result)
     }
 
     private func finalizeCommandVideo() {
@@ -382,7 +460,16 @@ final class GagarkaMetaCamera: ObservableObject {
         commandVideoEnded = nil
         commandVideoLimit?.cancel()
         commandVideoLimit = nil
-        Task { complete(await writing.finish()) }
+        clearCommandVideoDeadline()
+        commandVideoPhase = .saving
+        record("clip", result: "saving")
+        Task {
+            let file = await writing.finish()
+            commandVideoPhase = .idle
+            GagarkaLeoMediaLog.record("clip \(file == nil ? "save_failed" : "saved")")
+            if let file { complete(.saved(file)) }
+            else { complete(.failed("Не удалось сохранить ролик на iPhone.")) }
+        }
     }
     #endif
 
@@ -534,7 +621,7 @@ final class GagarkaMetaCamera: ObservableObject {
     }
 
     private func startCamera(operation id: UUID) {
-        guard let session else { return }
+        guard operationID == id, let session else { return }
         do {
             let configuration = StreamConfiguration(videoCodec: .raw, resolution: .low, frameRate: 15)
             guard let nextCamera = try session.addCamera(config: configuration) else {
@@ -563,13 +650,25 @@ final class GagarkaMetaCamera: ObservableObject {
                     }
                 }.store(in: cameraListeners)
             }
+            let usesVoiceVideo = voiceVideoStream
             nextCamera.stream.videoFramePublisher.listen { [weak self] frame in
-                guard let image = frame.makeUIImage() else { return }
+                let image: UIImage?
+                if usesVoiceVideo {
+                    guard CMSampleBufferGetImageBuffer(frame.sampleBuffer) != nil else { return }
+                    image = nil
+                } else {
+                    guard let preview = frame.makeUIImage() else { return }
+                    image = preview
+                }
                 #if GAGA_LEO_JOURNAL
                 let sample = frame.sampleBuffer
                 #endif
                 Task { @MainActor in
                     guard let self, self.operationID == id, self.voiceCaptureDidStop == nil else { return }
+                    #if GAGA_LEO_JOURNAL
+                    self.checkCommandVideoDeadline()
+                    guard self.operationID == id else { return }
+                    #endif
                     self.receiveFrame(image)
                     #if GAGA_LEO_JOURNAL
                     self.appendCommandVideo(sample)
@@ -579,6 +678,11 @@ final class GagarkaMetaCamera: ObservableObject {
             nextCamera.stream.errorPublisher.listen { [weak self] error in
                 Task { @MainActor in
                     guard let self, self.operationID == id, self.voiceCaptureDidStop == nil else { return }
+                    if self.voiceVideoStream, error == .photoCaptureFailed {
+                        self.record("stream_photo", result: "failed")
+                        self.finishVideoStreamPhoto(nil, operation: id)
+                        return
+                    }
                     self.fail("stream", error: error)
                 }
             }.store(in: cameraListeners)
@@ -639,7 +743,7 @@ final class GagarkaMetaCamera: ObservableObject {
         completion(bytes, time)
     }
 
-    private func receiveFrame(_ image: UIImage) {
+    private func receiveFrame(_ image: UIImage?) {
         if journalPhoto != nil, !voiceVideoStream {
             guard photoRequestedAt == nil else { return }
             photoRequestedAt = .now
@@ -739,6 +843,12 @@ final class GagarkaMetaCamera: ObservableObject {
 
     private func record(_ event: String, result: String, count: Int? = nil) {
         BFA7Diagnostics.shared.record("meta.camera." + event, result: result, count: count)
+        #if GAGA_LEO_JOURNAL
+        if voiceCameraSession || voiceVideoStream {
+            let details = count.map { " count=\($0)" } ?? ""
+            GagarkaLeoMediaLog.record("camera \(operationID) \(event)=\(result)\(details)")
+        }
+        #endif
     }
 
     private func fail(_ step: String, error: Error) {
@@ -770,6 +880,7 @@ final class GagarkaMetaCamera: ObservableObject {
             }
         }.store(in: cameraListeners)
         if stopPhoto { camera.photo.stop() }
+        if voiceVideoStream { record("stream", result: "stop_camera") }
         camera.stop()
         if camera.state == .stopped { completeVoiceCameraStop() }
     }
@@ -789,16 +900,21 @@ final class GagarkaMetaCamera: ObservableObject {
     func stop(message: String = "Камера отключена", reason: String = "stopped") {
         let captureCompletion = voiceCaptureDidStop
         voiceCaptureDidStop = nil
-        voiceCameraSession = false
         defer { captureCompletion?() }
         #if GAGA_LEO_JOURNAL
-        finalizeCommandVideo()
+        if commandVideoPhase == .recording {
+            finalizeCommandVideo()
+        } else {
+            abortCommandVideo(.failed(message))
+        }
         #endif
         let interruptedPhoto = journalPhoto
         journalPhoto = nil
         photoRequestedAt = nil
         interruptedPhoto?(nil, .now)
         if startup.phase != .idle { record("attempt", result: reason, count: frameCount) }
+        if voiceVideoStream { record("stream", result: "stop_session") }
+        voiceCameraSession = false
         resetCapture()
         status = message
         guard let session else { releaseSession(); return }

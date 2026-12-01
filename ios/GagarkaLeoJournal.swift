@@ -293,11 +293,13 @@ final class GagarkaLeoJournal: ObservableObject {
                         return
                     }
                 }
-                if !hasGlassesRoute {
+                let routeReady = hasGlassesRoute
+                if isMediaTesting { mediaTester.checkAudioInput(routeReady: routeReady) }
+                if !routeReady {
                     recordActivity(at: now, voiced: 0, quiet: 0, noSignal: now.timeIntervalSince(previousCheck))
                 }
                 previousCheck = now
-                if let engine, !engine.isRunning || !hasGlassesRoute {
+                if let engine, !engine.isRunning || !routeReady {
                     if !isMediaTesting { GagarkaMetaCamera.shared.cancelJournalPhoto() }
                     detach()
                     status = "Пауза · жду Bluetooth-микрофон Ray-Ban"
