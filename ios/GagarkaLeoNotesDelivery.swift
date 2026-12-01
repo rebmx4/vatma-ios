@@ -186,6 +186,7 @@ actor GagarkaLeoNotesDelivery {
         let conversationID: UUID?
         var durationSeconds: Double?
         var source: String? = nil
+        var conversationPart: Int? = nil
     }
 
     private var http: URLSession?
@@ -268,40 +269,39 @@ actor GagarkaLeoNotesDelivery {
         let destination = folder.appendingPathComponent("\(conversation.uuidString).call", isDirectory: true)
         try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: staging) }
-        var saved = false
+        var index = 0
         for part in parts {
             let date = time.addingTimeInterval(part.offset)
-            let text = part.text.replacingOccurrences(of: "\0", with: "")
             var chunk = ""
             var byteCount = 0
-            for scalar in text.unicodeScalars {
-                let size = scalar.utf8.count
+            for scalar in part.text.unicodeScalars where scalar.value >= 32 || scalar == "\n" || scalar == "\t" || scalar == "\r" {
+                let size = String(scalar).utf8.count
                 if byteCount + size > 12_000 {
-                    saved = try writeCallPart(chunk, at: date, duration: part.duration, conversation: conversation,
-                                              timeZone: timeZone, in: staging) || saved
+                    try writeCallPart(chunk, at: date, duration: part.duration, conversation: conversation,
+                                      timeZone: timeZone, in: staging, index: &index)
                     chunk = ""
                     byteCount = 0
                 }
                 chunk.unicodeScalars.append(scalar)
                 byteCount += size
             }
-            saved = try writeCallPart(chunk, at: date, duration: part.duration, conversation: conversation,
-                                      timeZone: timeZone, in: staging) || saved
+            try writeCallPart(chunk, at: date, duration: part.duration, conversation: conversation,
+                              timeZone: timeZone, in: staging, index: &index)
         }
-        guard saved else { throw GagarkaLeoDeliveryError.storage }
+        guard index > 0 else { throw GagarkaLeoDeliveryError.storage }
         try FileManager.default.moveItem(at: staging, to: destination)
     }
 
     private func writeCallPart(_ rawText: String, at date: Date, duration: TimeInterval?, conversation: UUID,
-                               timeZone: TimeZone, in folder: URL) throws -> Bool {
+                               timeZone: TimeZone, in folder: URL, index: inout Int) throws {
         let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return false }
+        guard !text.isEmpty else { return }
         let note = Note(id: UUID(), createdAt: date, text: text, timeZoneIdentifier: timeZone.identifier,
                         utcOffsetMinutes: timeZone.secondsFromGMT(for: date) / 60, location: nil,
                         conversationID: conversation, durationSeconds: duration.flatMap { $0 > 0 ? $0 : nil },
-                        source: "call-transcript")
+                        source: "call-transcript", conversationPart: index)
         try write(note, to: folder.appendingPathComponent(note.id.uuidString).appendingPathExtension("json"))
-        return true
+        index += 1
     }
 
     private func draftPath() throws -> URL {
