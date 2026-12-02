@@ -9,7 +9,7 @@
     "actions": "read"
   },
   "concurrency": {
-    "group": "${{ inputs.upload_status_only && 'atma-upload-status' || 'atma-signing' }}",
+    "group": "atma-internal-tester-membership",
     "cancel-in-progress": false
   },
   "defaults": {
