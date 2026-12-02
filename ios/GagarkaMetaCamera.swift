@@ -21,6 +21,7 @@ final class GagarkaMetaCamera: ObservableObject {
     @Published private(set) var batteryLabel = "Заряд пока неизвестен"
     @Published private(set) var selectedName: String?
     @Published private(set) var voiceVideoReady = false
+    var hasVoiceVideoStream: Bool { voiceVideoStream }
     #if GAGA_META_VOICE_TEST
     @Published private(set) var voiceLaunchEnabled = UserDefaults.standard.bool(forKey: "leo.metaVoiceTest")
     @Published private(set) var voiceLaunchStatus = "Выключен"

@@ -6,6 +6,7 @@ enum GagarkaLeoMediaCommand: String {
     static let recognitionPhrases = [
         "Ле видео", "Лео видео", "Ле снимай", "Лео снимай",
         "Ле фото", "Лео фото", "Ле фоткай", "Лео фоткай",
+        "Для фото", "Для видео",
         "Стоп", "Ле стоп", "Останови", "Лео диктофон",
         "Лео выключи камеру", "Лео переведи", "Лео позвони"
     ]
@@ -20,13 +21,15 @@ enum GagarkaLeoMediaCommand: String {
         transcript.split { !$0.isLetter && !$0.isNumber }.count
     }
 
-    static func freshStopWordCount(in transcript: String, after count: Int, pendingRequestStart: Int?) -> Int? {
+    static func freshStopWordCount(in transcript: String, after count: Int, pendingRequestStart: Int?,
+                                   acceptingRevisionOfStart: Bool = false) -> Int? {
         let whole = NSRange(transcript.startIndex..., in: transcript)
         let words = wordCount(in: transcript)
         guard let stop = stopPattern.firstMatch(in: transcript, range: whole) else { return nil }
         // Apple Speech can replace a one-word wake result with the standalone stop word.
         // Dispatching stop closes this recognition task, so its revisions cannot stop another clip.
-        guard words > count || (words == 1 && pendingRequestStart == nil) else { return nil }
+        guard words > count || (words == 1 && pendingRequestStart == nil)
+                || (words == count && acceptingRevisionOfStart) else { return nil }
         if let pendingRequestStart, stop.range.location > pendingRequestStart {
             let prefixLength = stop.range.location - pendingRequestStart
             guard let prefix = Range(NSRange(location: pendingRequestStart, length: prefixLength), in: transcript),
@@ -82,6 +85,10 @@ enum GagarkaLeoMediaCommand: String {
         guard let last = words.last else { return nil }
         if canStop, last == "стоп" || last == "останови" { return .stop }
         if names.contains(last) { return .wake }
+        if words.count == 2, words.first == "для" {
+            if last == "фото" { return .photo }
+            if last == "видео" { return .video }
+        }
         var prefix = words.dropLast()
         if last == "камеру", prefix.last == "выключи" {
             prefix = prefix.dropLast()

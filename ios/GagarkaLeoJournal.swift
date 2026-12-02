@@ -86,6 +86,8 @@ final class GagarkaLeoJournal: ObservableObject {
     private var foreground = false
     private var preparation: Task<Void, Never>?
     private var preferredUID: String?
+    private var commandMicIsPhone = false
+    private var lastCommandAudioAt: ContinuousClock.Instant?
     private var attempt = UUID()
     private let pedometer = CMPedometer()
     private var stepUpdates: UUID?
@@ -285,6 +287,7 @@ final class GagarkaLeoJournal: ObservableObject {
         watcher = Task {
             var nextReconnect = Date.distantPast
             var previousCheck = Date()
+            var preferPhoneForVideo = false
             while !Task.isCancelled, attempt == id, running {
                 let now = Date()
                 if let started = singleDialogueStarted, speechPhase == nil {
@@ -294,53 +297,67 @@ final class GagarkaLeoJournal: ObservableObject {
                         return
                     }
                 }
-                let routeReady = hasGlassesRoute
-                if isMediaTesting { mediaTester.checkAudioInput(routeReady: routeReady) }
-                if !routeReady {
+                let videoOpen = isMediaTesting && GagarkaMetaCamera.shared.hasVoiceVideoStream
+                let routeReady = hasSelectedInput
+                let noCommandAudio = lastCommandAudioAt.map { ContinuousClock.now - $0 > .milliseconds(1_250) } ?? true
+                let inputStopped = engine?.isRunning != true || !routeReady
+                    || (videoOpen && commandMicIsPhone && noCommandAudio)
+                let usePhone = videoOpen && (preferPhoneForVideo || inputStopped || noCommandAudio)
+                if usePhone != preferPhoneForVideo {
+                    preferPhoneForVideo = usePhone
+                    nextReconnect = .distantPast
+                    GagarkaLeoMediaLog.record(usePhone ? "audio using_iphone_during_video" : "audio returning_to_rayban")
+                }
+                if isMediaTesting { mediaTester.checkAudioInput(routeReady: routeReady, fromPhone: commandMicIsPhone) }
+                if !routeReady, !isMediaTesting {
                     recordActivity(at: now, voiced: 0, quiet: 0, noSignal: now.timeIntervalSince(previousCheck))
                 }
                 previousCheck = now
-                if let engine, !engine.isRunning || !routeReady {
+                if engine != nil, inputStopped || commandMicIsPhone != usePhone {
                     if !isMediaTesting { GagarkaMetaCamera.shared.cancelJournalPhoto() }
-                    detach()
-                    status = "Пауза · жду Bluetooth-микрофон Ray-Ban"
+                    detach(keepAudioSession: videoOpen)
+                    status = usePhone ? "Подключаю микрофон iPhone для команд" : "Пауза · жду Bluetooth-микрофон Ray-Ban"
                 }
                 if engine == nil, Date() >= nextReconnect {
                     do {
-                        try await connect(attempt: id)
+                        try await connect(attempt: id, usePhone: usePhone)
                     } catch {
                         guard !Task.isCancelled, attempt == id else { return }
-                        detach()
-                        status = "Пауза · жду Bluetooth-микрофон Ray-Ban"
-                        nextReconnect = Date().addingTimeInterval(8)
+                        detach(keepAudioSession: videoOpen)
+                        status = usePhone ? "Пауза · жду микрофон iPhone" : "Пауза · жду Bluetooth-микрофон Ray-Ban"
+                        nextReconnect = Date().addingTimeInterval(videoOpen ? 0.5 : 8)
                     }
                 }
-                try? await Task.sleep(for: .seconds(2))
+                try? await Task.sleep(for: isMediaTesting ? .milliseconds(250) : .seconds(2))
             }
         }
     }
 
-    private var hasGlassesRoute: Bool {
+    private var hasSelectedInput: Bool {
         guard let preferredUID else { return false }
-        return audio.currentRoute.inputs.contains { $0.portType == .bluetoothHFP && $0.uid == preferredUID }
+        let expectedPort: AVAudioSession.Port = commandMicIsPhone ? .builtInMic : .bluetoothHFP
+        return audio.currentRoute.inputs.contains { $0.portType == expectedPort && $0.uid == preferredUID }
     }
 
-    private func connect(attempt id: UUID) async throws {
-        try audio.setCategory(.playAndRecord, mode: .default, options: [.allowBluetoothHFP, .mixWithOthers])
+    private func connect(attempt id: UUID, usePhone: Bool) async throws {
+        let options: AVAudioSession.CategoryOptions = usePhone ? [.mixWithOthers] : [.allowBluetoothHFP, .mixWithOthers]
+        try audio.setCategory(.playAndRecord, mode: .default, options: options)
         try audio.setActive(true)
         let inputs = audio.availableInputs?.filter { port in
+            if usePhone { return port.portType == .builtInMic }
             let name = port.portName.lowercased()
             return port.portType == .bluetoothHFP &&
                 ["ray-ban", "ray ban", "rb meta", "wayfarer", "headliner", "skyler"].contains { name.contains($0) }
         } ?? []
         guard inputs.count == 1, let chosen = inputs.first else { throw GagarkaLeoVoiceError.glasses }
         try audio.setPreferredInput(chosen)
+        commandMicIsPhone = usePhone
         preferredUID = chosen.uid
-        for _ in 0..<16 where !hasGlassesRoute {
+        for _ in 0..<16 where !hasSelectedInput {
             try await Task.sleep(for: .milliseconds(150))
             guard attempt == id else { throw CancellationError() }
         }
-        guard hasGlassesRoute else { throw GagarkaLeoVoiceError.glasses }
+        guard hasSelectedInput else { throw GagarkaLeoVoiceError.glasses }
         let recorder = AVAudioEngine()
         let node = recorder.inputNode
         let format = node.outputFormat(forBus: 0)
@@ -367,6 +384,7 @@ final class GagarkaLeoJournal: ObservableObject {
         }
         recorder.prepare()
         try recorder.start()
+        lastCommandAudioAt = .now
         #if GAGA_META_VOICE_TEST
         if let test = pendingVoiceTest {
             pendingVoiceTest = nil
@@ -387,10 +405,10 @@ final class GagarkaLeoJournal: ObservableObject {
                     value = 0
                     return measured
                 }
-                microphoneLevel = hasGlassesRoute ? Int((20 * log10(max(0.001, min(1, peak)))).rounded()) : nil
+                microphoneLevel = hasSelectedInput ? Int((20 * log10(max(0.001, min(1, peak)))).rounded()) : nil
             }
         }
-        // Route switches can occur after setPreferredInput returns. Discard until iOS reports Ray-Ban.
+        // Route switches can occur after setPreferredInput returns. Verify the selected source for each packet.
         let commandMode = isMediaTesting
         consumer = Task {
             var samples = [Float]()
@@ -400,13 +418,24 @@ final class GagarkaLeoJournal: ObservableObject {
             var fix: GagarkaLeoLocationFix?
             var nextSpectrum = ContinuousClock.now
             defer {
-                if !Task.isCancelled, engine === recorder { detach() }
+                if !Task.isCancelled, engine === recorder {
+                    detach(keepAudioSession: commandMode && GagarkaMetaCamera.shared.hasVoiceVideoStream)
+                }
             }
             do {
                 for await packet in stream {
                     guard !Task.isCancelled, engine === recorder else { return }
-                    if running, !hasGlassesRoute {
+                    if running, !hasSelectedInput {
                         samples.removeAll(keepingCapacity: true)
+                        continue
+                    }
+                    if commandMode {
+                        if running, isMediaTesting {
+                            lastCommandAudioAt = packet.receivedAt
+                            inputName = chosen.portName
+                            status = usePhone ? "Слушаю через iPhone" : "Слушаю через Ray-Ban"
+                            mediaTester.process(packet.samples, rate: rate, receivedAt: packet.receivedAt, fromPhone: usePhone)
+                        }
                         continue
                     }
                     if samples.isEmpty {
@@ -417,12 +446,6 @@ final class GagarkaLeoJournal: ObservableObject {
                     if running {
                         inputName = chosen.portName
                         status = "Слушаю через Ray-Ban"
-                    }
-                    if commandMode {
-                        if running, isMediaTesting, hasGlassesRoute {
-                            mediaTester.process(packet.samples, rate: rate, receivedAt: packet.receivedAt)
-                        }
-                        continue
                     }
                     let instant = ContinuousClock.now
                     if foreground, instant >= nextSpectrum, !packet.samples.isEmpty {
@@ -554,7 +577,7 @@ final class GagarkaLeoJournal: ObservableObject {
         }
     }
 
-    private func detach() {
+    private func detach(keepAudioSession: Bool = false) {
         if isMediaTesting { mediaTester.endRecognition() }
         #if GAGA_META_VOICE_TEST
         let hadEngine = engine != nil
@@ -576,7 +599,10 @@ final class GagarkaLeoJournal: ObservableObject {
         }
         engine = nil
         preferredUID = nil
+        commandMicIsPhone = false
+        lastCommandAudioAt = nil
         inputName = nil
+        if keepAudioSession { return }
         do {
             try audio.setActive(false, options: .notifyOthersOnDeactivation)
             #if GAGA_META_VOICE_TEST

@@ -31,6 +31,8 @@ final class GagarkaLeoMediaTest: ObservableObject {
     private var lastCommandWordCount = 0
     private var lastAudioAt: ContinuousClock.Instant?
     private var audioInputState: String?
+    private var videoStartedInRecognition = false
+    private var queuedVideo = false
     private var firstFormat: AVAudioFormat?
     private var retryAfter = Date.distantPast
     private var generation = UUID()
@@ -61,14 +63,14 @@ final class GagarkaLeoMediaTest: ObservableObject {
         status = "Жду микрофон Ray-Ban"
     }
 
-    func process(_ samples: [Float], rate: Double, receivedAt: ContinuousClock.Instant) {
+    func process(_ samples: [Float], rate: Double, receivedAt: ContinuousClock.Instant, fromPhone: Bool) {
         guard testing, !samples.isEmpty else { return }
         let now = ContinuousClock().now
         if videoPhase.canStop, let lastAudioAt, now - lastAudioAt > .milliseconds(750) {
-            GagarkaLeoMediaLog.record("audio rayban_samples_resumed_after_gap")
+            GagarkaLeoMediaLog.record("audio samples_resumed_after_gap")
         }
         lastAudioAt = now
-        recordAudioState("rayban_samples")
+        recordAudioState(fromPhone ? "iphone_commands" : "rayban_samples")
         if request == nil, Date.now >= retryAfter { beginRecognition() }
         let recordingVideo = videoPhase == .recording
         guard request != nil || audioActive || recordingVideo else { return }
@@ -82,17 +84,19 @@ final class GagarkaLeoMediaTest: ObservableObject {
         samples.withUnsafeBufferPointer { source in
             if let base = source.baseAddress { channel.update(from: base, count: source.count) }
         }
-        if audioActive { appendAudio(buffer) }
+        if audioActive, !fromPhone { appendAudio(buffer) }
         if !synthesizer.isSpeaking || videoPhase.canStop || audioActive { request?.append(buffer) }
-        if recordingVideo { GagarkaMetaCamera.shared.appendCommandAudio(buffer, receivedAt: receivedAt) }
+        if recordingVideo, !fromPhone {
+            GagarkaMetaCamera.shared.appendCommandAudio(buffer, receivedAt: receivedAt)
+        }
     }
 
-    func checkAudioInput(routeReady: Bool) {
+    func checkAudioInput(routeReady: Bool, fromPhone: Bool) {
         guard testing else { return }
         if !routeReady {
-            recordAudioState("rayban_route_missing")
+            recordAudioState(fromPhone ? "iphone_no_samples" : "rayban_route_missing")
         } else if lastAudioAt.map({ ContinuousClock().now - $0 > .seconds(2) }) ?? true {
-            recordAudioState("rayban_no_samples")
+            recordAudioState(fromPhone ? "iphone_no_samples" : "rayban_no_samples")
         }
     }
 
@@ -100,6 +104,8 @@ final class GagarkaLeoMediaTest: ObservableObject {
         guard audioInputState != state else { return }
         audioInputState = state
         switch state {
+        case "iphone_commands": audioInputMessage = "Микрофон iPhone · только команды"
+        case "iphone_no_samples": audioInputMessage = "Пока нет звука с микрофона iPhone"
         case "rayban_route_missing": audioInputMessage = "Жду микрофон Ray-Ban"
         case "rayban_no_samples": audioInputMessage = "Пока нет звука с микрофона Ray-Ban"
         default: audioInputMessage = nil
@@ -117,13 +123,14 @@ final class GagarkaLeoMediaTest: ObservableObject {
         session = sessionID
         lastCommandPosition = 0
         lastCommandWordCount = 0
+        videoStartedInRecognition = false
         let next = SFSpeechAudioBufferRecognitionRequest()
         next.requiresOnDeviceRecognition = true
         next.shouldReportPartialResults = true
         next.contextualStrings = GagarkaLeoMediaCommand.recognitionPhrases
         request = next
         if status == "Жду микрофон Ray-Ban" || status == "Распознавание команд сейчас недоступно" {
-            status = "Слушаю команды через Ray-Ban"
+            status = "Слушаю команды"
         }
         task = recognizer.recognitionTask(with: next) { [weak self] result, error in
             let segments = result?.bestTranscription.segments
@@ -153,7 +160,8 @@ final class GagarkaLeoMediaTest: ObservableObject {
         }
         if videoPhase.canStop || audioActive,
            let words = GagarkaLeoMediaCommand.freshStopWordCount(in: fullText, after: lastCommandWordCount,
-                                                                pendingRequestStart: pendingRequest?.position) {
+                                                                pendingRequestStart: pendingRequest?.position,
+                                                                acceptingRevisionOfStart: videoStartedInRecognition) {
             lastCommandWordCount = words
             lastCommandPosition = fullText.utf16.count
             if let candidate { handledRequest = (recognition, candidate.position) }
@@ -183,7 +191,12 @@ final class GagarkaLeoMediaTest: ObservableObject {
         GagarkaLeoMediaLog.record("command \(command.rawValue)")
         switch command {
         case .photo: takePhoto()
-        case .video: startVideo()
+        case .video:
+            startVideo()
+            if videoPhase.canStop {
+                videoStartedInRecognition = true
+                return
+            }
         case .audio: startAudio()
         case .closeCamera: closeCamera()
         case .wake:
@@ -191,7 +204,10 @@ final class GagarkaLeoMediaTest: ObservableObject {
             return
         case .stop:
             if audioActive { stopAudio() }
-            else { stopVideo() }
+            else {
+                stopVideo()
+                return
+            }
         }
         // The next command starts with a fresh transcript on the same Ray-Ban audio input.
         // Apple Speech can revise or replace earlier words in a running recognition task.
@@ -277,11 +293,16 @@ final class GagarkaLeoMediaTest: ObservableObject {
     }
 
     func closeCamera() {
+        queuedVideo = false
         GagarkaMetaCamera.shared.closeVoiceVideoMode()
         status = "Выключаю камеру"
     }
 
     private func startAudio() {
+        guard audioInputState != "iphone_commands" else {
+            status = "Для диктофона нужен микрофон Ray-Ban. Закрой поток камеры, чтобы вернуть его."
+            return
+        }
         guard !audioActive, videoPhase == .idle else { return }
         audioActive = true
         status = "Записываю звук с Ray-Ban. Скажи «Стоп»"
@@ -333,6 +354,7 @@ final class GagarkaLeoMediaTest: ObservableObject {
         if testing { GagarkaLeoMediaLog.record("voice session_ended") }
         testing = false
         photoActive = false
+        queuedVideo = false
         generation = UUID()
         spokenAction?.cancel()
         spokenAction = nil
@@ -379,6 +401,11 @@ final class GagarkaLeoMediaTest: ObservableObject {
     }
 
     private func startVideo() {
+        if videoPhase == .saving, GagarkaMetaCamera.shared.voiceVideoReady, !photoActive, !audioActive {
+            queuedVideo = true
+            status = "Следующий ролик начнётся после сохранения текущего"
+            return
+        }
         guard videoPhase == .idle, !photoActive, !audioActive else { return }
         let id = generation
         status = "Команда «Видео» получена. Жду первый кадр"
@@ -392,17 +419,23 @@ final class GagarkaLeoMediaTest: ObservableObject {
             guard self.generation == id else { return }
             switch result {
             case .saved(let clip):
-                self.status = "Видео сохранено · \(clip.audio.label)"
+                let connection = GagarkaMetaCamera.shared.voiceVideoReady ? " · камера готова к следующему ролику" : ""
+                self.status = "Видео сохранено · \(clip.audio.label)\(connection)"
             case .cancelled:
                 self.status = "Запуск видео отменён"
             case .failed(let message):
                 self.status = message
+            }
+            if self.queuedVideo {
+                self.queuedVideo = false
+                if GagarkaMetaCamera.shared.voiceVideoReady { self.startVideo() }
             }
         }
     }
 
     func stopVideo() {
         guard let action = videoPhase.stopAction else { return }
+        endRecognition()
         status = action == .cancelStart ? "Отменяю запуск видео" : "Сохраняю ролик"
         GagarkaLeoMediaLog.record("video \(action == .cancelStart ? "cancel_requested" : "save_requested")")
         GagarkaMetaCamera.shared.stopCommandVideo()
@@ -463,19 +496,21 @@ struct GagarkaLeoMediaTestView: View {
                     LabeledContent("Услышано", value: tester.heard).privacySensitive()
                 }
                 if let action = camera.commandVideoPhase.stopAction {
-                    Button(action == .cancelStart ? "Отменить запуск" : "Сохранить ролик", role: .destructive) {
+                    Button(action == .cancelStart ? "Отменить запуск" : "Стоп и сохранить ролик") {
                         tester.stopVideo()
                     }
                 }
                 if camera.voiceVideoReady {
                     LabeledContent("Камера", value: "Видеопоток активен")
-                    Button("Выключить камеру", role: .destructive) { tester.closeCamera() }
+                    if camera.commandVideoPhase == .idle {
+                        Button("Отключить камеру от iPhone", role: .destructive) { tester.closeCamera() }
+                    }
                 }
                 if tester.audioActive {
                     Button("Остановить аудио", role: .destructive) { tester.stopAudio() }
                 }
             } footer: {
-                Text("Скажи «Ле» или «Лео», затем «видео», «снимай», «фото» или «фоткай». «Стоп» отменяет запуск или сохраняет ролик. Чтобы выключить камеру, скажи «Ле, выключи камеру».")
+                Text("Команды «Ле, фото», «Лео, снимай», «Для фото» и «Для видео». «Стоп» сохраняет ролик и оставляет камеру подключённой.")
             }
             if let photo = tester.photoData.flatMap({ UIImage(data: $0) }) {
                 Section("Фото с очков") {

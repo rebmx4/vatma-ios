@@ -4,6 +4,10 @@ struct LeoMediaCommandTest {
         let cases: [(String, Bool, GagarkaLeoMediaCommand?)] = [
             ("Ле, фото!", false, .photo),
             ("Лео фото", false, .photo),
+            ("Для фото!", false, .photo),
+            ("Для видео", false, .video),
+            ("Это фон для фото", false, nil),
+            ("Это штатив для видео", false, nil),
             ("Ле фоткай", false, .photo),
             ("Лео фоткай", false, .photo),
             ("Лео, сделай фото", false, .photo),
@@ -47,6 +51,9 @@ struct LeoMediaCommandTest {
                                                              pendingRequestStart: nil) == 1)
         precondition(GagarkaLeoMediaCommand.freshStopWordCount(in: "СТОП!", after: 1,
                                                              pendingRequestStart: nil) == 1)
+        precondition(GagarkaLeoMediaCommand.freshStopWordCount(in: "Ле стоп", after: 2,
+                                                             pendingRequestStart: nil,
+                                                             acceptingRevisionOfStart: true) == 2)
         precondition(GagarkaLeoMediaCommand.freshStopWordCount(in: "Стопка", after: 0,
                                                              pendingRequestStart: nil) == nil)
         precondition(GagarkaLeoMediaCommand.freshStopWordCount(in: "Стоп", after: 1,
