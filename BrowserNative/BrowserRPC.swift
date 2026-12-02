@@ -159,6 +159,7 @@ extension BrowserController: WKScriptMessageHandlerWithReply {
         case "preferences": try preferences(body)
         case "back": currentRenderer?.goBack()
         case "forward": currentRenderer?.goForward()
+        case "shortcut/expand": expandShortcutToolbar()
         case "tabs/start": try goToTabStart()
         case "tabs/navigation-history":
             reply(try tabNavigationHistory(tabID: string("tabId", body)), nil)

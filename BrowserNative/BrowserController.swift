@@ -66,10 +66,11 @@ final class BrowserController: UIViewController {
     var downloadTransitions: [ObjectIdentifier: DownloadNavigationTransition] = [:]
     static let footerHeight: CGFloat = 128
     var webApp: Bool { mode == "browse" && model.active.webApp == true }
-    var controlsCollapsed: Bool { false }
+    var shortcutToolbar = ShortcutToolbarScroll()
+    var controlsCollapsed: Bool { webApp && panel == nil && addressEditingTabID == nil && shortcutToolbar.collapsed }
     var currentFooterHeight: CGFloat {
         if isPrivateStart { return 64 + view.safeAreaInsets.bottom }
-        if webApp { return 52 + view.safeAreaInsets.bottom }
+        if webApp { return (controlsCollapsed ? 40 : 52) + view.safeAreaInsets.bottom }
         return Self.footerHeight
     }
 
@@ -235,8 +236,8 @@ final class BrowserController: UIViewController {
         _ = try AddressResolver.validated(url.absoluteString)
         if let webApp {
             model.tabs[model.activeIndex].webApp = webApp
-            model.tabs[model.activeIndex].appControlsCollapsed = false
         }
+        shortcutToolbar = ShortcutToolbarScroll()
         // End the native WebKit input session before shrinking its view into chrome.
         view.endEditing(true)
         addressEditingTabID = nil
@@ -296,6 +297,7 @@ final class BrowserController: UIViewController {
 
     func selectTab(_ id: String, keepOverview: Bool = false) throws {
         guard model.workspaceTabs.contains(where: { $0.id == id }) else { throw BrowserFailure.invalid("Unknown tab.") }
+        shortcutToolbar = ShortcutToolbarScroll()
         model.activeTabId = id
         if !keepOverview { panel = nil }
         let tab = model.active
@@ -335,6 +337,7 @@ final class BrowserController: UIViewController {
     func state() -> [String: Any] {
         stateSequence += 1
         let tab = model.active
+        let startURL = startPageURL(for: tab)
         let frame = browserViewport.bounds
         return ["sequence": stateSequence, "id": "ios", "deviceName": UIDevice.current.model, "profileId": tab.profileId,
                 "mode": mode, "panel": panel as Any? ?? NSNull(), "url": tab.url, "title": tab.title,
@@ -345,7 +348,8 @@ final class BrowserController: UIViewController {
                 "privateDesktop": tab.isPrivateDesktop,
                 "canGoBack": mode == "browse" && currentRenderer?.canGoBack == true,
                 "canGoForward": mode == "browse" && currentRenderer?.canGoForward == true,
-                "canGoToTabStart": mode == "browse" && startPageURL(for: tab) != nil,
+                "canGoToTabStart": mode == "browse" && startURL != nil,
+                "atTabStart": startURL?.absoluteString == tab.url || (startURL != nil && currentRenderer?.backForwardList.currentItem?.initialURL == startURL),
                 "canDownloadPDF": mode == "browse" && currentRenderer.flatMap(pdfDownloadURL(for:)) != nil,
                 "loading": tab.loading, "error": nativeError as Any? ?? tab.error as Any? ?? NSNull(),
                 "translationStatus": pageTranslation.status, "translationOffered": pageTranslation.offered,

@@ -35,6 +35,7 @@ extension BrowserController {
                   presentsInCurrentSession, self.model.activeTabId == selectedBefore, self.mode == modeBefore,
                   self.model.tabs.contains(where: { $0.id == tab.id }) else { return }
             self.model.activeTabId = tab.id
+            self.shortcutToolbar = ShortcutToolbarScroll()
             self.mode = "browse"; self.panel = nil; self.nativeError = nil
             self.changed()
         }

@@ -310,9 +310,7 @@ function updateGroup(view) {
  const language = view.options.language || 'ru';
  const countLabel = language === 'ru' ? `${count} ${tabWord[russianPlural.select(count)]}` :
   label(view, new Intl.PluralRules(language).select(count) === 'one' ? '{count} вкладка' : '{count} вкладок', {count});
- const countText=String(count);
- setText(view.countNumber, countText);
- view.countNumber.style.setProperty('--tab-counter-digits',countText.length);
+ setText(view.countNumber, String(Math.min(count,99)));
  labeled(view.counter, countLabel);
  view.counter.disabled = count === 0;
  setText(switches[0].text, label(view, 'Вкладки'));
@@ -591,7 +589,7 @@ export function renderTabsOverview(root, options) {
  labeled(view.actions, label(view, 'Действия с вкладками'));
  labeled(view.groups, label(view, 'Группы вкладок'));
  labeled(view.add, label(view, 'Новая вкладка'));
- labeled(view.home, label(view, 'Домой'));
+ labeled(view.home, label(view, 'Рабочий стол'));
  setText(view.cancel, label(view, 'Отмена'));
  updateLayout(view);
  updateGroup(view);

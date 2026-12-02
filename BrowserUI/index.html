@@ -60,9 +60,11 @@
       <div class="address-suggestions" id="address-suggestions" hidden></div>
     </form>
     <nav class="browser-nav" aria-label="Браузер">
-      <button class="nav-button" id="go-back" aria-label="Назад"></button>
-      <button class="nav-button" id="go-start" aria-label="К началу вкладки" title="К началу вкладки" hidden></button>
-      <button class="nav-button" id="go-forward" aria-label="Вперёд" hidden></button>
+      <div class="browser-history-controls">
+        <button class="nav-button" id="go-back" aria-label="Назад"></button>
+        <button class="nav-button" id="go-forward" aria-label="Вперёд" hidden></button>
+        <button class="nav-button" id="go-start" aria-label="К началу вкладки" title="К началу вкладки" hidden></button>
+      </div>
       <button class="nav-button" id="refresh" aria-label="Обновить страницу"></button>
       <button class="nav-button" id="lock-private" aria-label="Заблокировать закрытую страницу" hidden></button>
       <button class="home-button" id="go-home" aria-label="Рабочий стол"></button>
@@ -70,6 +72,7 @@
       <button class="nav-button" id="new-tab-button" aria-label="Новая вкладка"></button>
       <button class="nav-button" id="settings" aria-label="Меню браузера"></button>
     </nav>
+    <button id="shortcut-domain" class="shortcut-domain" type="button" aria-controls="address-form" aria-expanded="false"></button>
     <div class="home-indicator" aria-hidden="true"></div>
   </footer>
   <div class="overlay" id="overlay" hidden>

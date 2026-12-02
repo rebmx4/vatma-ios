@@ -72,7 +72,23 @@ body[data-theme] .tab-history-entry[aria-current=page] svg { color:var(--chrome-
 .browser-nav [hidden],body[data-web-app=true] .browser-nav [hidden] { display:none!important }
 body:not([data-surface=home]) .browser-nav #settings,
 body[data-web-app=true] .toolbar-message-badge { display:none }
-body[data-theme] .browser-nav :is(.nav-button,#go-home) { color:var(--chrome-text) }
+body[data-theme] .browser-nav .nav-button { color:var(--chrome-text) }
+:is(#go-home,.tabs-bottom .tabs-home) {
+  --home-accent:var(--app-accent,#444cc5); position:relative; isolation:isolate;
+  color:white; border-radius:50%; background:transparent; box-shadow:none;
+  -webkit-backdrop-filter:none; backdrop-filter:none;
+}
+:is(#go-home,.tabs-bottom .tabs-home)::before {
+  content:""; position:absolute; z-index:-1; top:50%; left:50%; transform:translate(-50%,-50%);
+  width:42px; height:42px; border-radius:50%; pointer-events:none;
+  background:linear-gradient(145deg,color-mix(in srgb,var(--home-accent) 48%,#2c2930),color-mix(in srgb,var(--home-accent) 19%,#232127));
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--home-accent) 78%,white),inset 0 1px 5px #fff4,0 3px 9px #0004;
+}
+:is(#go-home,.tabs-bottom .tabs-home) svg { width:23px; height:23px }
+body[data-theme=light] :is(#go-home,.tabs-bottom .tabs-home) { --home-accent:var(--app-accent,#68b7ff) }
+@media(prefers-reduced-transparency:reduce) {
+  :is(#go-home,.tabs-bottom .tabs-home)::before { background:color-mix(in srgb,var(--home-accent) 45%,#27242a) }
+}
 body[data-theme] .home-indicator { display:none }
 body[data-theme][data-surface=home] { --bar-height:calc(60px + env(safe-area-inset-bottom,0px)) }
 body[data-theme][data-mode=home][data-surface=home] .browser-bar {

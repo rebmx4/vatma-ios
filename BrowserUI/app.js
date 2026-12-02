@@ -546,8 +546,17 @@ function consume(next) {
   const canGoForward = next.mode === 'browse' && next.canGoForward === true;
   $('go-forward').disabled = !canGoForward;
   $('go-forward').hidden = !canGoForward;
-  $('go-start').hidden = next.mode !== 'browse';
+  $('go-forward').setAttribute('aria-hidden', String(!canGoForward));
+  const showStart = next.mode === 'browse' && (!next.webApp || next.canGoBack === true || canGoForward || next.atTabStart === false);
+  $('go-start').hidden = !showStart;
+  $('go-start').setAttribute('aria-hidden', String(!showStart));
   $('go-start').disabled = next.mode !== 'browse' || !(next.canGoToTabStart ?? next.url);
+  if(next.webApp){
+    const domainButton=$('shortcut-domain');
+    let domain=next.siteName||'ATMA';
+    try{domain=new URL(next.url).hostname||domain;}catch{}
+    if(domainButton.textContent!==domain)domainButton.textContent=domain;
+  }
   $('refresh').disabled = next.mode !== 'browse';
   if(translationChanged){
     const translateButton=$('show-original');
@@ -579,7 +588,11 @@ function consume(next) {
   if(previousMode!==next.mode||changedWorkspace||geometryChanged||languageChanged)renderApps();
   const count=workspaceTabs(next).filter(tab=>(tab.privateBrowsing===true)===(next.privateBrowsing===true)).length;
   const button=$('tabs-button');
-  if(button.dataset.count!==String(count)){button.dataset.count=String(count);button.innerHTML=count?`<span class="tab-counter" style="--tab-counter-digits:${String(count).length}">${count}</span>`:icon('plus');button.setAttribute('aria-label',count?`Открытые вкладки: ${count}`:'Новая вкладка');}
+  if(button.dataset.count!==String(count)){
+    button.dataset.count=String(count);
+    button.innerHTML=count?`<span class="tab-counter" aria-hidden="true">${Math.min(count,99)}</span>`:icon('plus');
+    button.setAttribute('aria-label',count?`Открытые вкладки: ${count}`:'Новая вкладка');
+  }
   if(panel==='tabs')renderTabs();
   updateQuickAdd();
   if(changedWorkspace){messageCounts={};renderToolbarMessageBadge();}
@@ -2416,6 +2429,7 @@ $('incognito-device').addEventListener('click',event=>{
 });
 $('go-back').addEventListener('click', () => action('back').catch(() => {}));
 $('go-forward').addEventListener('click', () => action('forward').catch(() => {}));
+$('shortcut-domain').addEventListener('click', () => action('shortcut/expand').catch(() => {}));
 const tabStartButton = $('go-start');
 let tabStartPress, suppressTabStartTap = false;
 tabStartButton.addEventListener('pointerdown', event => {

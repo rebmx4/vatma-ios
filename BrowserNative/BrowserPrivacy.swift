@@ -81,7 +81,8 @@ extension BrowserController {
             page.observe(\.canGoBack, options: [.new]) { page, _ in changed(page) },
             page.observe(\.canGoForward, options: [.new]) { page, _ in changed(page) },
             page.observe(\.url, options: [.new]) { page, _ in changed(page) },
-            page.observe(\.title, options: [.new]) { page, _ in changed(page) }
+            page.observe(\.title, options: [.new]) { page, _ in changed(page) },
+            observeShortcutScroll(in: page)
         ]
     }
 }

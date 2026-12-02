@@ -36,6 +36,15 @@ function fixture(){
 }
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
 
+test('the overview draws 99 for larger groups and keeps the actual count accessible',()=>{
+ const f=fixture();
+ const tabs=Array.from({length:105},(_,index)=>({id:String(index),url:'',title:'Tab '+index}));
+ f.render({tabs,loadPreviews:async()=>({previews:{}})});
+ const counter=f.root.querySelector('.tabs-counter');
+ assert.equal(counter.querySelector('.tab-counter').textContent,'99');
+ assert.equal(counter.getAttribute('aria-label'),'105 вкладок');
+});
+
 test('equivalent native tab dictionaries keep the same cards and decoded previews',async()=>{
  const f=fixture();f.render();await settle();
  const card=f.root.querySelector('[data-tab-id]'),image=card.querySelector('.tab-shot');assert.ok(image);

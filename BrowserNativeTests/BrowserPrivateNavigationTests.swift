@@ -4,6 +4,17 @@ import WebKit
 
 @MainActor
 final class BrowserPrivateNavigationTests: XCTestCase {
+    func testShortcutToolbarNeedsSustainedScrollAndIgnoresOverscroll() {
+        var toolbar = ShortcutToolbarScroll()
+        XCTAssertFalse(toolbar.track(from: 0, to: 17, top: 0, bottom: 200))
+        XCTAssertTrue(toolbar.track(from: 17, to: 32, top: 0, bottom: 200))
+        XCTAssertTrue(toolbar.collapsed)
+        XCTAssertFalse(toolbar.track(from: 205, to: 240, top: 0, bottom: 200))
+        XCTAssertFalse(toolbar.track(from: 32, to: 22, top: 0, bottom: 200))
+        XCTAssertTrue(toolbar.track(from: 22, to: 9, top: 0, bottom: 200))
+        XCTAssertFalse(toolbar.collapsed)
+    }
+
     func testPrivateCookiesRemainSeparateAndDisappearWhenTheSessionEnds() async throws {
         let fixture = try BrowserControllerFixture(); defer { fixture.close() }
         let root = try await fixture.start()
