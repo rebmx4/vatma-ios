@@ -124,7 +124,9 @@ final class GagarkaLeoMediaTest: ObservableObject {
         next.contextualStrings = ["Ле фото", "Ле видео", "Лео фото", "Лео диктофон",
                                   "Лео выключи камеру", "Лео переведи", "Лео позвони", "Стоп"]
         request = next
-        if videoPhase == .idle, !audioActive, !photoActive { status = "Слушаю команды через Ray-Ban" }
+        if status == "Жду микрофон Ray-Ban" || status == "Распознавание команд сейчас недоступно" {
+            status = "Слушаю команды через Ray-Ban"
+        }
         task = recognizer.recognitionTask(with: next) { [weak self] result, error in
             let segments = result?.bestTranscription.segments
             let text = segments?.suffix(4).map(\.substring).joined(separator: " ")
@@ -139,7 +141,7 @@ final class GagarkaLeoMediaTest: ObservableObject {
                     self.recognize(text, fullText: fullText, end: end, recognition: sessionID,
                                    isFinal: result?.isFinal == true)
                 }
-                if ended {
+                if ended, self.session == sessionID {
                     self.endRecognition()
                     if failed { self.retryAfter = .now.addingTimeInterval(1) }
                 }
@@ -191,11 +193,16 @@ final class GagarkaLeoMediaTest: ObservableObject {
         case .video: startVideo()
         case .audio: startAudio()
         case .closeCamera: closeCamera()
-        case .wake: status = "Лео слушает"
+        case .wake:
+            status = "Лео слушает"
+            return
         case .stop:
             if audioActive { stopAudio() }
             else { stopVideo() }
         }
+        // The next command starts with a fresh transcript on the same Ray-Ban audio input.
+        // Apple Speech can revise or replace earlier words in a running recognition task.
+        endRecognition()
     }
 
     private func schedule(_ action: GagarkaLeoMediaCommand.Request, position: Int,
