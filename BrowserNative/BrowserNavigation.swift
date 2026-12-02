@@ -109,8 +109,11 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        if webView === ui { reportPageDiagnostics("Navigation finished"); publish() }
-        else {
+        if webView === ui {
+            uiStartup.navigationFinished(navigation)
+            reportPageDiagnostics("Navigation finished")
+            publish()
+        } else {
             reportPageDiagnostics("Site navigation finished", webView: webView)
             media.setPageVisible(webView, visible: !webView.isHidden || (panel == "media" && webView === currentRenderer), force: true)
             downloadTransitions.removeValue(forKey: ObjectIdentifier(webView))

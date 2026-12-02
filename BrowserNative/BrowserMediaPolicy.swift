@@ -27,6 +27,7 @@ enum BrowserMediaPolicy {
         return ["available": true, "title": String((body["title"] as? String ?? "").prefix(200)),
                 "paused": paused, "currentTime": time, "duration": duration as Any? ?? NSNull(),
                 "pip": body["pip"] as? Bool == true, "pipAvailable": body["pipAvailable"] as? Bool == true,
+                "pipHandoff": body["pipHandoff"] as? Bool == true,
                 "downloadable": body["downloadable"] as? Bool == true]
     }
 

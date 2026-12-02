@@ -19,14 +19,16 @@ test('download offers a direct media file and skips live, protected or manifest 
  assert.equal(api.downloadURL(),null);
 });
 function setup({queuedMediaEvents=false,mediaDevices,hostname='example.invalid'}={}){
- const listeners=new Map(),pendingMediaEvents=[];
+ const listeners=new Map(),pendingMediaEvents=[],timers=new Map();
+ let nextTimer=0;
+ const drainTimers=()=>{const work=[...timers.values()];timers.clear();for(const callback of work)callback();};
  const emit=(target,type)=>{const fire=()=>target.dispatchEvent(new Event(type));if(queuedMediaEvents)pendingMediaEvents.push(fire);else fire();};
  class Media extends EventTarget {addEventListener(type,callback,...args){if(!listeners.has(type))listeners.set(type,[]);listeners.get(type).push(callback);super.addEventListener(type,callback,...args);}play(){const changed=this.paused;this.paused=false;if(changed)emit(this,'play');return Promise.resolve();}pause(){if(this.paused)return;this.paused=true;emit(this,'pause');}}
  const video=new Media();Object.assign(video,{tagName:'VIDEO',paused:true,ended:false,currentTime:20,duration:100,readyState:4,videoWidth:640,videoHeight:360,webkitPresentationMode:'inline',getBoundingClientRect:()=>({width:640,height:360}),webkitSupportsPresentationMode:()=>true,webkitSetPresentationMode(mode){this.webkitPresentationMode=mode;}});
  const inputs=new Map(),document=new EventTarget(),addInput=document.addEventListener.bind(document);document.addEventListener=(type,callback,...args)=>{if(!inputs.has(type))inputs.set(type,[]);inputs.get(type).push(callback);addInput(type,callback,...args);};Object.assign(document,{title:'Fixture video',readyState:'complete',querySelectorAll:()=>[video],pictureInPictureEnabled:false});
- const context={document,HTMLMediaElement:Media,DOMException,navigator:{userActivation:{isActive:false},mediaDevices},location:{hostname},MutationObserver:class{observe(){}disconnect(){}},setInterval:()=>1,clearInterval(){},setTimeout,clearTimeout,Event,URL,console};context.window=context;context.addEventListener=()=>{};context.removeEventListener=()=>{};
+ const context={document,HTMLMediaElement:Media,DOMException,navigator:{userActivation:{isActive:false},mediaDevices},location:{hostname},MutationObserver:class{observe(){}disconnect(){}},setInterval:()=>1,clearInterval(){},setTimeout(callback){timers.set(++nextTimer,callback);return nextTimer;},clearTimeout(id){timers.delete(id);},Event,URL,console};context.window=context;context.addEventListener=()=>{};context.removeEventListener=()=>{};
  vm.createContext(context);if(fs.existsSync(path))vm.runInContext(`(${fs.readFileSync(path,'utf8')})({background:true})`,context);
- return{context,document,video,api:context.__atmaMediaPage,trustedInput(target){for(const callback of inputs.get('pointerup')||[])callback({isTrusted:true,target});},nativePlay(){video.paused=false;const fire=()=>{for(const callback of listeners.get('play')||[])callback({isTrusted:true});};if(queuedMediaEvents)pendingMediaEvents.push(fire);else fire();},nativePause(){video.paused=true;emit(video,'pause');},flushNextMediaEvent(){pendingMediaEvents.shift()?.();},flushMediaEvents(){let count=0;while(pendingMediaEvents.length){if(++count>30)throw Error('Media event loop did not settle');pendingMediaEvents.shift()();}} };
+ return{context,document,video,drainTimers,api:context.__atmaMediaPage,trustedInput(target){for(const callback of inputs.get('pointerup')||[])callback({isTrusted:true,target});},nativePlay(){video.paused=false;const fire=()=>{for(const callback of listeners.get('play')||[])callback({isTrusted:true});};if(queuedMediaEvents)pendingMediaEvents.push(fire);else fire();},nativePause(){video.paused=true;emit(video,'pause');},flushNextMediaEvent(){pendingMediaEvents.shift()?.();},flushMediaEvents(){let count=0;while(pendingMediaEvents.length){if(++count>30)throw Error('Media event loop did not settle');pendingMediaEvents.shift()();}} };
 }
 test('media commands use the original element, preserve position and honor deliberate pause',async()=>{
  const f=setup();assert.ok(f.api,'Media controller must be installed');
@@ -42,6 +44,18 @@ test('PiP reports actual presentation and invalid commands/values reject',async(
  await assert.rejects(()=>f.api.command({type:'seek',seconds:NaN}));
  f.video.webkitSupportsPresentationMode=()=>false;f.video.webkitSetPresentationMode=undefined;
  await assert.rejects(()=>f.api.command({type:'pip'}));
+});
+
+test('the PiP overlay targets the displayed video when another media element is playing offscreen',()=>{
+ const f=setup(),Media=f.context.HTMLMediaElement;
+ const hidden=Object.assign(new Media(),{
+  tagName:'VIDEO',readyState:4,paused:false,ended:false,webkitSupportsPresentationMode:()=>true,
+  getBoundingClientRect:()=>({width:1000,height:600,top:-800,bottom:-200})
+ });
+ const audio=Object.assign(new Media(),{tagName:'AUDIO',readyState:4,paused:false,getBoundingClientRect:()=>({width:0,height:0})});
+ f.document.querySelectorAll=selector=>selector==='video'?[hidden,f.video]:[hidden,f.video,audio];
+ assert.equal(f.api.element(),hidden);
+ assert.equal(f.api.pictureInPictureTarget(),f.video);
 });
 test('releasing a media page pauses playback and closes the page presentation',async()=>{
  const f=setup();await f.api.command({type:'play'});await f.api.command({type:'pip'});
@@ -79,7 +93,48 @@ test('closing PiP outside the app pauses even when its tab remains selected',asy
  const f=setup();await f.api.command({type:'play'});await f.api.command({type:'pip'});
  f.video.dispatchEvent(new Event('webkitpresentationmodechanged'));
  f.document.hidden=true;f.video.webkitPresentationMode='inline';f.video.dispatchEvent(new Event('webkitpresentationmodechanged'));
- assert.equal(f.video.paused,true);
+ assert.equal(f.api.state().pipHandoff,true);
+ f.drainTimers();
+ assert.equal(f.api.state().pipHandoff,false);assert.equal(f.video.paused,true);
+});
+
+test('a lock notification arriving after PiP dismissal keeps the already playing audio',async()=>{
+ const f=setup();await f.api.command({type:'play'});await f.api.command({type:'pip'});
+ f.video.dispatchEvent(new Event('webkitpresentationmodechanged'));
+ f.document.hidden=true;f.video.webkitPresentationMode='inline';
+ f.video.dispatchEvent(new Event('webkitpresentationmodechanged'));
+ f.api.setScreenLocked(true);f.api.setPageVisible(false);f.drainTimers();
+ assert.equal(f.video.paused,false);assert.equal(f.api.state().pipHandoff,true);
+ await f.api.command({type:'pause'});assert.equal(f.api.state().pipHandoff,false);
+ await f.video.play().catch(()=>{});assert.equal(f.video.paused,true);
+});
+
+test('playing PiP survives a lock even when ordinary background playback is off',async()=>{
+ const f=setup();f.api.setBackground(false);
+ await f.api.command({type:'play'});await f.api.command({type:'pip'});
+ f.video.webkitPresentationMode='inline';f.video.dispatchEvent(new Event('webkitpresentationmodechanged'));
+ f.document.hidden=true;f.document.dispatchEvent(new Event('visibilitychange'));
+ f.api.setScreenLocked(true);f.api.setPageVisible(false);f.drainTimers();
+ assert.equal(f.video.paused,false);assert.equal(f.api.state().pipHandoff,true);
+ await f.api.command({type:'pause'});
+ assert.equal(f.video.paused,true);assert.equal(f.api.state().pipHandoff,false);
+});
+
+test('a paused PiP does not start playing when the screen locks',async()=>{
+ const f=setup();await f.api.command({type:'pip'});f.video.dispatchEvent(new Event('webkitpresentationmodechanged'));
+ f.api.setScreenLocked(true);f.document.hidden=true;f.video.webkitPresentationMode='inline';
+ f.video.dispatchEvent(new Event('webkitpresentationmodechanged'));f.drainTimers();
+ assert.equal(f.video.paused,true);assert.equal(f.api.state().pipHandoff,false);
+});
+
+test('hiding the page during lock does not pause PiP before the presentation event arrives',async()=>{
+ const f=setup();f.api.setBackground(false);
+ await f.api.command({type:'play'});await f.api.command({type:'pip'});
+ f.api.setScreenLocked(true);f.document.hidden=true;f.video.webkitPresentationMode='inline';
+ f.api.setPageVisible(false);
+ assert.equal(f.api.state().pipHandoff,true);assert.equal(f.video.paused,false);
+ f.video.dispatchEvent(new Event('webkitpresentationmodechanged'));f.drainTimers();
+ assert.equal(f.video.paused,false);
 });
 
 test('a website cannot undo a pause made in the system PiP controls',async()=>{

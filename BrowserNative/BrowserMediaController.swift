@@ -123,7 +123,10 @@ final class BrowserMediaController: NSObject, WKScriptMessageHandler {
     func setPageVisible(_ view: WKWebView, visible: Bool, force: Bool = false) {
         guard let binding = bindings[ObjectIdentifier(view)], force || binding.pageVisible != visible else { return }
         binding.pageVisible = visible
-        if !visible, !(owner === view && snapshot["pip"] as? Bool == true) {
+        let pipIsOpen = snapshot["pip"] as? Bool == true
+        let continuingAudio = (UIApplication.shared.applicationState != .active || !UIApplication.shared.isProtectedDataAvailable)
+            && snapshot["pipHandoff"] as? Bool == true
+        if !visible, !(owner === view && (pipIsOpen || continuingAudio)) {
             // Covers cross-origin players that the main-frame adapter cannot inspect.
             view.pauseAllMediaPlayback(completionHandler: nil)
         }
@@ -143,12 +146,15 @@ final class BrowserMediaController: NSObject, WKScriptMessageHandler {
         for name in [UIApplication.protectedDataWillBecomeUnavailableNotification, UIApplication.protectedDataDidBecomeAvailableNotification] {
             observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
                 let locked = notification.name == UIApplication.protectedDataWillBecomeUnavailableNotification
-                Task { @MainActor in self?.setScreenLocked(locked) }
+                MainActor.assumeIsolated { self?.setScreenLocked(locked) }
             })
         }
         observers.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
-                guard let self, !BrowserPageScripts.backgroundEnabled, self.snapshot["pip"] as? Bool != true else { return }
+                guard let self else { return }
+                if !UIApplication.shared.isProtectedDataAvailable { self.setScreenLocked(true) }
+                guard !BrowserPageScripts.backgroundEnabled, self.snapshot["pip"] as? Bool != true,
+                      self.snapshot["pipHandoff"] as? Bool != true else { return }
                 try? self.command(["type": "pause"]) { _, _ in }
             }
         })

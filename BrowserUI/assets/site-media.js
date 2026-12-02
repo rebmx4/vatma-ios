@@ -2,9 +2,10 @@ function installAtmaMediaPage(options = {}) {
   if (window.__atmaMediaPage) { window.__atmaMediaPage.element ||= select; window.__atmaMediaPage.setBackground(options.background !== false); return; }
   let background = options.background !== false, lastSent = 0, current, interval;
   let pageVisible = options.visible !== false, screenLocked = options.screenLocked === true;
+  let pipVideo = null, pipHandoff = null, pipCloseTimer;
   let gesture = 0, gestureUntil = 0, playWrapped = false;
   let gesturePlayer = null;
-  const approved = new WeakSet(), requested = new WeakSet(), blockedAt = new WeakMap(), presentations = new WeakMap();
+  const approved = new WeakSet(), requested = new WeakSet(), blockedAt = new WeakMap();
   let visibilityOriginal, hiddenOriginal, visibilityPatched = false;
   const watched = new WeakSet(), playIntents = new WeakMap(), guardPauses = new WeakMap();
   const capturedStreams = new WeakSet(), seenCaptures = new WeakMap();
@@ -31,10 +32,27 @@ function installAtmaMediaPage(options = {}) {
     const all = [...document.querySelectorAll('video,audio')].filter(v=>v.readyState > 0);
     const pip = all.find(v=>v.webkitPresentationMode === 'picture-in-picture' || document.pictureInPictureElement === v);
     if (pip) return pip;
+    const leavingPiP=pipHandoff??pipVideo;
+    if(all.includes(leavingPiP)&&keepPiPAudio(leavingPiP))return leavingPiP;
+    return preferredMedia(all);
+  }
+  function preferredMedia(all) {
     const playing = all.filter(v=>!v.paused && !v.ended);
     return (playing.length ? playing : all).sort((a,b)=>{
       const area=v=>{const r=v.getBoundingClientRect();return r.width*r.height;};return area(b)-area(a);
     })[0] || null;
+  }
+  function canUsePiP(video) {
+    return video.tagName==='VIDEO' && !video.disablePictureInPicture &&
+      Boolean(video.webkitSupportsPresentationMode?.('picture-in-picture') || (document.pictureInPictureEnabled && video.requestPictureInPicture));
+  }
+  function pictureInPictureTarget() {
+    const videos=[...document.querySelectorAll('video')];
+    if(videos.some(inPiP))return null;
+    return preferredMedia(videos.filter(video=>{
+      const {width,height}=video.getBoundingClientRect();
+      return width>=100&&height>=64&&video.readyState>0&&!video.webkitDisplayingFullscreen&&elementOnScreen(video)&&canUsePiP(video);
+    }));
   }
   function state() {
     current = select(); const video = current;
@@ -42,8 +60,8 @@ function installAtmaMediaPage(options = {}) {
     const duration = Number.isFinite(video.duration) && video.duration >= 0 ? video.duration : null;
     return {available:true, title:String(document.title || '').slice(0,200), paused:video.paused,
       currentTime:Number.isFinite(video.currentTime)?Math.max(0,video.currentTime):0, duration,
-      pip:video.webkitPresentationMode === 'picture-in-picture' || document.pictureInPictureElement === video,
-      pipAvailable:Boolean(video.webkitSupportsPresentationMode?.('picture-in-picture') || (document.pictureInPictureEnabled && video.requestPictureInPicture)),
+      pip:inPiP(video), pipHandoff:keepPiPAudio(video),
+      pipAvailable:canUsePiP(video),
       downloadable:!!downloadURL(video), backgroundEnabled:background, live:duration === null};
   }
   function downloadURL(video = select()) {
@@ -70,7 +88,17 @@ function installAtmaMediaPage(options = {}) {
     return pageVisible && !realHidden() && (video.tagName==='AUDIO' || elementOnScreen(video));
   }
   function approve(video) { approved.add(video);requested.add(video);blockedAt.delete(video);playIntents.set(video,{}); }
-  function revoke(video) { approved.delete(video);blockedAt.set(video,gesture); }
+  function keepPiPAudio(video) {
+    const leavingPiP=pipHandoff===video||(pipVideo===video&&!inPiP(video));
+    return leavingPiP&&approved.has(video)&&!video.paused&&!video.ended;
+  }
+  function clearPiPHandoff(video) {
+    if(pipHandoff!==video)return;
+    clearTimeout(pipCloseTimer);
+    pipHandoff=null;
+    updateSiteVisibility();
+  }
+  function revoke(video) { clearPiPHandoff(video);approved.delete(video);blockedAt.set(video,gesture); }
   function pauseFromGuard(video) {
     if(!video.paused){
       const pending=guardPauses.get(video)||[];pending.push(playIntents.get(video));guardPauses.set(video,pending);
@@ -119,20 +147,46 @@ function installAtmaMediaPage(options = {}) {
     playWrapped=true;
   }catch{}
   function presentationChanged(video) {
-    const pip=inPiP(video),previous=presentations.get(video);presentations.set(video,pip);
-    // A lock may hide the system window without ending intentional listening.
-    if(previous && !pip && !(screenLocked&&background) && !inlineVisible(video))stop(video);
+    if(inPiP(video)){
+      pipVideo=video;
+      if(pipHandoff)clearPiPHandoff(pipHandoff);
+    }else if(pipVideo===video){
+      pipVideo=null;
+      if(approved.has(video)&&!video.paused&&(screenLocked||realHidden()||pageVisible)){
+        // The system can dismiss PiP before delivering either visibility or lock events.
+        clearTimeout(pipCloseTimer);
+        pipHandoff=video;
+        if(!screenLocked)pipCloseTimer=setTimeout(()=>{
+          if(pipHandoff!==video||screenLocked)return;
+          clearPiPHandoff(video);
+          if(!inPiP(video)&&!inlineVisible(video))stop(video);
+          report(true);
+        },1200);
+      }else if(!inlineVisible(video))stop(video);
+    }
+    updateSiteVisibility();
     report(true);
   }
   function setPageVisible(visible) {
     const next=visible===true;if(next===pageVisible)return;pageVisible=next;
     if(!pageVisible){
       gesturePlayer=null;
-      for(const video of document.querySelectorAll('video,audio'))if(!inPiP(video))stop(video);
+      for(const video of document.querySelectorAll('video,audio'))if(!inPiP(video)&&!(keepPiPAudio(video)&&(screenLocked||realHidden())))stop(video);
     }
     report(true);
   }
-  function setScreenLocked(locked) { screenLocked=locked===true; }
+  function setScreenLocked(locked) {
+    screenLocked=locked===true;
+    if(screenLocked&&pipHandoff)clearTimeout(pipCloseTimer);
+    if(!screenLocked)finishVisibleHandoff();
+  }
+  function finishVisibleHandoff(){
+    if(pipHandoff&&!screenLocked&&inlineVisible(pipHandoff)){
+      clearPiPHandoff(pipHandoff);
+      report(true);
+    }
+  }
+  document.addEventListener('visibilitychange',finishVisibleHandoff);
   for(const event of ['pointerdown','pointerup','mousedown','touchend','click','keydown'])document.addEventListener(event,e=>{
     if(!e.isTrusted||!pageVisible)return;
     gesture++;
@@ -142,7 +196,7 @@ function installAtmaMediaPage(options = {}) {
   function scan() {
     for (const video of document.querySelectorAll('video,audio')) if (!watched.has(video)) {
       watched.add(video);
-      presentations.set(video,inPiP(video));
+      if(inPiP(video))presentationChanged(video);
       video.addEventListener('play',event=>{enforcePlay(video,event);report(true);});
       video.addEventListener('pause',()=>didPause(video));
       video.addEventListener('ended',()=>{revoke(video);report(true);});
@@ -155,20 +209,22 @@ function installAtmaMediaPage(options = {}) {
   }
   function setBackground(value) {
     background = value === true;
-    // Only the video website sees a visible document while background listening
-    // is requested. This does not prevent iOS from suspending the application.
-    if (youtube && background && !visibilityPatched) {
+    updateSiteVisibility();
+    report(true);
+  }
+  function updateSiteVisibility() {
+    const keepVisible=youtube&&(background||pipVideo!==null||pipHandoff!==null);
+    if (keepVisible && !visibilityPatched) {
       visibilityOriginal=Object.getOwnPropertyDescriptor(document,'visibilityState');hiddenOriginal=Object.getOwnPropertyDescriptor(document,'hidden');
       try {Object.defineProperty(document,'visibilityState',{configurable:true,get:()=> 'visible'});Object.defineProperty(document,'hidden',{configurable:true,get:()=>false});visibilityPatched=true;}catch{}
-    } else if (visibilityPatched && !background) {
+    } else if (visibilityPatched && !keepVisible) {
       if (visibilityOriginal) Object.defineProperty(document,'visibilityState',visibilityOriginal);else delete document.visibilityState;
       if (hiddenOriginal) Object.defineProperty(document,'hidden',hiddenOriginal);else delete document.hidden;
       visibilityPatched=false;
     }
-    report(true);
   }
-  async function command(body) {
-    const video = select(); if (!video) throw new Error('No playable video or audio on this page.');
+  async function command(body, video = select()) {
+    if (!video) throw new Error('No playable video or audio on this page.');
     switch (body?.type) {
       case 'play': approve(video);await video.play(); break;
       case 'pause': stop(video); break;
@@ -183,6 +239,7 @@ function installAtmaMediaPage(options = {}) {
         if (video.webkitSupportsPresentationMode?.('picture-in-picture') && video.webkitSetPresentationMode) video.webkitSetPresentationMode('picture-in-picture');
         else if (document.pictureInPictureEnabled && video.requestPictureInPicture) await video.requestPictureInPicture();
         else throw new Error('Picture in Picture is not available for this video.');
+        if(inPiP(video))presentationChanged(video);
         break;
       default: throw new Error('Unsupported media command.');
     }
@@ -196,7 +253,7 @@ function installAtmaMediaPage(options = {}) {
     if (document.pictureInPictureElement && document.exitPictureInPicture) await document.exitPictureInPicture();
     report(true); return state();
   }
-  window.__atmaMediaPage={state,element:select,downloadURL,command,setBackground,setPageVisible,setScreenLocked,release};
+  window.__atmaMediaPage={state,element:select,pictureInPictureTarget,downloadURL,command,setBackground,setPageVisible,setScreenLocked,release};
   const observer = new MutationObserver(scan); observer.observe(document,{childList:true,subtree:true});
   setBackground(background); scan(); interval=setInterval(scan,1500);
   window.addEventListener('pagehide',()=>report(true));

@@ -34,29 +34,31 @@ function installAtmaVideoControls({accent,shineCSS=''}={}) {
   setAccent(accent);
   let lastInteraction=Date.now(),queued=false,frame,stopped=false;
   const listeners=[];
-  function listen(target,type,callback){target.addEventListener(type,callback,{passive:true});listeners.push(()=>target.removeEventListener(type,callback));}
+  function listen(target,type,callback,capture=false){target.addEventListener(type,callback,{passive:true,capture});listeners.push(()=>target.removeEventListener(type,callback,capture));}
   function visible(element,stop){
     for(let e=element;e&&e!==stop;e=e.parentElement){const s=getComputedStyle(e);if(s.display==='none'||s.visibility==='hidden'||Number(s.opacity)===0)return false;}
     return true;
   }
   function placeButton(){
-    const media=window.__atmaMediaPage,video=media?.element?.(),state=media?.state();
-    if(!video||video.tagName!=='VIDEO'||video.disablePictureInPicture||!state?.pipAvailable||state.pip||video.webkitDisplayingFullscreen)return false;
+    const video=window.__atmaMediaPage?.pictureInPictureTarget?.();
+    if(!video)return false;
     const r=video.getBoundingClientRect();
     if(r.width<100||r.height<64||r.bottom<=0||r.top>=innerHeight||r.right<=0||r.left>=innerWidth||!visible(video))return false;
     const player=video.closest('.player-container,#player-container-id,ytm-player')||video.closest('.html5-video-player,#player')||video.parentElement;
-    const candidates=[...player.querySelectorAll('.ytp-fullscreen-button,.fullscreen-button,.player-controls-fullscreen-button,button[aria-label],[role="button"][aria-label],button[title]')];
-    const fullscreen=candidates.find(e=>/fullscreen|full screen|полноэкран|на весь экран/i.test(`${e.className} ${e.getAttribute('aria-label')} ${e.getAttribute('title')}`));
+    const candidates=[...(player?.querySelectorAll('.ytp-fullscreen-button,.fullscreen-button,.player-controls-fullscreen-button,button[aria-label],[role="button"][aria-label],button[title]')||[])];
+    const fullscreen=candidates.filter(e=>/fullscreen|full screen|полноэкран|на весь экран/i.test(`${e.className} ${e.getAttribute('aria-label')} ${e.getAttribute('title')}`));
     let left,top;
-    if(fullscreen){
-      const f=fullscreen.getBoundingClientRect();
-      if(f.width<1||f.height<1||!visible(fullscreen))return false;
+    if(fullscreen.length){
+      // YouTube can retain hidden fullscreen controls when it replaces the active player.
+      const f=fullscreen.filter(e=>visible(e)).map(e=>e.getBoundingClientRect()).find(rect=>{
+        const x=rect.left+rect.width/2,y=rect.top+rect.height/2;
+        return rect.width>0&&rect.height>0&&x>=r.left&&x<=r.right&&y>=r.top&&y<=r.bottom;
+      });
+      if(!f)return false;
       left=f.left-44;top=f.top+(f.height-44)/2;
     }else{
-      // Native controls live in a closed shadow tree. Keep the fallback above
-      // their control bar instead of covering playback or the seek timeline.
-      if(!video.paused&&Date.now()-lastInteraction>3200)return false;
-      if(r.height<128)return false;
+      // Native controls live in a closed shadow tree. Keep the fallback above their timeline.
+      if((!video.paused&&Date.now()-lastInteraction>3200)||r.height<128)return false;
       left=r.right-136;top=r.bottom-122;
     }
     left=Math.max(0,Math.min(innerWidth-44,left));top=Math.max(0,Math.min(innerHeight-44,top));
@@ -73,11 +75,11 @@ function installAtmaVideoControls({accent,shineCSS=''}={}) {
   button.addEventListener('click',event=>{
     event.preventDefault();event.stopPropagation();
     // Call before yielding so the browser retains the actual user activation.
-    const operation=window.__atmaMediaPage.command({type:'pip'});
+    const operation=window.__atmaMediaPage.command({type:'pip'},window.__atmaMediaPage.pictureInPictureTarget());
     Promise.resolve(operation).catch(()=>{}).finally(schedule);
   });
-  for(const event of ['pointerdown','pointermove','touchstart'])listen(document,event,interact);
-  for(const event of ['scroll','fullscreenchange'])listen(document,event,schedule);
+  for(const event of ['pointerdown','pointermove','touchstart'])listen(document,event,interact,true);
+  for(const event of ['scroll','fullscreenchange','visibilitychange'])listen(document,event,schedule);
   listen(window,'resize',schedule);
   const timer=setInterval(render,500);
   window.__atmaVideoControls={version:2,refresh:render,setAccent,dispose(){stopped=true;clearInterval(timer);cancelAnimationFrame(frame);for(const remove of listeners)remove();host.remove();delete window.__atmaVideoControls;}};

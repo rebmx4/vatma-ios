@@ -3,10 +3,17 @@ import WebKit
 
 @MainActor
 final class BrowserUIStartup: NSObject {
+    enum Trigger: String {
+        case launch, webContentTerminated, listenerInterrupted, manualRetry, foregroundAfterFailure
+    }
+
     private unowned let browser: BrowserController
     private let cover = UIView()
     private let message = UILabel()
+    private let restartHint = UILabel()
     private let retryButton = UIButton(type: .system)
+    private let diagnosticsButton = UIButton(type: .system)
+    private var diagnostics: [String] = []
     private var startupID: UUID?
     private var attemptID: String?
     private var navigation: WKNavigation?
@@ -27,9 +34,16 @@ final class BrowserUIStartup: NSObject {
         message.textAlignment = .center
         message.numberOfLines = 0
         message.textColor = .label
-        retryButton.setTitle("Повторить", for: .normal)
-        retryButton.addAction(UIAction { [weak self] _ in self?.start(recreateUI: true) }, for: .touchUpInside)
-        let stack = UIStackView(arrangedSubviews: [message, retryButton])
+        restartHint.font = .preferredFont(forTextStyle: .subheadline)
+        restartHint.adjustsFontForContentSizeCategory = true
+        restartHint.textAlignment = .center
+        restartHint.numberOfLines = 0
+        restartHint.textColor = .secondaryLabel
+        restartHint.text = "Если этот экран появится снова, полностью закройте ATMA и откройте её заново."
+        retryButton.setTitle("Попробовать ещё раз", for: .normal)
+        retryButton.addAction(UIAction { [weak self] _ in self?.start(.manualRetry) }, for: .touchUpInside)
+        diagnosticsButton.addAction(UIAction { [weak self] _ in self?.copyDiagnostics() }, for: .touchUpInside)
+        let stack = UIStackView(arrangedSubviews: [message, restartHint, retryButton, diagnosticsButton])
         stack.axis = .vertical
         stack.spacing = 12
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -44,22 +58,27 @@ final class BrowserUIStartup: NSObject {
         ])
     }
 
-    func start(recreateUI: Bool = false) {
+    func start(_ trigger: Trigger = .launch) {
         guard startupID == nil else { return }
         let id = UUID()
         startupID = id
         retryCount = 0
         failed = false
+        diagnostics = [trigger.rawValue]
         if cover.superview == nil {
             cover.frame = browser.view.bounds
             cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             browser.view.addSubview(cover)
         }
         message.text = "Загрузка ATMA…"
+        restartHint.isHidden = true
         retryButton.isHidden = true
-        if recreateUI { browser.installBrowserUI() }
+        diagnosticsButton.isHidden = true
+        diagnosticsButton.setTitle("Скопировать отчёт", for: .normal)
+        let restartServer = trigger == .manualRetry || trigger == .foregroundAfterFailure
+        if restartServer || trigger == .webContentTerminated { browser.installBrowserUI() }
         browser.ui.accessibilityElementsHidden = true
-        load(startup: id)
+        load(startup: id, restartServer: restartServer)
     }
 
     func receiveReady(attemptID: String, stylesReady: Bool) {
@@ -74,14 +93,19 @@ final class BrowserUIStartup: NSObject {
     func navigationFailed(_ navigation: WKNavigation?, error: NSError) {
         guard let navigation, navigation === self.navigation else { return }
         if error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled { return }
-        retry("Navigation failed: \(error.domain) \(error.code)")
+        retry("Navigation failed: \(Self.errorCode(error))")
+    }
+
+    func navigationFinished(_ navigation: WKNavigation?) {
+        guard let navigation, navigation === self.navigation else { return }
+        diagnostics.append("Navigation finished")
     }
 
     func processDidTerminate() {
         if attemptID != nil {
             retry("WebKit UI process terminated", recreateUI: true)
         } else if startupID == nil {
-            start(recreateUI: true)
+            start(.webContentTerminated)
         }
     }
 
@@ -89,14 +113,15 @@ final class BrowserUIStartup: NSObject {
         if attemptID != nil {
             retry("Local UI listener was interrupted")
         } else if startupID == nil {
-            start()
+            start(.listenerInterrupted)
         }
     }
 
-    private func load(startup: UUID) {
+    private func load(startup: UUID, restartServer: Bool) {
         clearNavigation()
         browser.ui.stopLoading()
-        browser.server.start(onInterruption: { [weak self] in self?.listenerInterrupted() }) { [weak self] result in
+        diagnostics.append("Attempt \(retryCount + 1)" + (restartServer ? " (listener restart)" : ""))
+        browser.server.start(restart: restartServer, onInterruption: { [weak self] in self?.listenerInterrupted() }) { [weak self] result in
             guard let self, self.startupID == startup else { return }
             switch result {
             case .success(let url):
@@ -106,7 +131,7 @@ final class BrowserUIStartup: NSObject {
                 }
                 self.navigate(to: url)
             case .failure(let error):
-                self.showFailure("Local UI server: \(error.localizedDescription)")
+                self.showFailure("Local UI server: \(Self.errorCode(error as NSError))")
             }
         }
     }
@@ -119,6 +144,7 @@ final class BrowserUIStartup: NSObject {
         ])
         attemptID = id
         navigation = browser.ui.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
+        guard navigation != nil else { retry("Navigation did not start"); return }
         watchNavigation()
     }
 
@@ -135,12 +161,14 @@ final class BrowserUIStartup: NSObject {
 
     private func retry(_ reason: String, recreateUI: Bool = false) {
         guard let startupID, retryCount < 2 else { showFailure(reason); return }
+        diagnostics.append(reason)
         LocalUIServer.diagnostic("Retrying startup: \(reason)")
         retryCount += 1
-        let rebuild = recreateUI || retryCount == 2
+        let restartServer = retryCount == 2
+        let rebuild = recreateUI || restartServer
         clearNavigation()
         browser.ui.stopLoading()
-        message.text = "Восстанавливаем интерфейс ATMA…"
+        message.text = "Открываем ATMA заново…"
         let delay = retryCount == 1 ? 150 : 500
         scheduledRetry = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(delay))
@@ -150,7 +178,7 @@ final class BrowserUIStartup: NSObject {
                 self.browser.installBrowserUI()
                 self.browser.ui.accessibilityElementsHidden = true
             }
-            self.load(startup: startupID)
+            self.load(startup: startupID, restartServer: restartServer)
         }
     }
 
@@ -161,9 +189,31 @@ final class BrowserUIStartup: NSObject {
         startupID = nil
         failed = true
         browser.ui.stopLoading()
-        LocalUIServer.diagnostic("Startup failed: \(reason)")
-        message.text = "Не удалось загрузить интерфейс ATMA."
+        diagnostics.append(reason)
+        NSLog("[ATMA UI] Startup failed: %@", diagnostics.joined(separator: " | "))
+        message.text = "ATMA пока не открылась."
+        restartHint.isHidden = false
         retryButton.isHidden = false
+        diagnosticsButton.isHidden = false
+    }
+
+    private func copyDiagnostics() {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+        let heading = "ATMA \(version) (\(build)), iOS \(UIDevice.current.systemVersion)"
+        UIPasteboard.general.setItems([["public.utf8-plain-text": ([heading] + diagnostics).joined(separator: "\n")]],
+                                      options: [.localOnly: true])
+        diagnosticsButton.setTitle("Отчёт скопирован", for: .normal)
+    }
+
+    private static func errorCode(_ error: NSError) -> String {
+        switch error.domain {
+        case NSURLErrorDomain: return "URL \(error.code)"
+        case WKError.errorDomain: return "WebKit \(error.code)"
+        case NSPOSIXErrorDomain: return "POSIX \(error.code)"
+        case NSCocoaErrorDomain: return "Cocoa \(error.code)"
+        default: return "code \(error.code)"
+        }
     }
 
     @objc private func suspended(_ notification: Notification) {
@@ -174,7 +224,7 @@ final class BrowserUIStartup: NSObject {
 
     @objc private func resumed(_ notification: Notification) {
         backgrounded = false
-        if failed { start(recreateUI: true) }
+        if failed { start(.foregroundAfterFailure) }
         else { watchNavigation() }
     }
 

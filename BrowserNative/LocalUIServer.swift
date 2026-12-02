@@ -59,18 +59,20 @@ final class LocalUIServer {
         return resources
     }
 
-    func start(onInterruption: (() -> Void)? = nil, completion: @escaping (Result<URL, Error>) -> Void) {
+    func start(restart: Bool = false, onInterruption: (() -> Void)? = nil,
+               completion: @escaping (Result<URL, Error>) -> Void) {
         queue.async { [weak self] in
             guard let self else { return }
             if let onInterruption { self.interruption = onInterruption }
             let port = self.port
-            if port != 0 {
+            if port != 0 && !restart {
                 let url = self.interfaceURL(port)
                 DispatchQueue.main.async { completion(.success(url)) }
                 return
             }
             self.startRequests.append(completion)
             guard self.startRequests.count == 1 else { return }
+            if port != 0 { self.stopListener() }
             self.retryIndex = 0
             do {
                 if self.resources.isEmpty {
@@ -148,14 +150,7 @@ final class LocalUIServer {
 
     private func listenerFailed(_ error: Error) {
         let interrupted = port != 0
-        setPort(0)
-        deadline?.cancel()
-        deadline = nil
-        listenerID = nil
-        listener?.cancel()
-        listener = nil
-        connections.values.forEach { $0.cancel() }
-        connections.removeAll()
+        stopListener()
         Self.diagnostic("Local UI listener failed: \(error)")
         if interrupted {
             let notify = interruption
@@ -167,6 +162,17 @@ final class LocalUIServer {
         } else {
             finishStart(.failure(error))
         }
+    }
+
+    private func stopListener() {
+        setPort(0)
+        deadline?.cancel()
+        deadline = nil
+        listenerID = nil
+        listener?.cancel()
+        listener = nil
+        connections.values.forEach { $0.cancel() }
+        connections.removeAll()
     }
 
     private func finishStart(_ result: Result<URL, Error>) {
