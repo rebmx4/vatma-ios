@@ -106,6 +106,25 @@ class TestFlightGroupsTest(unittest.TestCase):
         assign.assert_called_once_with("new-build", {store.INTERNAL_GROUP: "team"})
         external.assert_not_called()
 
+    def test_regular_delivery_includes_all_existing_gaga_groups(self):
+        inventory = [
+            group("team", store.INTERNAL_GROUP, internal=True, hasAccessToAllBuilds=True),
+            group("internal-manual", "Additional internal", internal=True, hasAccessToAllBuilds=False),
+            group("public", store.EXTERNAL_GROUP),
+            group("private", store.ADDRESSED_GROUP),
+        ]
+        statuses = {"internalBuildState": "READY_FOR_BETA_TESTING", "externalBuildState": "IN_BETA_TESTING"}
+        with patch.object(store, "wait_for_build", return_value="new-build"), \
+                patch.object(store, "beta_groups", return_value=inventory), \
+                patch.object(store, "assign_groups") as assign, \
+                patch.object(store, "read", return_value={"data": {"attributes": statuses}}), \
+                patch.object(store, "enable_public_link", return_value=True) as enable_public:
+            store.verify("1.0.0", "23")
+        assign.assert_called_once_with("new-build", {
+            "Additional internal": "internal-manual", store.EXTERNAL_GROUP: "public", store.ADDRESSED_GROUP: "private",
+        })
+        enable_public.assert_called_once_with("public")
+
 
 if __name__ == "__main__":
     unittest.main()

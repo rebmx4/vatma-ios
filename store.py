@@ -346,8 +346,8 @@ def verify(version, number, *, internal_only=False, recipient=None):
     if recipient is not None:
         verify_addressed_build(version, number, build_id, recipient)
         return
-    team = internal_group()
     if internal_only:
+        team = internal_group()
         if not team["attributes"].get("hasAccessToAllBuilds", False):
             assign_groups(build_id, {INTERNAL_GROUP: team["id"]})
         beta = read(f"/v1/builds/{build_id}/buildBetaDetail", **{
@@ -356,11 +356,14 @@ def verify(version, number, *, internal_only=False, recipient=None):
         print(f"Internal TestFlight {version} ({number}) · {INTERNAL_GROUP}: {beta['internalBuildState']}", flush=True)
         return
     group_id = ensure_external_group()
-    groups = {EXTERNAL_GROUP: group_id}
-    if not team["attributes"].get("hasAccessToAllBuilds", False):
-        groups[INTERNAL_GROUP] = team["id"]
+    # The app-scoped list includes secondary private groups and automatically linked internal groups.
+    inventory = beta_groups()
+    groups = {group["attributes"]["name"]: group["id"] for group in inventory
+              if not group["attributes"].get("hasAccessToAllBuilds", False)}
+    groups[EXTERNAL_GROUP] = group_id
     assign_groups(build_id, groups)
-    print(f"Verified TestFlight groups: {INTERNAL_GROUP}, {EXTERNAL_GROUP}", flush=True)
+    group_names = sorted({group["attributes"]["name"] for group in inventory} | {EXTERNAL_GROUP})
+    print("Verified TestFlight groups: " + ", ".join(group_names), flush=True)
 
     beta = read(f"/v1/builds/{build_id}/buildBetaDetail", **{
         "fields[buildBetaDetails]": "internalBuildState,externalBuildState",
@@ -369,7 +372,8 @@ def verify(version, number, *, internal_only=False, recipient=None):
     external = submit_external_review(build_id, external)
     print(f"Internal TestFlight {internal}; external TestFlight {external}", flush=True)
     if os.environ.get("GITHUB_ACTIONS") == "true":
-        print(f"::notice title=Gaga TestFlight status::{version} ({number}) · {INTERNAL_GROUP}: {internal} · {EXTERNAL_GROUP}: {external}", flush=True)
+        print(f"::notice title=Gaga TestFlight status::{version} ({number}) · internal: {internal} · "
+              f"external: {external} · groups: {', '.join(group_names)}", flush=True)
 
     try:
         enabled = enable_public_link(group_id)
