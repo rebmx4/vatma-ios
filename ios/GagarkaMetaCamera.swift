@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreMedia
 import MWDATCamera
 import MWDATCore
@@ -68,11 +69,11 @@ final class GagarkaMetaCamera: ObservableObject {
     private var voiceVideoPhotoTimeout: Task<Void, Never>?
     #if GAGA_LEO_JOURNAL
     enum CommandVideoResult {
-        case saved(URL), cancelled, failed(String)
+        case saved(GagarkaLeoClipWriter.Clip), cancelled, failed(String)
     }
 
     @Published private(set) var commandVideoPhase = GagarkaLeoVideoPhase.idle
-    private var commandVideo: GagarkaLeoTestVideoWriter?
+    private var commandVideo: GagarkaLeoClipWriter?
     private var commandVideoStarted: (() -> Void)?
     private var commandVideoEnded: ((CommandVideoResult) -> Void)?
     private var commandVideoLimit: Task<Void, Never>?
@@ -337,10 +338,11 @@ final class GagarkaMetaCamera: ObservableObject {
             completion(.failed("Камера пока недоступна. Проверь связь с Ray-Ban."))
             return
         }
-        guard let recording = try? GagarkaLeoTestVideoWriter() else {
+        guard let url = try? leoTestMediaURL(fileExtension: "mov") else {
             completion(.failed("Не удалось подготовить файл для записи видео."))
             return
         }
+        let recording = GagarkaLeoClipWriter(url: url)
         commandVideo = recording
         commandVideoStarted = onFirstFrame
         commandVideoEnded = completion
@@ -414,10 +416,15 @@ final class GagarkaMetaCamera: ObservableObject {
         if voiceCameraSession || commandVideo != nil { stop(reason: "voice_test_stopped") }
     }
 
-    private func appendCommandVideo(_ sample: CMSampleBuffer) {
+    func appendCommandAudio(_ buffer: AVAudioPCMBuffer, receivedAt: ContinuousClock.Instant) {
+        guard commandVideoPhase == .recording else { return }
+        commandVideo?.appendAudio(buffer, receivedAt: receivedAt)
+    }
+
+    private func appendCommandVideo(_ sample: CMSampleBuffer, receivedAt: ContinuousClock.Instant) {
         guard let commandVideo else { return }
         do {
-            if try commandVideo.append(sample) {
+            if try commandVideo.appendVideo(sample, receivedAt: receivedAt) {
                 commandVideoPhase = .recording
                 clearCommandVideoDeadline()
                 record("clip", result: "first_frame")
@@ -467,11 +474,15 @@ final class GagarkaMetaCamera: ObservableObject {
         record("clip", result: "saving")
         let id = operationID
         Task {
-            let file = await writing.finish()
+            let clip = await writing.finish()
             commandVideoPhase = .idle
-            GagarkaLeoMediaLog.record("camera \(id) clip=\(file == nil ? "save_failed" : "saved")")
-            if let file { complete(.saved(file)) }
-            else { complete(.failed("Не удалось сохранить ролик на iPhone.")) }
+            if let clip {
+                GagarkaLeoMediaLog.record("camera \(id) clip=saved audio=\(clip.audio.rawValue)")
+                complete(.saved(clip))
+            } else {
+                GagarkaLeoMediaLog.record("camera \(id) clip=save_failed")
+                complete(.failed("Не удалось сохранить ролик на iPhone."))
+            }
         }
     }
     #endif
@@ -665,6 +676,7 @@ final class GagarkaMetaCamera: ObservableObject {
                 }
                 #if GAGA_LEO_JOURNAL
                 let sample = frame.sampleBuffer
+                let receivedAt = ContinuousClock.now
                 #endif
                 Task { @MainActor in
                     guard let self, self.operationID == id, self.voiceCaptureDidStop == nil else { return }
@@ -674,7 +686,7 @@ final class GagarkaMetaCamera: ObservableObject {
                     #endif
                     self.receiveFrame(image)
                     #if GAGA_LEO_JOURNAL
-                    self.appendCommandVideo(sample)
+                    self.appendCommandVideo(sample, receivedAt: receivedAt)
                     #endif
                 }
             }.store(in: cameraListeners)

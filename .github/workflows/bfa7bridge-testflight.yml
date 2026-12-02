@@ -43,6 +43,10 @@
           }
         },
         {
+          "name": "Test Leo clip audio and silent fallback",
+          "run": "set -euo pipefail\nswiftc -swift-version 5 ios/GagarkaLeoClipWriter.swift leo_clip_writer_test.swift -o \"$RUNNER_TEMP/leo-clip-writer-test\"\n\"$RUNNER_TEMP/leo-clip-writer-test\""
+        },
+        {
           "name": "Prepare and verify the iOS project",
           "run": "set -euo pipefail\nif [[ \"$GITHUB_REF_NAME\" == 'test/gaga-standalone-20261129' || \"$GAGA_TESTFLIGHT_INTERNAL_ONLY\" == '1' || \"$GAGA_TESTFLIGHT_ADDRESSED\" == '1' ]]; then\n  python3 -B prepare.py \"$RUNNER_TEMP/BFA7Bridge\" --leo-journal\nelse\n  python3 -B prepare.py \"$RUNNER_TEMP/BFA7Bridge\"\nfi\nxcodebuild -version\napp=\"$RUNNER_TEMP/BFA7Bridge/BFA7Bridge\"\nplutil -lint \"$app/Info.plist\" \"$app/BFA7Bridge.entitlements\" \"$app/PrivacyInfo.xcprivacy\"\nxcodebuild -list -project \"$RUNNER_TEMP/BFA7Bridge/BFA7Bridge.xcodeproj\""
         },

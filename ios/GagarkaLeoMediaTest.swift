@@ -11,7 +11,7 @@ final class GagarkaLeoMediaTest: ObservableObject {
     @Published private(set) var heard = ""
     @Published private(set) var photoData: Data?
     @Published private(set) var photoURLs: [URL] = []
-    @Published private(set) var videoURLs: [URL] = []
+    @Published private(set) var clips: [GagarkaLeoClipWriter.Clip] = []
     @Published private(set) var audioActive = false
     @Published private(set) var audioURL: URL?
     @Published private(set) var translationRequest: TranslationRequest?
@@ -63,7 +63,7 @@ final class GagarkaLeoMediaTest: ObservableObject {
         status = "Жду микрофон Ray-Ban"
     }
 
-    func process(_ samples: [Float], rate: Double) {
+    func process(_ samples: [Float], rate: Double, receivedAt: ContinuousClock.Instant) {
         guard testing, !samples.isEmpty else { return }
         let now = ContinuousClock().now
         if videoPhase.canStop, let lastAudioAt, now - lastAudioAt > .milliseconds(750) {
@@ -72,7 +72,8 @@ final class GagarkaLeoMediaTest: ObservableObject {
         lastAudioAt = now
         recordAudioState("rayban_samples")
         if request == nil, Date.now >= retryAfter { beginRecognition() }
-        guard request != nil || audioActive else { return }
+        let recordingVideo = videoPhase == .recording
+        guard request != nil || audioActive || recordingVideo else { return }
         if firstFormat?.sampleRate != rate {
             firstFormat = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1)
         }
@@ -85,6 +86,7 @@ final class GagarkaLeoMediaTest: ObservableObject {
         }
         if audioActive { appendAudio(buffer) }
         if !synthesizer.isSpeaking || videoPhase.canStop || audioActive { request?.append(buffer) }
+        if recordingVideo { GagarkaMetaCamera.shared.appendCommandAudio(buffer, receivedAt: receivedAt) }
     }
 
     func checkAudioInput(routeReady: Bool) {
@@ -395,11 +397,11 @@ final class GagarkaLeoMediaTest: ObservableObject {
             self.status = "Видео записывается. Скажи «Стоп»"
         }) { [weak self] result in
             guard let self else { return }
-            if case .saved(let file) = result { self.videoURLs.append(file) }
+            if case .saved(let clip) = result { self.clips.append(clip) }
             guard self.generation == id else { return }
             switch result {
-            case .saved:
-                self.status = "Видео сохранено на iPhone"
+            case .saved(let clip):
+                self.status = "Видео сохранено · \(clip.audio.label)"
             case .cancelled:
                 self.status = "Запуск видео отменён"
             case .failed(let message):
@@ -503,13 +505,16 @@ struct GagarkaLeoMediaTestView: View {
                     Button("Озвучить перевод") { tester.speakTranslation() }
                 }
             }
-            if !tester.videoURLs.isEmpty {
-                Section {
-                    ForEach(Array(tester.videoURLs.enumerated().reversed()), id: \.element) { index, clip in
-                        ShareLink(item: clip) { Label("Ролик \(index + 1)", systemImage: "square.and.arrow.up") }
+            if !tester.clips.isEmpty {
+                Section("Ролики") {
+                    ForEach(Array(tester.clips.enumerated().reversed()), id: \.element.url) { index, clip in
+                        ShareLink(item: clip.url) {
+                            VStack(alignment: .leading) {
+                                Label("Ролик \(index + 1)", systemImage: "square.and.arrow.up")
+                                Text(clip.audio.label).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
                     }
-                } footer: {
-                    Text("Проверочный ролик без звуковой дорожки хранится на iPhone.")
                 }
             }
             Section {
@@ -535,64 +540,7 @@ struct GagarkaLeoMediaTestView: View {
     }
 }
 
-@MainActor
-final class GagarkaLeoTestVideoWriter {
-    private var writer: AVAssetWriter?
-    private var input: AVAssetWriterInput?
-    private var last: CMTime?
-    private let url: URL
-
-    init() throws {
-        url = try leoTestMediaURL(fileExtension: "mov")
-    }
-
-    func append(_ frame: CMSampleBuffer) throws -> Bool {
-        guard let description = CMSampleBufferGetFormatDescription(frame),
-              CMSampleBufferGetImageBuffer(frame) != nil else { return false }
-        let time = CMSampleBufferGetPresentationTimeStamp(frame)
-        guard time.isNumeric, last.map({ time > $0 }) ?? true else { return false }
-        if writer == nil {
-            let size = CMVideoFormatDescriptionGetDimensions(description)
-            let video = try AVAssetWriter(outputURL: url, fileType: .mov)
-            let track = AVAssetWriterInput(mediaType: .video, outputSettings: [
-                AVVideoCodecKey: AVVideoCodecType.h264,
-                AVVideoWidthKey: Int(size.width),
-                AVVideoHeightKey: Int(size.height)
-            ])
-            track.expectsMediaDataInRealTime = true
-            guard video.canAdd(track) else { throw CocoaError(.fileWriteUnknown) }
-            video.add(track)
-            writer = video
-            input = track
-            guard video.startWriting() else { throw video.error ?? CocoaError(.fileWriteUnknown) }
-            video.startSession(atSourceTime: time)
-        }
-        guard let input, input.isReadyForMoreMediaData else { return false }
-        guard input.append(frame) else { throw writer?.error ?? CocoaError(.fileWriteUnknown) }
-        let first = last == nil
-        last = time
-        return first
-    }
-
-    func finish() async -> URL? {
-        if let writer, writer.status == .writing, last != nil {
-            input?.markAsFinished()
-            await writer.finishWriting()
-            if writer.status == .completed { return url }
-        } else {
-            writer?.cancelWriting()
-        }
-        try? FileManager.default.removeItem(at: url)
-        return nil
-    }
-
-    func discard() {
-        writer?.cancelWriting()
-        try? FileManager.default.removeItem(at: url)
-    }
-}
-
-private func leoTestMediaURL(fileExtension: String) throws -> URL {
+func leoTestMediaURL(fileExtension: String) throws -> URL {
     let root = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                            appropriateFor: nil, create: true)
     var folder = root.appendingPathComponent("LeoMediaTests", isDirectory: true)

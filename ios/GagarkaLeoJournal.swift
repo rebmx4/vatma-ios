@@ -101,6 +101,7 @@ final class GagarkaLeoJournal: ObservableObject {
     private struct AudioPacket: Sendable {
         let samples: [Float]
         let endTime: Date
+        let receivedAt: ContinuousClock.Instant
     }
 
     func refresh() async {
@@ -359,7 +360,8 @@ final class GagarkaLeoJournal: ObservableObject {
                 capturedPeak.withLock { $0 = max($0, peak) }
             }
             let samples = Array(UnsafeBufferPointer(start: channel, count: Int(packet.frameLength)))
-            if case .dropped = writer.yield(AudioPacket(samples: samples, endTime: Date())) {
+            let audio = AudioPacket(samples: samples, endTime: Date(), receivedAt: ContinuousClock.now)
+            if case .dropped = writer.yield(audio) {
                 writer.finish()
             }
         }
@@ -417,7 +419,9 @@ final class GagarkaLeoJournal: ObservableObject {
                         status = "Слушаю через Ray-Ban"
                     }
                     if commandMode {
-                        if running, isMediaTesting, hasGlassesRoute { mediaTester.process(packet.samples, rate: rate) }
+                        if running, isMediaTesting, hasGlassesRoute {
+                            mediaTester.process(packet.samples, rate: rate, receivedAt: packet.receivedAt)
+                        }
                         continue
                     }
                     let instant = ContinuousClock.now
