@@ -17,14 +17,30 @@ struct LeoClipWriterTest {
         let audioTracks = try await mixed.loadTracks(withMediaType: .audio)
         precondition(videoTracks.count == 1 && audioTracks.count == 1)
         let reader = try AVAssetReader(asset: mixed)
-        let audioOutput = AVAssetReaderTrackOutput(track: audioTracks[0], outputSettings: nil)
+        let audioOutput = AVAssetReaderTrackOutput(track: audioTracks[0], outputSettings: [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVLinearPCMBitDepthKey: 16,
+            AVLinearPCMIsFloatKey: false,
+            AVLinearPCMIsBigEndianKey: false
+        ])
         guard reader.canAdd(audioOutput) else { preconditionFailure("Cannot read the audio track") }
         reader.add(audioOutput)
         precondition(reader.startReading())
-        guard let sample = audioOutput.copyNextSampleBuffer(), let bytes = CMSampleBufferGetDataBuffer(sample) else {
-            preconditionFailure("The sound track did not contain samples")
+        var hasSignal = false
+        while let sample = audioOutput.copyNextSampleBuffer() {
+            guard let bytes = CMSampleBufferGetDataBuffer(sample) else { continue }
+            let length = CMBlockBufferGetDataLength(bytes)
+            guard length > 0 else { continue }
+            var pcm = [UInt8](repeating: 0, count: length)
+            let copied = pcm.withUnsafeMutableBytes { destination in
+                CMBlockBufferCopyDataBytes(bytes, atOffset: 0, dataLength: length, destination: destination.baseAddress!)
+            }
+            if copied == noErr, pcm.contains(where: { $0 != 0 }) {
+                hasSignal = true
+                break
+            }
         }
-        precondition(CMBlockBufferGetDataLength(bytes) > 0)
+        precondition(hasSignal, "The sound track contained no audible samples (\(reader.status.rawValue), \(String(describing: reader.error)))")
         reader.cancelReading()
 
         for offset in [nil, 2.0] as [Double?] {
