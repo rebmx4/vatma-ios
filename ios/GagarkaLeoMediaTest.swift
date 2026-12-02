@@ -27,7 +27,6 @@ final class GagarkaLeoMediaTest: ObservableObject {
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
     private var session = UUID()
-    private var lastCommandEnd: TimeInterval = -.infinity
     private var lastCommandPosition = 0
     private var lastCommandWordCount = 0
     private var lastAudioAt: ContinuousClock.Instant?
@@ -52,7 +51,6 @@ final class GagarkaLeoMediaTest: ObservableObject {
         }
         guard permission == .authorized else { throw MediaTestError.speechPermission }
         guard recognizer?.supportsOnDeviceRecognition == true else { throw MediaTestError.localSpeech }
-        lastCommandEnd = -.infinity
         retryAfter = .distantPast
         testing = true
         lastAudioAt = nil
@@ -117,14 +115,12 @@ final class GagarkaLeoMediaTest: ObservableObject {
         }
         let sessionID = UUID()
         session = sessionID
-        lastCommandEnd = -.infinity
         lastCommandPosition = 0
         lastCommandWordCount = 0
         let next = SFSpeechAudioBufferRecognitionRequest()
         next.requiresOnDeviceRecognition = true
         next.shouldReportPartialResults = true
-        next.contextualStrings = ["Ле фото", "Ле видео", "Лео фото", "Лео диктофон",
-                                  "Лео выключи камеру", "Лео переведи", "Лео позвони", "Стоп"]
+        next.contextualStrings = GagarkaLeoMediaCommand.recognitionPhrases
         request = next
         if status == "Жду микрофон Ray-Ban" || status == "Распознавание команд сейчас недоступно" {
             status = "Слушаю команды через Ray-Ban"
@@ -133,26 +129,23 @@ final class GagarkaLeoMediaTest: ObservableObject {
             let segments = result?.bestTranscription.segments
             let text = segments?.suffix(4).map(\.substring).joined(separator: " ")
             let fullText = result?.bestTranscription.formattedString
-            let last = segments?.last
-            let end = last.map { $0.timestamp + $0.duration }
             let ended = result?.isFinal == true || error != nil
             let failed = result == nil
             Task { @MainActor in
                 guard let self, self.session == sessionID else { return }
-                if let text, let fullText, let end {
-                    self.recognize(text, fullText: fullText, end: end, recognition: sessionID,
+                if let text, let fullText {
+                    self.recognize(text, fullText: fullText, recognition: sessionID,
                                    isFinal: result?.isFinal == true)
                 }
                 if ended, self.session == sessionID {
                     self.endRecognition()
-                    if failed { self.retryAfter = .now.addingTimeInterval(1) }
+                    if failed { self.retryAfter = .now.addingTimeInterval(self.videoPhase.canStop ? 0.25 : 1) }
                 }
             }
         }
     }
 
-    private func recognize(_ text: String, fullText: String, end: TimeInterval,
-                           recognition: UUID, isFinal: Bool) {
+    private func recognize(_ text: String, fullText: String, recognition: UUID, isFinal: Bool) {
         heard = text
         let candidate = GagarkaLeoMediaCommand.request(in: fullText)
         let pendingRequest: (position: Int, action: GagarkaLeoMediaCommand.Request)? = candidate.flatMap {
@@ -163,7 +156,6 @@ final class GagarkaLeoMediaTest: ObservableObject {
                                                                 pendingRequestStart: pendingRequest?.position) {
             lastCommandWordCount = words
             lastCommandPosition = fullText.utf16.count
-            lastCommandEnd = max(lastCommandEnd, end)
             if let candidate { handledRequest = (recognition, candidate.position) }
             perform(.stop)
             return
@@ -176,10 +168,9 @@ final class GagarkaLeoMediaTest: ObservableObject {
         }
         spokenAction?.cancel()
         let words = GagarkaLeoMediaCommand.wordCount(in: fullText)
-        guard words > lastCommandWordCount, end == 0 || end >= lastCommandEnd + 0.12,
-              let command = GagarkaLeoMediaCommand.latest(in: text, canStop: false,
-                                                         armed: Date.now < armedUntil) else { return }
-        lastCommandEnd = end
+        let armed = Date.now < armedUntil
+        guard let command = GagarkaLeoMediaCommand.latest(in: text, canStop: false, armed: armed),
+              words > lastCommandWordCount || (armed && words == 1 && command != .wake) else { return }
         lastCommandWordCount = words
         lastCommandPosition = fullText.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count
         perform(command)
@@ -484,7 +475,7 @@ struct GagarkaLeoMediaTestView: View {
                     Button("Остановить аудио", role: .destructive) { tester.stopAudio() }
                 }
             } footer: {
-                Text("Скажи «Ле фото» или «Ле видео». «Стоп» отменяет запуск или сохраняет запись. Чтобы завершить видеорежим, скажи «Ле, выключи камеру».")
+                Text("Скажи «Ле» или «Лео», затем «видео», «снимай», «фото» или «фоткай». «Стоп» отменяет запуск или сохраняет ролик. Чтобы выключить камеру, скажи «Ле, выключи камеру».")
             }
             if let photo = tester.photoData.flatMap({ UIImage(data: $0) }) {
                 Section("Фото с очков") {

@@ -3,6 +3,13 @@ import Foundation
 enum GagarkaLeoMediaCommand: String {
     case photo, video, audio, closeCamera, wake, stop
 
+    static let recognitionPhrases = [
+        "Ле видео", "Лео видео", "Ле снимай", "Лео снимай",
+        "Ле фото", "Лео фото", "Ле фоткай", "Лео фоткай",
+        "Стоп", "Ле стоп", "Останови", "Лео диктофон",
+        "Лео выключи камеру", "Лео переведи", "Лео позвони"
+    ]
+
     private static let names: Set<Substring> = ["ле", "лео", "лево"]
     private static let wakePattern = try! NSRegularExpression(
         pattern: #"(?i)\b(?:лео|ле|лево)\b[\s,.:!?—-]*"#
@@ -16,7 +23,10 @@ enum GagarkaLeoMediaCommand: String {
     static func freshStopWordCount(in transcript: String, after count: Int, pendingRequestStart: Int?) -> Int? {
         let whole = NSRange(transcript.startIndex..., in: transcript)
         let words = wordCount(in: transcript)
-        guard words > count, let stop = stopPattern.firstMatch(in: transcript, range: whole) else { return nil }
+        guard let stop = stopPattern.firstMatch(in: transcript, range: whole) else { return nil }
+        // Apple Speech can replace a one-word wake result with the standalone stop word.
+        // Dispatching stop closes this recognition task, so its revisions cannot stop another clip.
+        guard words > count || (words == 1 && pendingRequestStart == nil) else { return nil }
         if let pendingRequestStart, stop.range.location > pendingRequestStart {
             let prefixLength = stop.range.location - pendingRequestStart
             guard let prefix = Range(NSRange(location: pendingRequestStart, length: prefixLength), in: transcript),
