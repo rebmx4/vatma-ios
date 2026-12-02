@@ -1,4 +1,4 @@
-name: Finish external delivery for uploaded Gaga build 20
+name: Add existing TestFlight groups to Gaga build 22
 on:
   push:
     branches: [ops/gaga-media-status-20261201]
@@ -20,7 +20,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install --disable-pip-version-check 'PyJWT[crypto]==2.10.1'
-      - name: Assign already uploaded Gaga build 20 to external TestFlight
+      - name: Inspect and verify existing groups on Gaga build 22
         env:
           APP_STORE_CONNECT_KEY_IDENTIFIER: ${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
@@ -28,5 +28,23 @@ jobs:
         run: |
           python -B - <<'PY'
           import store
-          store.verify("1.0.0", "20")
+          build = store.wait_for_build("1.0.0", "22")
+          groups = store.beta_groups()
+          linked = store.linked_groups(build)
+          approved = {store.INTERNAL_GROUP, store.EXTERNAL_GROUP, store.ADDRESSED_GROUP}
+          for group in groups:
+              data = group["attributes"]
+              role = "internal" if data["isInternalGroup"] else "external"
+              print(f"TestFlight group: {data['name']} · {role} · linked={group['id'] in linked}")
+          targets = {group["attributes"]["name"]: group["id"] for group in groups
+                     if group["attributes"]["name"] in approved
+                     and not group["attributes"].get("hasAccessToAllBuilds", False)}
+          if not targets:
+              raise RuntimeError("No known groups matched the Gaga app")
+          store.assign_groups(build, targets)
+          print("Verified groups assigned to Gaga 1.0.0 (22): " + ", ".join(sorted(targets)))
+          beta = store.read(f"/v1/builds/{build}/buildBetaDetail", **{
+              "fields[buildBetaDetails]": "internalBuildState,externalBuildState",
+          })["data"]["attributes"]
+          print(f"Internal TestFlight {beta['internalBuildState']}; external TestFlight {beta['externalBuildState']}")
           PY
