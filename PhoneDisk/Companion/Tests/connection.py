@@ -174,7 +174,28 @@ def run(temp, ffmpeg):
         contents = client.request("GET", location("/api/companion/catalog", source, "/"), token=token)[1]
         assert sample_name in [item["name"] for item in contents["items"]]
         file_url = location("/api/v2/file", source, "/" + sample_name)
-        headers, _ = client.request("HEAD", file_url, token=token)
+        prepare = {"X-PhoneDisk-Prepare": "1"}
+        client.request("HEAD", file_url, headers=prepare, expect=401)
+        hashing_started = threading.Event()
+        allow_hash = threading.Event()
+        calls = []
+
+        def delayed_hash(path):
+            calls.append(path)
+            hashing_started.set()
+            assert allow_hash.wait(timeout=5)
+            return hashlib.sha256(path.read_bytes()).hexdigest()
+
+        with patch("phonedisk.download_hashes.hash_file", delayed_hash):
+            try:
+                pending, _ = client.request("HEAD", file_url, token=token, headers=prepare, expect=202)
+                assert pending["X-File-Size"] == str(len(sample)) and pending["Retry-After"] == "2"
+                assert hashing_started.wait(timeout=2)
+                client.request("HEAD", file_url, token=token, headers=prepare, expect=202)
+            finally:
+                allow_hash.set()
+            headers, _ = client.request("HEAD", file_url, token=token)
+        assert len(calls) == 1
         assert headers["X-File-SHA256"] == hashlib.sha256(sample).hexdigest()
         reply, sliced = client.request("GET", file_url, token=token, expect=206,
                                       headers={"Range": "bytes=19-128", "If-Range": headers["ETag"]})

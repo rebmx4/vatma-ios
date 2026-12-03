@@ -6,11 +6,11 @@ import logging
 import re
 import socket
 import threading
-from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qsl, urlsplit
 
-from .storage import BUFFER, TransferError, checked_file, file_info, hash_file, version
+from .download_hashes import DownloadHashes
+from .storage import BUFFER, TransferError, checked_file, file_info, version
 
 TOKEN = re.compile(r"[A-Za-z0-9_-]{43}\Z")
 UPLOAD = re.compile(r"/api/v2/uploads/([a-f0-9]{32})(?:(/finish)|/parts/([0-9]{1,5}))?\Z")
@@ -39,25 +39,13 @@ class TransferServer(ThreadingHTTPServer):
         self.journal = journal
         self.access = access
         self.slots = threading.BoundedSemaphore(24)
-        self.hash_cache = OrderedDict()
-        self.hash_lock = threading.Lock()
+        self.download_hashes = DownloadHashes()
         super().__init__(address, handler)
 
-    def file_hash(self, path, info):
-        key = version(info)
-        with self.hash_lock:
-            digest = self.hash_cache.get(key)
-            if digest:
-                self.hash_cache.move_to_end(key)
-                return digest
-        digest = hash_file(path)
-        if version(file_info(path)) != key:
-            raise TransferError(409, "file-changed")
-        with self.hash_lock:
-            self.hash_cache[key] = digest
-            if len(self.hash_cache) > 1024:
-                self.hash_cache.popitem(last=False)
-        return digest
+    def server_close(self):
+        self.download_hashes.close()
+        super().server_close()
+
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -130,7 +118,11 @@ class Handler(BaseHTTPRequestHandler):
         self.server.access.check(self, source, "download")
         path = self.server.journal.folders.file(source, relative)
         info = file_info(path)
-        self.stream_file(path, info, self.server.file_hash(path, info))
+        preparing = self.command == "HEAD" and self.headers.get("X-PhoneDisk-Prepare") == "1"
+        digest = self.server.download_hashes.get(path, info, wait=not preparing)
+        if digest is None:
+            return self.respond(202, 0, {"X-File-Size": str(info.st_size), "Retry-After": "2"})
+        self.stream_file(path, info, digest)
 
     def stream_file(self, path, info, digest, content_type="application/octet-stream", *, checksum=True):
         etag = '"' + digest + '"'

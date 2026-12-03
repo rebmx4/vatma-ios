@@ -245,8 +245,13 @@ final class ResumableTransfers: NSObject, URLSessionDownloadDelegate {
     }
 
     @MainActor private func control(_ path: String, _ verb: String, route: DiskRoute,
-                                    body: Data? = nil, query: [String:String] = [:]) async throws -> (Data,HTTPURLResponse) {
-        let request = try await self.request(Transfers.address(path,query),verb,route:route,body:body)
+                                    body: Data? = nil, query: [String:String] = [:],
+                                    preparingDownload: Bool = false) async throws -> (Data,HTTPURLResponse) {
+        var request = try await self.request(Transfers.address(path,query),verb,route:route,body:body)
+        if preparingDownload {
+            request.setValue("1", forHTTPHeaderField: "X-PhoneDisk-Prepare")
+            request.timeoutInterval = 180
+        }
         let (data,reply) = try await routes.data(request,route:route)
         if reply.statusCode == 401, route.companionID == nil {
             DiskDeviceKey.clear(request.value(forHTTPHeaderField:"Authorization").map { String($0.dropFirst(7)) })
@@ -462,11 +467,22 @@ final class ResumableTransfers: NSObject, URLSessionDownloadDelegate {
         return true
     }
 
+    @MainActor private func preparedDownload(_ id: String, query: [String: String], route: DiskRoute) async throws -> HTTPURLResponse {
+        while isRunnable?(id) != false {
+            try Task.checkCancellation()
+            let (_, response) = try await control("/api/v2/file", "HEAD", route: route, query: query, preparingDownload: true)
+            if response.statusCode != 202 { return response }
+            let seconds = Int(response.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 2
+            try await Task.sleep(for: .seconds(max(1, min(seconds, 10))))
+        }
+        throw CancellationError()
+    }
+
     @MainActor private func download(_ job: DiskJob,_ url: URL,_ route: DiskRoute,_ ledger: TransferLedger) async throws -> Bool {
         guard let location = Transfers.downloadLocation(url) else { throw DiskFailure.rejected }
         let query = ["source":location.source,"path":location.path]
         let progress = incoming(job.id)
-        let (_,header) = try await control("/api/v2/file","HEAD",route:route,query:query)
+        let header = try await preparedDownload(job.id, query: query, route: route)
         guard isRunnable?(job.id) != false else { throw CancellationError() }
         guard let etag = header.value(forHTTPHeaderField:"ETag"),let hash = header.value(forHTTPHeaderField:"X-File-SHA256"),
               etag == "\"" + hash + "\"", let value = header.value(forHTTPHeaderField:"X-File-Size"),

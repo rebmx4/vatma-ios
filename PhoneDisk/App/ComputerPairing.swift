@@ -262,8 +262,20 @@ final class FilesLock: ObservableObject {
     @Published var message = ""
     private var generation = 0
     private var context: LAContext?
+    private var backgroundSince: TimeInterval?
 
     var needsUnlock: Bool { enabled && !unlocked }
+
+    func enteredBackground() {
+        backgroundSince = ProcessInfo.processInfo.systemUptime
+        if authenticating { lock() }
+    }
+
+    func enteredForeground() {
+        guard let backgroundSince else { return }
+        self.backgroundSince = nil
+        if ProcessInfo.processInfo.systemUptime - backgroundSince >= 30 { lock() }
+    }
 
     func lock() {
         generation += 1

@@ -101,12 +101,13 @@ struct PhoneDiskApp: App {
                         Task { try? await transfers.scan() }
                     } else if state == .background {
                         DiskDiagnostics.shared.record(.background)
-                    }
-                    if state == .background {
-                        filesLock.lock()
+                        filesLock.enteredBackground()
                         if filesLock.enabled { disk.pauseMedia() }
                         Transfers.schedule()
                     }
+                }
+                .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
+                    filesLock.lock()
                 }
                 .confirmationDialog("Защита «Моего диска»", isPresented: $lockSettings, titleVisibility: .visible) {
                     Button("Заблокировать сейчас") {
@@ -569,8 +570,10 @@ struct DiskScreen: View {
             if phase == .active { unlockIfNeeded() }
         }
         .onChange(of: currentTab) { _, tab in
-            if tab != .files { offeredUnlock = false }
-            unlockIfNeeded()
+            if tab == .files {
+                offeredUnlock = false
+                unlockIfNeeded()
+            }
         }
         .onReceive(disk.openTransfers) { showTransfers(.download) }
         .onReceive(disk.uploadSelection) { selection in
@@ -626,7 +629,9 @@ struct DiskScreen: View {
     }
 
     private func unlockIfNeeded() {
-        guard phase == .active, filesLock.needsUnlock,
+        guard phase == .active else { return }
+        filesLock.enteredForeground()
+        guard currentTab == .files, filesLock.needsUnlock,
               !filesLock.authenticating, !offeredUnlock else { return }
         offeredUnlock = true
         Task { await filesLock.unlock() }
