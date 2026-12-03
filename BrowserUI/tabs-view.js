@@ -424,34 +424,12 @@ function showActions(view) {
  }, true);
  close.disabled = !current.length || view.closing;
  const items = [select, close];
- if (view.options.loadHistory && view.group === 0) items.unshift(menuItem(view, 'История', 'history', () => showHistory(view)));
+ if (view.options.onHistory && view.group === 0) items.unshift(menuItem(view, 'История', 'history', () => {
+  dismissMenu(view, false);
+  view.options.onHistory();
+ }));
  if (view.options.onSettings) items.push(menuItem(view, 'Настройки', 'dots', () => view.options.onSettings()));
  showMenu(view, label(view, 'Действия'), items, view.actions);
-}
-
-async function showHistory(view) {
- const back = menuItem(view, 'К вкладкам', 'left', () => dismissMenu(view));
- const content = element('div', 'tabs-history');
- content.append(element('p', '', label(view, 'Загрузка…')));
- showMenu(view, label(view, 'История'), [content, back]);
- try {
-  const {entries} = await view.options.loadHistory();
-  if (!content.isConnected || view.scrim.hidden) return;
-  content.replaceChildren();
-  for (const entry of entries || []) {
-   const open = control(view, 'tabs-history-item', null, async () => {
-    try { await view.options.onOpenHistory(entry); }
-    catch (error) {view.options.onError?.(error.message);}
-   });
-   const title = element('strong', '', entry.title || entry.url);
-   const url = element('small', '', entry.url);
-   open.append(title, url);
-   content.append(open);
-  }
-  if (!entries?.length) content.append(element('p', '', label(view, 'В открытых вкладках нет истории')));
- } catch (error) {
-  content.replaceChildren(element('p', '', error.message));
- }
 }
 
 function showCardMenu(view, {tab, open}) {
@@ -595,11 +573,4 @@ export function renderTabsOverview(root, options) {
  updateGroup(view);
  refreshPreviews(view);
  if (initial) view.shell.focus({preventScroll:true});
-}
-
-export function showTabsHistory(root) {
- const view = overviews.get(root);
- if (!view?.options.loadHistory || !view.shell.isConnected) return;
- switchGroup(view, 0);
- showHistory(view);
 }

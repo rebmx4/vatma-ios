@@ -170,7 +170,7 @@ body[data-theme=light] .tabs-overlay .sheet{
 .tabs-bottom button,.tabs-bulk button{pointer-events:auto}
 .tabs-bottom > .tabs-control{width:var(--tabs-toolbar-height);height:var(--tabs-toolbar-height);padding:0}
 .tabs-bottom .tabs-new{position:absolute;right:0;bottom:calc(100% + 9px);background:var(--tabs-add)}
-.tabs-bottom .tabs-home{grid-column:3}
+.tabs-bottom .tabs-home{grid-column:3;--home-circle-size:var(--tabs-toolbar-height)}
 .tabs-groups{
  flex:1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));min-width:0;min-height:var(--tabs-toolbar-height);width:100%;
  justify-self:center;padding:2px;border-radius:999px;background:var(--tabs-groups);box-shadow:var(--tabs-control-shadow);
@@ -203,12 +203,6 @@ body[data-theme=light] .tabs-overlay .sheet{
 .tabs-menu button:hover{background:var(--tabs-edge)}
 .tabs-menu button.tabs-menu-danger{color:var(--tabs-danger)}
 .tabs-overview .tabs-menu svg{width:17px;height:17px;flex:none}
-.tabs-menu:has(.tabs-history){width:min(380px,100%);display:flex;flex-direction:column;overflow:hidden}
-.tabs-history{min-height:0;max-height:55vh;overflow:auto;overscroll-behavior:contain}
-.tabs-history .tabs-history-item{align-items:flex-start;justify-content:center;flex-direction:column;gap:0}
-.tabs-history-item :is(strong,small){max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.tabs-history-item small,.tabs-history p{color:var(--tabs-muted)}
-.tabs-history p{padding:0 9px}
 
 @media(max-width:400px){.tabs-overview[data-cols="3"] .tab-favicon{display:none}}
 @media(max-width:360px){

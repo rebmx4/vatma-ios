@@ -1,14 +1,5 @@
 import WebKit
 
-struct OverviewHistoryEntry {
-    let tabID: String
-    let url: String
-    let title: String
-    let item: WKBackForwardListItem?
-
-    var json: [String: String] { ["tabId": tabID, "url": url, "title": title] }
-}
-
 extension BrowserController {
     func newTab(privateBrowsing: Bool = false, sessionID: UUID? = nil, privateDesktop: Bool? = nil) {
         let previous = model.tabs.isEmpty ? nil : model.active
@@ -44,6 +35,7 @@ extension BrowserController {
         windowOpeners = windowOpeners.filter { !ids.contains($0.key) && !ids.contains($0.value) }
         for id in ids {
             removeRenderer(for: id)
+            model.history.forgetTab(id)
             tabPreviewStore.remove(for: id)
             tabPreviewDocuments.removeValue(forKey: id)
         }
@@ -117,37 +109,24 @@ extension BrowserController {
         changed()
     }
 
-    func overviewHistory() -> [OverviewHistoryEntry] {
-        var entries: [OverviewHistoryEntry] = []
-        let ordered = model.tabs[model.activeIndex...] + model.tabs[..<model.activeIndex]
-        for tab in ordered where !tab.isPrivate && tab.isPrivateDesktop == model.active.isPrivateDesktop {
-            let list = renderers[tab.id]?.backForwardList
-            var seen: Set<String> = []
-            let current = list?.currentItem
-            let page = current?.url.absoluteString ?? tab.url
-            if (try? AddressResolver.validated(page)) != nil {
-                seen.insert(page)
-                entries.append(OverviewHistoryEntry(tabID: tab.id, url: page, title: current?.title ?? tab.title, item: current))
-            }
-            let items = Array((list?.backList ?? []).reversed()) + (list?.forwardList ?? [])
-            for item in items {
-                let url = item.url.absoluteString
-                guard (try? AddressResolver.validated(url)) != nil, seen.insert(url).inserted else { continue }
-                entries.append(OverviewHistoryEntry(tabID: tab.id, url: url, title: item.title ?? "", item: item))
-                if entries.count >= 100 { break }
-            }
-            if entries.count >= 100 { break }
-        }
-        return entries
-    }
-
     func openOverviewHistory(tabID: String, url: String) throws {
-        guard let entry = overviewHistory().first(where: { $0.tabID == tabID && $0.url == url }) else {
+        let privateDesktop = model.active.isPrivateDesktop
+        guard panel == "history", model.history.entries(isPrivateDesktop: privateDesktop).contains(where: { $0.tabID == tabID && $0.url == url }) else {
             throw BrowserFailure.invalid("Unknown history entry.")
         }
-        try selectTab(tabID)
-        if let page = renderers[tabID], let item = entry.item, page.backForwardList.currentItem !== item {
-            page.go(to: item)
+        let target = try AddressResolver.validated(url)
+        if let tab = model.workspaceTabs.first(where: { $0.id == tabID && !$0.isPrivate }) {
+            try selectTab(tabID)
+            if tab.url == url { return }
+            if let page = renderers[tabID], let item = (Array(page.backForwardList.backList.reversed()) + page.backForwardList.forwardList)
+                .first(where: { $0.url == target }) {
+                page.go(to: item)
+                return
+            }
+            try open(URLRequest(url: target))
+        } else {
+            newTab(privateDesktop: privateDesktop)
+            try open(URLRequest(url: target), webApp: false)
         }
     }
 }

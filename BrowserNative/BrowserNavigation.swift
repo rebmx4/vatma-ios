@@ -119,6 +119,7 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate {
             media.setPageVisible(webView, visible: !webView.isHidden || (panel == "media" && webView === currentRenderer), force: true)
             downloadTransitions.removeValue(forKey: ObjectIdentifier(webView))
             update(webView, loading: false)
+            recordHistory(for: webView)
             pageTranslation.didFinish(webView)
             let finishedURL = webView.url
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self, weak webView] in
@@ -133,6 +134,7 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate {
                 let icons = (metadata["iconCandidates"] as? [String] ?? []) + (metadata["faviconCandidates"] as? [String] ?? [])
                 self.model.tabs[index].iconUrl = icons.first ?? ""
                 if let name = metadata["siteName"] as? String, !name.isEmpty { self.model.tabs[index].siteName = name }
+                self.model.history.updateMetadata(for: self.model.tabs[index])
                 self.model.save(); self.publish()
             }
         }

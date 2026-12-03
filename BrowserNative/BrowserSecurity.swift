@@ -9,7 +9,7 @@ enum BrowserFailure: LocalizedError {
 }
 
 enum AddressResolver {
-    static let defaultEngine = "duckduckgo"
+    static let defaultEngine = "google"
     static let engines = ["google", "yandex", "bing", "duckduckgo"]
 
     static func resolve(_ input: String, engine: String) throws -> URL {
@@ -32,8 +32,8 @@ enum AddressResolver {
         switch engine {
         case "yandex": endpoint = "https://yandex.ru/search/"; key = "text"
         case "bing": endpoint = "https://www.bing.com/search"; key = "q"
-        case "google": endpoint = "https://www.google.com/search"; key = "q"
-        default: endpoint = "https://duckduckgo.com/"; key = "q"
+        case "duckduckgo": endpoint = "https://duckduckgo.com/"; key = "q"
+        default: endpoint = "https://www.google.com/search"; key = "q"
         }
         var components = URLComponents(string: endpoint)!
         components.queryItems = [URLQueryItem(name: key, value: text)]

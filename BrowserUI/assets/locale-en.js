@@ -182,4 +182,12 @@ export default {
  "Ключ приватного стола с системной защитой привязан к этому устройству.": "The system-protected private desktop key stays on this device.",
  "При отключении кода устройства защищённый ключ станет недоступен.": "Turning off the device passcode makes the protected key unavailable.",
  "Не удалось подтвердить вход на устройстве": "Could not authenticate on this device",
+ "Поиск по истории": "Search history",
+ "Сегодня": "Today",
+ "За неделю": "Past week",
+ "Ранее": "Earlier",
+ "Очистить историю": "Clear history",
+ "Очистить историю просмотра?": "Clear browsing history?",
+ "История пока пуста": "No browsing history yet",
+ "Не удалось загрузить историю": "Could not load browsing history",
 };

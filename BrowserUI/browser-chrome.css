@@ -69,6 +69,45 @@ body:not([data-web-app=true])[data-mode=browse] .browser-nav:has(#go-forward:not
 .tab-history-entry svg { flex-shrink:0 }
 body[data-theme] .tab-history-entry[aria-current=page] { background:var(--chrome-active) }
 body[data-theme] .tab-history-entry[aria-current=page] svg { color:var(--chrome-accent) }
+body[data-theme] .overlay[data-panel=history] .sheet {
+  height:min(83%,740px);max-height:100%;margin:0 auto; border-radius:29px 29px 0 0;
+  padding-bottom:max(12px,min(var(--native-safe-area-bottom,0px),34px));
+}
+.overlay[data-panel=history] .sheet-handle { display:none }
+.overlay[data-panel=history] .sheet-header { display:grid;grid-template-columns:44px minmax(0,1fr) 44px;align-items:center;padding:15px 19px 11px }
+.overlay[data-panel=history] .sheet-header h1 { grid-area:1 / 2;margin:0;text-align:center;font-size:calc(18px * var(--text-scale,1)) }
+.overlay[data-panel=history] #sheet-close { grid-area:1 / 1 }
+.overlay[data-panel=history] #history-clear { grid-area:1 / 3 }
+.overlay[data-panel=history] .sheet-close { width:44px;height:44px;background:var(--chrome-glass);color:var(--chrome-text);box-shadow:var(--chrome-rim) }
+.overlay[data-panel=history] .sheet-content { display:flex;flex-direction:column;min-height:0;overflow:hidden }
+.history-search {
+  display:flex;align-items:center;min-height:43px;padding:0 13px;gap:9px;border-radius:999px;background:var(--chrome-input);color:#fcfcfd;
+}
+.history-search svg { width:18px;height:18px;flex:none }
+.history-query { flex:1;min-width:0;height:42px;border:0;background:none;color:inherit;font-size:calc(15px * var(--text-scale,1)) }
+.history-query::placeholder { color:#f2f2f4bf }
+.history-results { flex:1;min-height:0;margin-top:10px;overflow:auto;overscroll-behavior:contain }
+.history-date { margin:10px 10px 7px;color:var(--chrome-muted);font-size:calc(14px * var(--text-scale,1));font-weight:650 }
+.history-group .setting-card { margin:0 0 15px;overflow:hidden }
+.history-entry {
+  display:grid;grid-template-columns:29px minmax(0,1fr) auto;align-items:center;text-align:start;gap:12px;width:100%;min-height:59px;
+  padding:9px 12px;color:var(--chrome-text);background:none;
+}
+.history-entry+.history-entry { border-top:1px solid var(--appearance-line) }
+.history-entry:hover,.history-entry:focus-visible { background:var(--chrome-active) }
+.history-art {
+  display:grid;place-items:center;width:29px;height:29px;border-radius:7px;overflow:hidden;background:var(--chrome-active);font-size:14px;font-weight:700;
+}
+.history-art img { width:100%;height:100%;object-fit:contain }
+.history-entry-text :is(strong,small) { display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis }
+.support-diagnostics { background:var(--appearance-card);border-radius:16px;padding:12px 14px }
+.support-diagnostics summary { cursor:pointer;font-weight:650 }
+.support-diagnostics p { font-size:.9em;color:var(--appearance-muted) }
+.support-diagnostics pre { max-height:15rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:.82em }
+.support-diagnostics .setting-row { border-radius:12px }
+.history-entry-text strong { font-size:calc(15px * var(--text-scale,1));font-weight:570 }
+.history-entry-text small,.history-time { color:var(--chrome-muted);font-size:calc(12px * var(--text-scale,1)) }
+.history-time { align-self:start;margin-top:2px;white-space:nowrap;font-variant-numeric:tabular-nums }
 .browser-nav [hidden],body[data-web-app=true] .browser-nav [hidden] { display:none!important }
 body:not([data-surface=home]) .browser-nav #settings,
 body[data-web-app=true] .toolbar-message-badge { display:none }
@@ -80,7 +119,7 @@ body[data-theme] .browser-nav .nav-button { color:var(--chrome-text) }
 }
 :is(#go-home,.tabs-bottom .tabs-home)::before {
   content:""; position:absolute; z-index:-1; top:50%; left:50%; transform:translate(-50%,-50%);
-  width:42px; height:42px; border-radius:50%; pointer-events:none;
+  width:var(--home-circle-size,42px); height:var(--home-circle-size,42px); border-radius:50%; pointer-events:none;
   background:linear-gradient(145deg,color-mix(in srgb,var(--home-accent) 48%,#2c2930),color-mix(in srgb,var(--home-accent) 19%,#232127));
   box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--home-accent) 78%,white),inset 0 1px 5px #fff4,0 3px 9px #0004;
 }

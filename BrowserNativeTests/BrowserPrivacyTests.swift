@@ -112,16 +112,16 @@ final class BrowserPrivacyTests: XCTestCase {
         XCTAssertTrue(controller.model.tabs.contains { $0.id == publicIncognito })
     }
 
-    func testDuckDuckGoReplacesTheLegacyDefaultAndPreservesAnExplicitGoogleChoice() throws {
+    func testGoogleReplacesTheLegacyDefaultAndPreservesAnExplicitDuckDuckGoChoice() throws {
         let (defaults, suite) = try preferences()
         defer { defaults.removePersistentDomain(forName: suite) }
         let model = BrowserModel(defaults: defaults)
-        model.preferences.searchEngine = "google"
-        model.save()
-        XCTAssertEqual(BrowserModel(defaults: defaults).preferences.searchEngine, "duckduckgo")
-        model.preferences.searchEngineWasSelected = true
+        model.preferences.searchEngine = "duckduckgo"
         model.save()
         XCTAssertEqual(BrowserModel(defaults: defaults).preferences.searchEngine, "google")
+        model.preferences.searchEngineWasSelected = true
+        model.save()
+        XCTAssertEqual(BrowserModel(defaults: defaults).preferences.searchEngine, "duckduckgo")
     }
 
 }

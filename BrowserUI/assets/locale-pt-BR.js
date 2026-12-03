@@ -362,4 +362,12 @@ export default {
  "Ключ приватного стола с системной защитой привязан к этому устройству.": "A chave da tela inicial privada protegida pelo sistema fica neste dispositivo.",
  "При отключении кода устройства защищённый ключ станет недоступен.": "Desativar o código torna a chave protegida indisponível.",
  "Не удалось подтвердить вход на устройстве": "Não foi possível confirmar a identidade no dispositivo",
+ "Поиск по истории": "Buscar no histórico",
+ "Сегодня": "Hoje",
+ "За неделю": "Última semana",
+ "Ранее": "Anteriores",
+ "Очистить историю": "Limpar histórico",
+ "Очистить историю просмотра?": "Limpar o histórico de navegação?",
+ "История пока пуста": "Ainda não há histórico",
+ "Не удалось загрузить историю": "Não foi possível carregar o histórico",
 };

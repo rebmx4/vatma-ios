@@ -46,7 +46,7 @@ final class BrowserTabOverviewTests: XCTestCase {
         XCTAssertEqual(fixture.controller.model.activeTabId, ordinaryID)
     }
 
-    func testOverviewHistoryUsesOpenOrdinaryWebKitPages() async throws {
+    func testBrowsingHistoryOpensInItsOwnPanelAndExcludesIncognito() async throws {
         let fixture = try BrowserControllerFixture()
         defer { fixture.close() }
         let root = try await fixture.start()
@@ -55,17 +55,37 @@ final class BrowserTabOverviewTests: XCTestCase {
         _ = try await fixture.open(root, path: "b")
         _ = try await fixture.rpc("tabs/new", body: ["privateBrowsing": true])
         _ = try await fixture.open(root, path: "c")
-        _ = try await fixture.rpc("panel", body: ["panel": "tabs"])
+        _ = try await fixture.rpc("panel", body: ["panel": "history"])
         let response = try await fixture.rpc("tabs/history") as? [String: Any]
-        let entries = try XCTUnwrap(response?["entries"] as? [[String: String]])
-        XCTAssertEqual(entries.compactMap { $0["url"] }, ["b", "a"].map { root.appendingPathComponent($0).absoluteString })
-        XCTAssertTrue(entries.allSatisfy { $0["tabId"] == ordinaryID })
+        let entries = try XCTUnwrap(response?["entries"] as? [[String: Any]])
+        XCTAssertEqual(entries.compactMap { $0["url"] as? String }, ["b", "a"].map { root.appendingPathComponent($0).absoluteString })
+        XCTAssertTrue(entries.allSatisfy { $0["tabId"] as? String == ordinaryID && $0["visitedAt"] is Double })
 
         _ = try await fixture.rpc("tabs/history/open", body: [
             "tabId": ordinaryID, "url": root.appendingPathComponent("a").absoluteString
         ])
         XCTAssertTrue(fixture.controller.currentRenderer === ordinary)
         try await fixture.wait("document.title === 'Page-a'", in: ordinary)
+    }
+
+    func testHistoryPersistsOrdinaryVisitsAndKeepsPrivateDesktopSeparate() throws {
+        let suite = "atma.tests.history." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let history = BrowserHistoryStore(defaults: defaults)
+        let ordinary = BrowserTab(profileId: BrowserModel.actualProfile, url: "https://example.org")
+        var hidden = BrowserTab(profileId: BrowserModel.actualProfile, url: "https://private.example/")
+        hidden.privateDesktopBrowsing = true
+        var incognito = BrowserTab(profileId: BrowserModel.actualProfile, url: "https://incognito.example/")
+        incognito.privateBrowsing = true
+        [ordinary, hidden, incognito].forEach { history.record($0) }
+        XCTAssertEqual(history.entries(isPrivateDesktop: true).map(\.url), [hidden.url])
+        let restored = BrowserHistoryStore(defaults: defaults)
+        XCTAssertEqual(restored.entries(isPrivateDesktop: false).map(\.url), [ordinary.url])
+        XCTAssertTrue(restored.entries(isPrivateDesktop: true).isEmpty)
+        restored.clear(isPrivateDesktop: false)
+        restored.importOpenTabsIfNeeded([ordinary])
+        XCTAssertTrue(restored.entries(isPrivateDesktop: false).isEmpty)
     }
 
     func testPrivatePlusAndDuplicateUseTheSourceSessionFromTheOverview() async throws {

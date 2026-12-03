@@ -3,7 +3,8 @@ import {createInitialDesktop,bundledShortcutArtwork,bundledSiteArtwork,hasTransl
 import {duplicateShortcut} from './workspace-model.js';
 import { isFolder, flattenApps, findEntry, dropEntry, removeEntry, arrangeEntries, arrangeDock, shiftEntriesToOppositeEdge, collapseSingletonFolders, freezeSlots, placeEntry, placeDockEntry, desktopPageCount, MAX_DESKTOP_PAGES, FOLDER_PAGE_SIZE, MAX_FOLDER_SHORTCUTS } from './workspace-model.js';
 import { createVault, openVault, sealVault, pinVaultSecret, randomVaultSecret, createVaultWithSecret, openVaultWithSecret } from './vault.js';
-import {renderTabsOverview,showTabsHistory} from './tabs-view.js';
+import {renderTabsOverview} from './tabs-view.js';
+import {renderBrowserHistory} from './history-view.js';
 import {observeDesktopViewport} from './desktop-viewport.js';
 import {selectAddressOnFirstTap} from './address-selection.js';
 import {addressSuggestions, installAddressSuggestions} from './address-suggestions.js';
@@ -46,6 +47,7 @@ const paths = {
   'tab-start': '<path d="M4 5v14M20 12H8m5-5-5 5 5 5"/>',
   up: '<path d="m7 14 5-5 5 5"/>', down: '<path d="m7 10 5 5 5-5"/>',
   home: '<path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z"/>',
+  history:'<circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/>',
   arrow: '<path d="M5 12h14m-6-6 6 6-6 6"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   minus: '<circle cx="12" cy="12" r="12" fill="#e3e7e9" stroke="none"/><path d="M6 12h12"/>',
@@ -152,7 +154,7 @@ let wallpaper = localStorage.getItem(wallpaperKey);
 if (wallpaper !== 'custom' && !WALLPAPERS.some(choice => choice.id === wallpaper)) wallpaper = 'auto';
 let customWallpaperURL = '';
 const savedSearchEngine=localStorage.getItem('atma-preview-search');
-let searchEngine=savedSearchEngine||'duckduckgo';
+let searchEngine=savedSearchEngine||'google';
 
 const brandLogoSource=document.querySelector('.wordmark img').getAttribute('src');
 let appearance=parseAppearance(localStorage.getItem(APPEARANCE_KEY));
@@ -527,6 +529,7 @@ function consume(next) {
   const translationChanged=previousMode!==next.mode||previousTranslation!==next.translationStatus||state?.translationOffered!==next.translationOffered;
   const geometryChanged=state?.width!==next.width||state?.height!==next.height||state?.footerHeight!==next.footerHeight;
   state = next;
+  if(typeof next.searchEngine==='string')searchEngine=next.searchEngine;
   const languageChanged=Array.isArray(next.preferredLanguages)&&localization.updateSystem(next.preferredLanguages);
   if(languageChanged)syncPageTranslationLanguage();
   if(Array.isArray(next.profiles))profiles=next.profiles;
@@ -656,17 +659,10 @@ function renderTabs(){
   onError:reportError,
   loadPreviews:privateBrowsing=>api('tab-previews',{privateDesktop,privateBrowsing}),
   loadIcon:native?async url=>(await api('site-resource',{kind:'image',url})).dataUrl:null,
-  loadHistory:native?()=>api('tabs/history'):null,
-  onOpenHistory:async ({tabId,url})=>{
-   await action('tabs/history/open',{tabId,url});
-   chooseDesktopSurface(null);
-  },
+  onHistory:native?openBrowserHistory:null,
  });
 }
-async function openBrowserHistory(){
- await setPanel('tabs');
- if(panel==='tabs')showTabsHistory($('sheet-content'));
-}
+function openBrowserHistory(){return setPanel('history');}
 function saveApps(scope='public',{render=true,layoutChanged=true}={}) {
   if(scope==='private') {
     if(!vaultKey)return Promise.reject(new Error('Закрытая страница заблокирована'));
@@ -1527,6 +1523,7 @@ async function setPanel(name, options = {}) {
     }
   }
 }
+let disposeHistoryPanel;
 function renderPanel() {
   closeShortcutMenu();
   $('sheet-saved-heading').hidden=true;
@@ -1534,6 +1531,7 @@ function renderPanel() {
   error.hidden = true;
   error.textContent = '';
   disposeMediaPanel?.();disposeMediaPanel=null;
+  disposeHistoryPanel?.();disposeHistoryPanel=null;
   $('sheet-content').classList.remove('cookie-browser');
   if(filePreviewUrl){URL.revokeObjectURL(filePreviewUrl);filePreviewUrl=null;}
   const wasFolder=$('overlay').classList.contains('folder-overlay')&&!$('overlay').classList.contains('folder-drag-exit');
@@ -1543,11 +1541,12 @@ function renderPanel() {
   $('overlay').classList.toggle('pin-overlay',panel==='pin');
   $('overlay').classList.toggle('tabs-overlay',panel==='tabs');
   $('overlay').dataset.panel = panel || '';
+  $('history-clear').hidden=panel!=='history';
   document.body.classList.toggle('folder-open',panel==='folder');
   $('overlay').hidden = !panel;
   $('sheet-content').replaceChildren();
   if (!panel) return;
-  const titles = {tabs:'Вкладки', 'tab-history':'История вкладки', settings: 'Настройки', cookies:'Куки', 'private-device':'Устройство инкогнито', wallpaper: 'Обои', appearance:'Оформление', 'app-icon':'Иконка приложения', add: 'Новое веб-приложение', edit: 'Веб-приложение', privacy:'Политика конфиденциальности',support:'Поддержка',about: window.webkit?.messageHandlers?.atma?'О браузере':'О предпросмотре' };
+  const titles = {tabs:'Вкладки', history:'История', 'tab-history':'История вкладки', settings: 'Настройки', cookies:'Куки', 'private-device':'Устройство инкогнито', wallpaper: 'Обои', appearance:'Оформление и язык', 'app-icon':'Иконка приложения', add: 'Новое веб-приложение', edit: 'Веб-приложение', privacy:'Политика конфиденциальности',support:'Поддержка',about: window.webkit?.messageHandlers?.atma?'О браузере':'О предпросмотре' };
   $('sheet-title').textContent = titles[panel] || 'ATMA';
   if(panel==='desktop-menu')$('sheet-title').textContent='Меню браузера';
   if(panel==='media')$('sheet-title').textContent='Медиаплеер';
@@ -1555,13 +1554,22 @@ function renderPanel() {
   else if (panel === 'folder') { renderFolder(); if(!wasFolder) requestAnimationFrame(()=>{if(panel==='folder')animateFolder(true);}); }
   else if (panel === 'settings') renderSettings();
   else if (panel === 'desktop-menu') renderDesktopMenu();
-  else if(panel==='privacy'||panel==='support')renderLegalInfo($('sheet-content'),{kind:panel,language:localization.language,onOpen:async url=>{try{await action('tabs/new');await action('open',{url,webApp:false});}catch{reportError('Не удалось открыть страницу');}}});
+  else if(panel==='privacy'||panel==='support')renderLegalInfo($('sheet-content'),{
+    kind:panel,language:localization.language,
+    diagnostics:panel==='support'&&document.body.dataset.runtime==='ios'?api:null,
+    onOpen:async url=>{try{await action('tabs/new');await action('open',{url,webApp:false});}catch{reportError('Не удалось открыть страницу');}},
+  });
   else if(panel==='media')disposeMediaPanel=renderMediaPlayer($('sheet-content'),{api,t:localization.t,
     openDownloads:document.body.dataset.runtime==='ios'?tabId=>setPanel(state?.activeTabId===tabId?null:'files'):null,
     openTab:async tabId=>{await action('tabs/select',{tabId});}});
   else if(panel==='appearance')renderAppearance();
   else if(panel==='app-icon')renderAppIconPicker();
   else if(panel==='tabs')renderTabs();
+  else if(panel==='history')disposeHistoryPanel=renderBrowserHistory($('sheet-content'),{
+    api,icon,t:localization.t,language:localization.language,privateDesktop:hasPrivateWorkspace(),bundledSiteArtwork,clearButton:$('history-clear'),
+    onError:reportError,
+    onOpen:async ({tabId,url})=>{await action('tabs/history/open',{tabId,url});chooseDesktopSurface(null);},
+  });
   else if(panel==='tab-history')renderTabHistory();
   else if(panel==='private-device')renderPrivateDevices();
   else if(panel==='cookies')renderCookieBrowser($('sheet-content'),{api,onBack:()=>setPanel(null),reportError,t:localization.t,backLabel:'Рабочий стол'});
@@ -1822,22 +1830,40 @@ function renderPrivateDevices(){
 }
 function renderDesktopMenu() {
   const root=$('sheet-content');
+  appendMainSettings(root);
   const entries=[
-    ['Вкладки','globe',()=>setPanel('tabs')],
     ['Новая вкладка','plus',newBrowserTab],
     ['Открыть Инкогнито','incognito',newIncognitoTab],
     ['Куки и данные сайтов','lock',()=>setPanel('cookies')],
-    ['История','left',openBrowserHistory],
     ['Загрузки','download',()=>setPanel('files')],
     [editing?'Завершить редактирование':'Изменить приложения','edit',async()=>{await setPanel(null);setEditing(!editing);}],
-    ['Оформление и язык','image',()=>setPanel('appearance')],
   ];
   for (const [label,glyph,handler] of entries) root.append(settingButton(label,glyph,handler));
   const settings=settingButton('Настройки','dots',()=>setPanel('settings'));
   settings.id='desktop-menu-settings';
   root.append(settings);
+  settingsPickers(root);
+}
+function appendMainSettings(root) {
+  const card=document.createElement('div');card.className='setting-card';
+  const appearanceButton=settingButton('Оформление и язык','image',()=>setPanel('appearance'));
+  appearanceButton.id='open-appearance';
+  const search=document.createElement('div');search.className='setting-row';
+  search.innerHTML=`${icon('search')}<span>Поисковик</span><select id="search-engine" aria-label="Поисковик"><option value="google">Google</option><option value="yandex">Яндекс</option><option value="bing">Bing</option><option value="duckduckgo">DuckDuckGo</option></select>`;
+  const picker=search.querySelector('select');picker.value=searchEngine;
+  picker.addEventListener('change',async()=>{
+    const chosen=picker.value;
+    try{
+      await action('preferences',{searchEngine:chosen});
+      searchEngine=chosen;
+      if(document.body.dataset.runtime==='preview')localStorage.setItem('atma-preview-search',chosen);
+    }catch{if(picker.isConnected)renderPanel();}
+  });
+  const history=settingButton('История','history',openBrowserHistory);history.id='open-history';
+  card.append(appearanceButton,search,history);root.append(card);
 }
 function renderSettings() {
+  appendMainSettings($('sheet-content'));
   const card = document.createElement('div'); card.className = 'setting-card';
   if (state?.mode === 'browse' && state.capabilities?.pageTranslation) {
     const label = state.translationStatus === 'translated' ? 'Показать оригинал' : 'Перевести страницу';
@@ -1845,7 +1871,6 @@ function renderSettings() {
     translation.disabled = state.loading || state.translationStatus === 'translating';
     card.append(translation);
   }
-  const appearanceButton=settingButton('Оформление','image',()=>setPanel('appearance'));appearanceButton.id='open-appearance';card.append(appearanceButton);
   if(document.body.dataset.runtime==='ios'&&!state?.privateDesktop&&!state?.privateBrowsing){
     const account=settingButton('Аккаунт ATMA','lock',async()=>{
       try{await api('atma-account/open',{language:localization.language});}
@@ -1877,8 +1902,6 @@ function renderSettings() {
   const siteLanguage=state?.preferredLanguages?.[0]||navigator.language;
   const timezone=state?.timezone||Intl.DateTimeFormat().resolvedOptions().timeZone;
   preferences.innerHTML = `
-    <div class="setting-row">${icon('globe')}<span>Язык интерфейса</span><select id="interface-language" aria-label="Язык интерфейса">${interfaceLanguageOptions}</select></div>
-    <div class="setting-row">${icon('search')}<span>Поисковик</span><select id="search-engine" aria-label="Поисковик"><option value="google">Google</option><option value="yandex">Яндекс</option><option value="bing">Bing</option><option value="duckduckgo">DuckDuckGo</option></select></div>
     <div class="setting-row">${icon('globe')}<span>Язык сайта</span>${useDeviceLanguage?
       `<small data-no-translate>${escape(siteLanguage)}</small>`:
       '<select id="site-language" aria-label="Язык сайта"><option value="ru-RU">Русский</option><option value="en-US">English</option></select>'}</div>
@@ -1892,10 +1915,7 @@ function renderSettings() {
     note.textContent='Для входа на сайты можно использовать автозаполнение iOS.';
     $('sheet-content').append(note);
   }
-  $('search-engine').value = searchEngine;
-  bindInterfaceLanguage($('interface-language'));
   if(useDeviceLanguage||useDeviceTimezone){const note=document.createElement('p');note.className='sheet-note';note.textContent='Язык и часовой пояс сайтов определяет iOS.';$('sheet-content').append(note);}
-  $('search-engine').addEventListener('change', async event => { searchEngine = event.target.value; localStorage.setItem('atma-preview-search', searchEngine); try { await action('preferences', { searchEngine }); } catch {} });
   if(!useDeviceLanguage){
     $('site-language').value = ['ru-RU','en-US'].includes(state?.locale)?state.locale:'ru-RU';
     $('site-language').addEventListener('change', async event => { try { await action('preferences', { locale: event.target.value }); } catch {} });
@@ -1904,7 +1924,7 @@ function renderSettings() {
     $('site-timezone').value = state?.timezone || 'Europe/Moscow';
     $('site-timezone').addEventListener('change', async event => { try { await action('preferences', { timezone: event.target.value }); } catch {} });
   }
-  settingsPickers(preferences);
+  settingsPickers($('sheet-content'));
   $('sheet-content').append(settingButton(window.webkit?.messageHandlers?.atma?'О браузере':'О предпросмотре', 'info', () => setPanel('about')));
 }
 function setWallpaperImage(target,source) {
@@ -2554,7 +2574,7 @@ async function start() {
   renderApps();
   try {
     await refreshBrowserState();
-    if(savedSearchEngine||document.body.dataset.runtime==='preview')await api('preferences', {searchEngine});
+    if(document.body.dataset.runtime==='preview')await api('preferences', {searchEngine:savedSearchEngine||'google'});
     else if(state?.searchEngine)searchEngine=state.searchEngine;
     await syncPageTranslationLanguage();
   }

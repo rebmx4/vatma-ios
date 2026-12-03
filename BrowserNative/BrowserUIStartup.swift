@@ -13,6 +13,7 @@ final class BrowserUIStartup: NSObject {
     private let restartHint = UILabel()
     private let retryButton = UIButton(type: .system)
     private let diagnosticsButton = UIButton(type: .system)
+    private let journal = BrowserStartupJournal()
     private var diagnostics: [String] = []
     private var startupID: UUID?
     private var attemptID: String?
@@ -65,6 +66,7 @@ final class BrowserUIStartup: NSObject {
         retryCount = 0
         failed = false
         diagnostics = [trigger.rawValue]
+        if trigger != .launch { saveIncident(id) }
         if cover.superview == nil {
             cover.frame = browser.view.bounds
             cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -84,6 +86,10 @@ final class BrowserUIStartup: NSObject {
     func receiveReady(attemptID: String, stylesReady: Bool) {
         guard attemptID == self.attemptID, browser.server.port != 0 else { return }
         guard stylesReady else { retry("Missing UI stylesheets"); return }
+        if let startupID, retryCount > 0 || diagnostics.first != Trigger.launch.rawValue {
+            diagnostics.append("Interface ready")
+            saveIncident(startupID)
+        }
         clearNavigation()
         startupID = nil
         cover.removeFromSuperview()
@@ -163,6 +169,7 @@ final class BrowserUIStartup: NSObject {
         guard let startupID, retryCount < 2 else { showFailure(reason); return }
         diagnostics.append(reason)
         LocalUIServer.diagnostic("Retrying startup: \(reason)")
+        saveIncident(startupID)
         retryCount += 1
         let restartServer = retryCount == 2
         let rebuild = recreateUI || restartServer
@@ -183,6 +190,7 @@ final class BrowserUIStartup: NSObject {
     }
 
     private func showFailure(_ reason: String) {
+        let incidentID = startupID
         clearNavigation()
         scheduledRetry?.cancel()
         scheduledRetry = nil
@@ -190,6 +198,7 @@ final class BrowserUIStartup: NSObject {
         failed = true
         browser.ui.stopLoading()
         diagnostics.append(reason)
+        if let incidentID { saveIncident(incidentID) }
         NSLog("[ATMA UI] Startup failed: %@", diagnostics.joined(separator: " | "))
         message.text = "ATMA пока не открылась."
         restartHint.isHidden = false
@@ -198,12 +207,33 @@ final class BrowserUIStartup: NSObject {
     }
 
     private func copyDiagnostics() {
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
-        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
-        let heading = "ATMA \(version) (\(build)), iOS \(UIDevice.current.systemVersion)"
-        UIPasteboard.general.setItems([["public.utf8-plain-text": ([heading] + diagnostics).joined(separator: "\n")]],
+        UIPasteboard.general.setItems([["public.utf8-plain-text": journal.report() ?? ([versionHeading] + diagnostics).joined(separator: "\n")]],
                                       options: [.localOnly: true])
         diagnosticsButton.setTitle("Отчёт скопирован", for: .normal)
+    }
+
+    func supportReport() -> String? { journal.report() }
+
+    func shareSupportReport() throws {
+        guard let report = supportReport(), browser.presentedViewController == nil else {
+            throw BrowserFailure.invalid("Не удалось открыть отчёт")
+        }
+        let activity = UIActivityViewController(activityItems: [report], applicationActivities: nil)
+        if let popover = activity.popoverPresentationController {
+            popover.sourceView = browser.view
+            popover.sourceRect = CGRect(x: browser.view.bounds.midX, y: browser.view.bounds.midY, width: 1, height: 1)
+        }
+        browser.present(activity, animated: true)
+    }
+
+    private func saveIncident(_ id: UUID) {
+        journal.record(id: id, version: versionHeading, events: diagnostics)
+    }
+
+    private var versionHeading: String {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+        return "ATMA \(version) (\(build)), iOS \(UIDevice.current.systemVersion)"
     }
 
     private static func errorCode(_ error: NSError) -> String {

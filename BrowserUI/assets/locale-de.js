@@ -362,4 +362,12 @@ export default {
  "Ключ приватного стола с системной защитой привязан к этому устройству.": "Der systemgeschützte Schlüssel für den privaten Startbildschirm bleibt auf diesem Gerät.",
  "При отключении кода устройства защищённый ключ станет недоступен.": "Wird der Gerätecode deaktiviert, ist der geschützte Schlüssel nicht mehr verfügbar.",
  "Не удалось подтвердить вход на устройстве": "Die Geräteauthentifizierung ist fehlgeschlagen",
+ "Поиск по истории": "Verlauf durchsuchen",
+ "Сегодня": "Heute",
+ "За неделю": "Letzte Woche",
+ "Ранее": "Früher",
+ "Очистить историю": "Verlauf löschen",
+ "Очистить историю просмотра?": "Browserverlauf löschen?",
+ "История пока пуста": "Noch kein Browserverlauf",
+ "Не удалось загрузить историю": "Browserverlauf konnte nicht geladen werden",
 };

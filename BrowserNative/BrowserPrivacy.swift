@@ -71,17 +71,18 @@ extension BrowserController {
     }
 
     func observeHistory(_ page: WKWebView, tabID: String) {
-        let changed: (WKWebView) -> Void = { [weak self] page in
+        let changed: (WKWebView, Bool) -> Void = { [weak self] page, urlChanged in
             DispatchQueue.main.async { [weak self, weak page] in
                 guard let self, let page, self.renderers[tabID] === page else { return }
                 self.update(page)
+                if urlChanged && !page.isLoading { self.recordHistory(for: page) }
             }
         }
         historyObservations[tabID] = [
-            page.observe(\.canGoBack, options: [.new]) { page, _ in changed(page) },
-            page.observe(\.canGoForward, options: [.new]) { page, _ in changed(page) },
-            page.observe(\.url, options: [.new]) { page, _ in changed(page) },
-            page.observe(\.title, options: [.new]) { page, _ in changed(page) },
+            page.observe(\.canGoBack, options: [.new]) { page, _ in changed(page, false) },
+            page.observe(\.canGoForward, options: [.new]) { page, _ in changed(page, false) },
+            page.observe(\.url, options: [.new]) { page, _ in changed(page, true) },
+            page.observe(\.title, options: [.new]) { page, _ in changed(page, false) },
             observeShortcutScroll(in: page)
         ]
     }

@@ -362,4 +362,12 @@ export default {
  "Ключ приватного стола с системной защитой привязан к этому устройству.": "La chiave di sistema della schermata Home privata rimane su questo dispositivo.",
  "При отключении кода устройства защищённый ключ станет недоступен.": "Disattivando il codice, la chiave protetta non sarà più disponibile.",
  "Не удалось подтвердить вход на устройстве": "Impossibile confermare l’identità sul dispositivo",
+ "Поиск по истории": "Cerca nella cronologia",
+ "Сегодня": "Oggi",
+ "За неделю": "Ultima settimana",
+ "Ранее": "Precedenti",
+ "Очистить историю": "Cancella cronologia",
+ "Очистить историю просмотра?": "Cancellare la cronologia di navigazione?",
+ "История пока пуста": "Nessuna cronologia al momento",
+ "Не удалось загрузить историю": "Impossibile caricare la cronologia",
 };

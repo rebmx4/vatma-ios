@@ -102,8 +102,8 @@ final class BrowserWindowTests: XCTestCase {
         XCTAssertEqual(controller.ui.customUserAgent, systemWebView.customUserAgent)
     }
 
-    func testProfileStorageAndDuckDuckGoDefaultSurviveModelRecreation() {
-        XCTAssertEqual(controller.model.preferences.searchEngine, "duckduckgo")
+    func testProfileStorageAndGoogleDefaultSurviveModelRecreation() {
+        XCTAssertEqual(controller.model.preferences.searchEngine, "google")
         _ = controller.model.store(for: BrowserModel.actualProfile)
         let firstID = preferences.string(forKey: "atma.native.store.actual-device")
         let restored = BrowserModel(defaults: preferences)
@@ -112,7 +112,7 @@ final class BrowserWindowTests: XCTestCase {
         XCTAssertEqual(preferences.string(forKey: "atma.native.store.actual-device"), firstID)
         _ = restored.store(for: "iphone-13-pro-max")
         XCTAssertNil(preferences.string(forKey: "atma.native.store.iphone-13-pro-max"))
-        XCTAssertEqual(restored.preferences.searchEngine, "duckduckgo")
+        XCTAssertEqual(restored.preferences.searchEngine, "google")
     }
 
     func testRealWindowOpenCanReturnAMessageToItsOpener() async {

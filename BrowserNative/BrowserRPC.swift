@@ -49,6 +49,13 @@ extension BrowserController: WKScriptMessageHandlerWithReply {
             return
         case "app-icon": try setApplicationIcon(body, reply: reply); return
         case "state": reply(state(), nil); return
+        case "support/diagnostics", "support/diagnostics/share":
+            guard panel == "support" else { throw BrowserFailure.invalid("Open Support first.") }
+            if action == "support/diagnostics/share" {
+                try uiStartup.shareSupportReport()
+                reply(true, nil)
+            } else { reply(["report": uiStartup.supportReport() ?? ""], nil) }
+            return
         case "address/editing":
             guard let editing = body["editing"] as? Bool else { throw BrowserFailure.invalid("Invalid address editing state.") }
             let id = try string("tabID", body)
@@ -152,7 +159,12 @@ extension BrowserController: WKScriptMessageHandlerWithReply {
             try closeTabs(Set(ids))
         case "tabs/duplicate": try duplicateOverviewTab(try string("tabId", body))
         case "tabs/history":
-            reply(["entries": overviewHistory().map(\.json)], nil)
+            reply(["entries": model.history.entries(isPrivateDesktop: model.active.isPrivateDesktop).map(\.json)], nil)
+            return
+        case "tabs/history/clear":
+            guard panel == "history" else { throw BrowserFailure.invalid("Open the browsing history first.") }
+            model.history.clear(isPrivateDesktop: model.active.isPrivateDesktop)
+            reply(true, nil)
             return
         case "tabs/history/open":
             try openOverviewHistory(tabID: try string("tabId", body), url: try string("url", body))

@@ -54,6 +54,7 @@ final class BrowserModel {
     var tabs: [BrowserTab]
     var activeTabId: String
     var preferences: BrowserPreferences
+    let history: BrowserHistoryStore
     let profiles: [[String: Any]]
     private var stores: [String: WKWebsiteDataStore] = [:]
     private let defaultPrivateSessionID = UUID()
@@ -66,6 +67,7 @@ final class BrowserModel {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        history = BrowserHistoryStore(defaults: defaults)
         let catalogue: [[String: Any]]
         if let url = Bundle.main.url(forResource: "profiles", withExtension: "json", subdirectory: "BrowserUI"),
            let data = try? Data(contentsOf: url),
@@ -98,7 +100,7 @@ final class BrowserModel {
                 ? saved.activeTabId : (ordinary.first ?? first).id
             preferences = saved.preferences
             if !AddressResolver.engines.contains(preferences.searchEngine)
-                || (preferences.searchEngine == "google" && preferences.searchEngineWasSelected != true) {
+                || preferences.searchEngineWasSelected != true {
                 preferences.searchEngine = AddressResolver.defaultEngine
             }
             if !["ru-RU", "en-US"].contains(preferences.locale) { preferences.locale = "ru-RU" }
@@ -106,6 +108,7 @@ final class BrowserModel {
         } else {
             tabs = [first]; activeTabId = first.id; preferences = BrowserPreferences()
         }
+        history.importOpenTabsIfNeeded(tabs)
     }
 
     var activeIndex: Int { tabs.firstIndex { $0.id == activeTabId } ?? 0 }
