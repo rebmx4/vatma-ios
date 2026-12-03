@@ -74,11 +74,14 @@ final class TransferSmoke: XCTestCase {
             XCTAssertTrue(app.cells.containing(.staticText, identifier:filename).firstMatch.waitForExistence(timeout:10))
         }
         for filename in bulkNames {
-            XCTAssertTrue(app.cells.containing(.staticText,identifier:filename).firstMatch.waitForExistence(timeout:10))
+            let row = app.cells.containing(.staticText, identifier: filename).firstMatch
+            XCTAssertTrue(row.staticTexts["Готово"].waitForExistence(timeout:25), app.debugDescription)
         }
         let swipedRow = app.cells.containing(.staticText, identifier: bulkNames[2]).firstMatch
         swipedRow.swipeLeft()
-        app.buttons["Удалить"].tap()
+        let swipeDelete = app.buttons["Удалить"].firstMatch
+        XCTAssertTrue(swipeDelete.waitForExistence(timeout:8), app.debugDescription)
+        swipeDelete.tap()
         let confirmation = app.alerts.firstMatch
         XCTAssertTrue(confirmation.staticTexts[bulkNames[2]].waitForExistence(timeout: 8), app.debugDescription)
         confirmation.buttons["Удалить"].tap()

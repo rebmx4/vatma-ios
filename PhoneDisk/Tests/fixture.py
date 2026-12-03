@@ -22,6 +22,7 @@ sample_names = ("slow file +.bin", "fixture-one.bin", "fixture-two.bin", "fixtur
 queue_fixture_key = f"phone-disk-queue-{time.time_ns()}"
 range_file = bytes(150 * 64 * 1024)
 range_file_sha = hashlib.sha256(range_file).hexdigest()
+prepared_downloads = set()
 range_file_etag = f'"{range_file_sha}"'
 test_token = "fixture-download-device"
 slow_requests = 0
@@ -60,11 +61,17 @@ class Fixture(BaseHTTPRequestHandler):
 
     def do_HEAD(self):
         url = urlsplit(self.path)
+        query = parse_qs(url.query)
         if not arguments.v2_downloads or url.path != "/api/v2/file":
             self.reply(404)
-        elif self.range_file_allowed(parse_qs(url.query)):
-            self.reply(200, kind="application/octet-stream", ETag=range_file_etag,
-                       X_File_SHA256=range_file_sha, X_File_Size=str(len(range_file)))
+        elif self.range_file_allowed(query):
+            path = query["path"][0]
+            if self.headers.get("X-PhoneDisk-Prepare") == "1" and path not in prepared_downloads:
+                prepared_downloads.add(path)
+                self.reply(202, Retry_After="1", X_File_Size=str(len(range_file)))
+            else:
+                self.reply(200, kind="application/octet-stream", ETag=range_file_etag,
+                           X_File_SHA256=range_file_sha, X_File_Size=str(len(range_file)))
 
     def stream_test_file(self, start=0, stop=len(range_file), partial=False):
         global slow_requests
