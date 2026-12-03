@@ -55,9 +55,11 @@ struct PhoneDiskApp: App {
                     }
                 }
                 .task {
+                    DiskDiagnostics.shared.sceneReady()
                     DiskRoutes.shared.start()
                     if let route = DiskRoutes.shared.selected { disk.changeRoute(route) }
                     else if computers.connected && Transfers.base.host != "127.0.0.1" { disk.reload() }
+                    transfers.syncDiagnostics()
                     transfers.recover()
                 }
                 .onReceive(DiskRoutes.shared.$selected.dropFirst()) { route in
@@ -94,8 +96,11 @@ struct PhoneDiskApp: App {
                     if state == .active {
                         DiskRoutes.shared.refresh()
                         if computers.connected { disk.reconnectIfNeeded() }
+                        transfers.syncDiagnostics()
                         transfers.recover()
                         Task { try? await transfers.scan() }
+                    } else if state == .background {
+                        DiskDiagnostics.shared.record(.background)
                     }
                     if state == .background {
                         filesLock.lock()
@@ -136,6 +141,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         }
     }
     func application(_ application:UIApplication,didFinishLaunchingWithOptions options:[UIApplication.LaunchOptionsKey:Any]? = nil)->Bool {
+        DiskDiagnostics.shared.start()
         BGTaskScheduler.shared.register(forTaskWithIdentifier:Transfers.processing,using:nil) { job in
             let completion=ProcessingCompletion(job)
             let run = Task { @MainActor in
@@ -147,6 +153,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         }
         _ = Transfers.shared
         return true
+    }
+
+    func applicationDidReceiveMemoryWarning(_ application: UIApplication) {
+        DiskDiagnostics.shared.record(.memoryWarning)
     }
 
     func application(_ application:UIApplication,handleEventsForBackgroundURLSession identifier:String,completionHandler:@escaping ()->Void) {

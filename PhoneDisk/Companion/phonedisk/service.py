@@ -10,6 +10,7 @@ import uuid
 from urllib.parse import urlsplit
 
 from .access import Access, COOKIE
+from .diagnostics import DiagnosticJournal
 from .folders import BACKUP_PATHS, MEDIA, VIDEO, SharedFolders
 from .http_service import Handler, TransferServer, location_query
 from .journal import Journal
@@ -32,6 +33,7 @@ class CompanionServer(TransferServer):
         self.tls, self.fingerprint, dns = identity(state, journal.server_id)
         self.network = Network(loopback)
         self.assets = assets
+        self.diagnostics = DiagnosticJournal(state / "diagnostics" / "iphone.jsonl")
         self.ffmpeg = ffmpeg
         self.covers = state / "covers"
         self.covers.mkdir(exist_ok=True)
@@ -133,6 +135,10 @@ class CompanionHandler(Handler):
         if path == "/api/v2/capabilities" and method == "GET":
             return self.reply(200, {"version": 2, "autoFinishUploads": True, "serverId": journal.server_id,
                                    "lan": network == "lan"})
+        if path == "/api/v2/uploads/diagnostics" and method == "POST":
+            access.credential(self, cookie=False)
+            self.server.diagnostics.append(self.body())
+            return self.respond(204, 0)
         if path == "/api/v2/device" and method == "DELETE":
             device, _ = access.credential(self, cookie=False)
             access.revoke(device["device"], device["hash"])

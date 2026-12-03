@@ -8,13 +8,14 @@ import UserNotifications
 import WebKit
 
 enum DiskFailure: LocalizedError {
-    case signIn, response(Int), rejected
+    case signIn, response(Int), rejected, verificationInterrupted
     var errorDescription: String? {
         switch self {
         case .signIn: return "Войдите на домашний диск."
         case .response(404): return "Папка недоступна. Проверьте подключение диска."
         case .response(let code): return "Домашний ПК вернул ошибку \(code)."
         case .rejected: return "ПК не подтвердил сохранение файла."
+        case .verificationInterrupted: return DiskJob.verificationInterrupted
         }
     }
 }
@@ -172,7 +173,19 @@ final class Transfers: NSObject, ObservableObject, URLSessionDownloadDelegate {
         }
     }
 
-    func routeChanged() { recover() }
+    @MainActor func routeChanged() {
+        recover()
+        syncDiagnostics()
+    }
+
+    @MainActor func syncDiagnostics() {
+        guard let route = DiskRoutes.shared.selected, route.isLocal || route.isTailnet else { return }
+        Task { @MainActor in
+            await DiskDiagnostics.shared.flush(for: route.companionID ?? "legacy") { payload in
+                try await self.resumable.sendDiagnostics(payload, route: route)
+            }
+        }
+    }
     @MainActor func revokeDevice() async { await resumable.revoke() }
 
     func handleV2Events(_ identifier: String,_ callback: @escaping () -> Void) -> Bool {
@@ -348,6 +361,8 @@ final class Transfers: NSObject, ObservableObject, URLSessionDownloadDelegate {
     @MainActor func retryDownload(_ id:String) {
         guard let index = jobs.firstIndex(where:{$0.id == id}), jobs[index].canRetryDownload,
               !active.contains(id), !stopping.contains(id) else { return }
+        do { try resumable.clearVerification(id) }
+        catch { message = error.localizedDescription; return }
         var queue = jobs
         queue[index].phase = DiskJob.waiting
         guard applyQueueChange(queue) else { return }
@@ -584,11 +599,18 @@ final class Transfers: NSObject, ObservableObject, URLSessionDownloadDelegate {
         markInactive(id)
         guard isRunnable(id) else { return }
         if var reading = readings[id] { reading.bytesPerSecond = 0; reading.inFlight = 0; readings[id] = reading }
+        if case DiskFailure.verificationInterrupted = error {
+            update(id) { $0.phase = DiskJob.verificationInterrupted }
+            syncDiagnostics()
+            return
+        }
         let number = retries[id,default:0]
         let errorCode: Int?
         if case DiskFailure.response(let code) = error { errorCode = code } else { errorCode = nil }
         let transient = error is URLError || errorCode.map { [401,408,412,416,429,502,503,504].contains($0) } == true
         let automaticDiskWait = errorCode == 404 && jobs.contains { $0.id == id && $0.asset != nil }
+        DiskDiagnostics.shared.record(.transferFailed, code: errorCode ?? (error as NSError).code)
+        syncDiagnostics()
         guard (transient || automaticDiskWait), number < 6 else { failed(id,error.localizedDescription); return }
         retries[id] = number + 1
         update(id){$0.phase=automaticDiskWait ? "Ожидание выбранного диска" : "Ожидание сети"}

@@ -58,6 +58,14 @@ struct VerifyBackupHistory {
         precondition(history.contains("asset-3", on: disk.source), "A fresh queue entry must be remembered")
         precondition(!history.contains("asset-1", on: "backup-d"), "The backup history must track each disk")
         print("Verified age-independent backup selection and no duplicate queue entries.")
+
+        let interrupted = DiskJob(id: "download", name: "test.mp4",
+                                  downloadURL: URL(string: "https://disk.invalid/file"),
+                                  phase: DiskJob.verificationInterrupted)
+        let savedDownload = try JSONEncoder().encode(interrupted)
+        let restoredDownload = try JSONDecoder().decode(DiskJob.self, from: savedDownload)
+        precondition(restoredDownload.isStopped && restoredDownload.canRetryDownload,
+                     "Verification interrupted by termination must wait for an explicit retry")
         let fromD = Destination(source:"backup-d",path:"/Видео")
         let fromC = Destination(source:"backup-c",path:"/Видео")
         let photoFromD = Destination(source:"backup-d",path:"/Фото")

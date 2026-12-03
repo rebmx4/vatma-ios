@@ -9,6 +9,7 @@ struct Destination: Codable {
 struct DiskJob: Codable, Identifiable {
     static let waiting = "Ожидает"
     static let stopped = "Остановлено"
+    static let verificationInterrupted = "Проверка прервана"
 
     var id: String
     var name: String
@@ -23,7 +24,7 @@ struct DiskJob: Codable, Identifiable {
     var hiddenFromQueue: Bool?
     var computerID: String?
 
-    var isStopped: Bool { phase == Self.stopped }
+    var isStopped: Bool { phase == Self.stopped || phase == Self.verificationInterrupted }
     var isFinished: Bool { phase == "Готово" }
     var canStopDownload: Bool {
         downloadURL != nil && localName == nil &&

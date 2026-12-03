@@ -267,6 +267,12 @@ final class ResumableTransfers: NSObject, URLSessionDownloadDelegate {
         _ = try? await routes.data(request)
     }
 
+    @MainActor func sendDiagnostics(_ payload: Data, route: DiskRoute) async throws {
+        guard route.isLocal || route.isTailnet,
+              route.companionID == PairedComputer.load()?.id else { throw DiskFailure.rejected }
+        _ = try await control("/api/v2/uploads/diagnostics", "POST", route: route, body: payload)
+    }
+
     @MainActor func backupSettings(_ route: DiskRoute) async throws -> Data {
         let (data,_) = try await control("/api/v2/backup-settings","GET",route:route)
         return data
@@ -296,10 +302,14 @@ final class ResumableTransfers: NSObject, URLSessionDownloadDelegate {
         while read < (length ?? Int64.max) {
             try Task.checkCancellation()
             let count = Int(min(1024 * 1024,(length ?? Int64.max) - read))
-            guard let data = try reader.read(upToCount:count), !data.isEmpty else { break }
-            digest.update(data:data)
-            try writer?.write(contentsOf:data)
-            read += Int64(data.count)
+            let consumed = try autoreleasepool {
+                guard let data = try reader.read(upToCount:count), !data.isEmpty else { return 0 }
+                digest.update(data:data)
+                try writer?.write(contentsOf:data)
+                return data.count
+            }
+            guard consumed > 0 else { break }
+            read += Int64(consumed)
         }
         if let length, read != length { throw DiskFailure.rejected }
         try writer?.synchronize()
@@ -408,6 +418,12 @@ final class ResumableTransfers: NSObject, URLSessionDownloadDelegate {
         return [0..<8,8..<12,12..<16,16..<20,20..<32].map { String(c[$0]) }.joined(separator:"-")
     }
 
+    @MainActor func clearVerification(_ id: String) throws {
+        guard let ledger, var receipt = try ledger.read(id), receipt.verificationInProgress == true else { return }
+        receipt.verificationInProgress = nil
+        try ledger.write(id, receipt)
+    }
+
     @MainActor func finishLocalDownload(_ job: DiskJob) async throws -> Bool {
         guard job.downloadURL != nil, let ledger, var receipt = try ledger.read(job.id),
               receipt.etag != nil, receipt.confirmed == receipt.size else { return false }
@@ -416,8 +432,21 @@ final class ResumableTransfers: NSObject, URLSessionDownloadDelegate {
         let alreadyPublished = FileManager.default.fileExists(atPath:published.path)
         let file = alreadyPublished ? published : progress
         guard FileManager.default.fileExists(atPath:file.path) else { return false }
+        guard receipt.verificationInProgress != true, job.phase != "Проверка файла" else {
+            DiskDiagnostics.shared.record(.verificationInterrupted, bytes: receipt.size)
+            throw DiskFailure.verificationInterrupted
+        }
+        receipt.verificationInProgress = true
+        try ledger.write(job.id, receipt)
+        defer { try? clearVerification(job.id) }
+        DiskDiagnostics.shared.record(.verificationStarted, bytes: receipt.size)
         onChecking?(job.id)
-        let actual = try await Task.detached(priority:.utility) { try Self.readFile(file) }.value
+        let verification = Task.detached(priority: .utility) { try Self.readFile(file) }
+        let actual = try await withTaskCancellationHandler {
+            try await verification.value
+        } onCancel: {
+            verification.cancel()
+        }
         guard isRunnable?(job.id) == true else { throw CancellationError() }
         guard actual.0 == receipt.size, actual.1 == receipt.sha256 else {
             if !alreadyPublished {
@@ -428,6 +457,8 @@ final class ResumableTransfers: NSObject, URLSessionDownloadDelegate {
             throw DiskFailure.rejected
         }
         if !alreadyPublished { try FileManager.default.moveItem(at:progress,to:published) }
+        DiskDiagnostics.shared.record(.verificationFinished, bytes: receipt.size)
+        Transfers.shared.syncDiagnostics()
         return true
     }
 
@@ -468,6 +499,7 @@ final class ResumableTransfers: NSObject, URLSessionDownloadDelegate {
         request.setValue(etag,forHTTPHeaderField:"If-Range")
         let session = background(transferRoute)
         report(job.id,receipt,transferRoute)
+        DiskDiagnostics.shared.record(.downloadStarted, bytes: size)
         let task: URLSessionDownloadTask
         let isResume: Bool
         if let saved = try? Data(contentsOf:resumeFile(job.id)),
@@ -601,6 +633,10 @@ final class ResumableTransfers: NSObject, URLSessionDownloadDelegate {
             }
             receipt.confirmed = end
             try ledger.write(slice.id,receipt)
+            if end == receipt.size {
+                let size = receipt.size
+                Task { @MainActor in DiskDiagnostics.shared.record(.downloadReceived, bytes: size) }
+            }
         } catch { downloadErrors[key] = error }
     }
 

@@ -145,6 +145,25 @@ def run(temp, ffmpeg):
         token2 = client.pair(invitation(client), second_phone)["token"]
         print("One-time QR, expiry and simultaneous requests OK")
 
+        diagnostics = "/api/v2/uploads/diagnostics"
+        journal = state / "diagnostics" / "iphone.jsonl"
+        event = {"id": str(uuid.uuid4()), "time": int(time.time()), "build": "74",
+                 "stage": "verificationInterrupted", "bytes": 5_500_000_000}
+        batch = {"version": 1, "events": [event]}
+        client.request("POST", diagnostics, body=batch, expect=401)
+        assert not journal.exists()
+        client.request("POST", diagnostics, body=batch, token=token, expect=204)
+        saved = json.loads(journal.read_text(encoding="ascii"))
+        assert {key: saved[key] for key in event} == event
+        assert set(saved) == set(event) | {"received"}
+        client.request("POST", diagnostics, body={"version": 1, "events": [{**event, "path": "/private"}]},
+                       token=token, expect=400)
+        client.request("POST", diagnostics, body={"version": 1, "events": [event] * 33},
+                       token=token, expect=400)
+        assert len(journal.read_text(encoding="ascii").splitlines()) == 1
+        client.request("GET", diagnostics, token=token, expect=404)
+        print("Authenticated and bounded iPhone diagnostics OK")
+
         headers, home = client.request("GET", "/", token=token)
         cookie = headers["Set-Cookie"].split(";")[0]
         assert b"app.js" in home and "HttpOnly" in headers["Set-Cookie"]
