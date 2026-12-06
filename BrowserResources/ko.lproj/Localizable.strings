@@ -3,3 +3,6 @@
 "Could not protect the private desktop key." = "비공개 홈 화면 키를 보호할 수 없습니다.";
 "Unlock your private desktop in ATMA" = "ATMA의 비공개 홈 화면 잠금 해제";
 "Could not unlock the private desktop key." = "비공개 홈 화면 키의 잠금을 해제할 수 없습니다.";
+"appUpdate.action" = "ATMA 업데이트";
+"appUpdate.version" = "버전 %@ 사용 가능";
+"appUpdate.dismiss" = "업데이트 알림 닫기";

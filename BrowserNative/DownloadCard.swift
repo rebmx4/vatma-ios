@@ -12,10 +12,10 @@ final class DownloadCard: UIVisualEffectView {
     private let title = UILabel()
     private let detail = UILabel()
     private let progress = UIProgressView(progressViewStyle: .default)
-    private let primary = UIButton(type: .system)
-    private let secondary = UIButton(type: .system)
-    private let listButton = UIButton(type: .system)
-    private let destinationButton = UIButton(type: .system)
+    private let primary = BrowserPressButton(type: .system)
+    private let secondary = BrowserPressButton(type: .system)
+    private let listButton = BrowserPressButton(type: .system)
+    private let destinationButton = BrowserPressButton(type: .system)
     private var listAction: (() -> Void)?
     private var primaryAction: (() -> Void)?
     private var secondaryAction: (() -> Void)?

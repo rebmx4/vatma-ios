@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 const source=new URL('../BrowserUI/assets/site-video-controls.js',import.meta.url);
 
-function fixture({supported=true,fullscreen=true,trustedTypes=false,accent}={}){
- const nodes=[],calls=[],timers=new Map();let counter=0;
+function fixture({supported=true,fullscreen=true,trustedTypes=false,accent,reducedMotion=false}={}){
+ const nodes=[],calls=[],animations=[],timers=new Map();let counter=0, layoutReads=0;
  class Element extends EventTarget{
   constructor(tag){super();this.tagName=tag.toUpperCase();this.style={setProperty(name,value){this[name]=value;}};this.attributes={};this.children=[];this.hidden=false;this.isConnected=true;}
   setAttribute(name,value){this.attributes[name]=value;}getAttribute(name){return this.attributes[name]||null;}
@@ -13,7 +13,8 @@ function fixture({supported=true,fullscreen=true,trustedTypes=false,accent}={}){
   attachShadow(){this.shadowRoot=new Element('shadow');return this.shadowRoot;}
   set innerHTML(value){if(trustedTypes)throw new TypeError('This document requires TrustedHTML assignment');this.markup=value;}
   remove(){this.isConnected=false;this.parentElement?.children.splice(this.parentElement.children.indexOf(this),1);}
-  getBoundingClientRect(){return this.rect||{x:0,y:0,left:0,top:0,right:0,bottom:0,width:0,height:0};}
+  getBoundingClientRect(){layoutReads++;return this.rect||{x:0,y:0,left:0,top:0,right:0,bottom:0,width:0,height:0};}
+  animate(frames){const animation={target:this,frames,cancel(){this.cancelled=true;}};animations.push(animation);return animation;}
   querySelectorAll(){return this===player&&fullscreen?anchors:[];}
   closest(){return this===video?player:null;}
  }
@@ -28,11 +29,42 @@ function fixture({supported=true,fullscreen=true,trustedTypes=false,accent}={}){
  document.createElementNS=(_namespace,tag)=>document.createElement(tag);
  const api={pictureInPictureTarget:()=>supported&&video.webkitPresentationMode==='inline'?video:null,async command(body,target){assert.equal(target,video);calls.push(body);video.webkitPresentationMode='picture-in-picture';}};
  const context={document,navigator:{language:'ru'},innerWidth:390,innerHeight:844,Event,console,Date,getComputedStyle:e=>({visibility:'visible',display:'block',opacity:'1',...e.computed}),MutationObserver:class{observe(){}disconnect(){}},setInterval:callback=>{timers.set(++counter,callback);return counter;},clearInterval:id=>timers.delete(id),setTimeout:callback=>{timers.set(++counter,callback);return counter;},clearTimeout:id=>timers.delete(id),requestAnimationFrame:callback=>{callback();return 1;},cancelAnimationFrame(){}};
- context.window=context;context.addEventListener=()=>{};context.removeEventListener=()=>{};context.__atmaMediaPage=api;
+ context.window=context;context.matchMedia=()=>({matches:reducedMotion});context.addEventListener=()=>{};context.removeEventListener=()=>{};context.__atmaMediaPage=api;
  vm.createContext(context);const run=(nextAccent=accent)=>{if(fs.existsSync(source))vm.runInContext(`(${fs.readFileSync(source,'utf8')})(${JSON.stringify({accent:nextAccent})})`,context);};run();
- return{context,api,video,anchor,nodes,calls,run,tick(){for(const callback of [...timers.values()])callback();},button:()=>nodes.find(n=>n.tagName==='BUTTON'),
+ return{context,api,video,anchor,nodes,calls,animations,run,layoutReads:()=>layoutReads,tick(){for(const callback of [...timers.values()])callback();},button:()=>nodes.find(n=>n.tagName==='BUTTON'),
   retainHiddenFullscreenButton(){const stale=new Element('button');stale.setAttribute('aria-label','Full screen');stale.parentElement=player;stale.rect=anchor.rect;stale.computed={visibility:'hidden'};anchors.unshift(stale);}};
 }
+
+test('PiP pointer feedback scales evenly and preserves synchronous activation',()=>{
+ const f=fixture(),button=f.button();
+ const press=()=>Object.assign(new Event('pointerdown'),{isPrimary:true,button:0});
+ button.dispatchEvent(press());
+ assert.equal(f.animations[0].target,button);
+ assert.deepEqual(Array.from(f.animations[0].frames,frame=>frame.scale),['1','1.43','1']);
+ button.dispatchEvent(new Event('pointercancel'));
+ assert.equal(f.animations[0].cancelled,true);
+ button.dispatchEvent(press());
+ button.dispatchEvent(new Event('click',{cancelable:true}));
+ assert.equal(f.calls.length,1);
+ const reduced=fixture({reducedMotion:true});
+ reduced.button().dispatchEvent(press());
+ assert.equal(reduced.animations.length,0);
+});
+
+test('rapid pointer moves and scroll events share one positioning pass',()=>{
+ const f=fixture();
+ let now=1000;
+ f.context.Date={now:()=>now};
+ const initial=f.layoutReads();
+ for(let i=0;i<40;i++){
+  f.context.document.dispatchEvent(new Event('pointermove'));
+  f.context.document.dispatchEvent(new Event('scroll'));
+ }
+ assert.equal(f.layoutReads()-initial,2);
+ now+=130;
+ f.context.document.dispatchEvent(new Event('pointermove'));
+ assert.equal(f.layoutReads()-initial,4);
+});
 
 test('window button sits immediately left of fullscreen and sends only PiP without resuming a paused video',async()=>{
  const f=fixture(),button=f.button();assert.ok(button,'ATMA window button must be installed');assert.equal(button.hidden,false);

@@ -11,6 +11,12 @@ enum BrowserFailure: LocalizedError {
 enum AddressResolver {
     static let defaultEngine = "google"
     static let engines = ["google", "yandex", "bing", "duckduckgo"]
+    private static let searchTargets: [String: (host: String, path: String, key: String, aliases: [String])] = [
+        "google": ("www.google.com", "/search", "q", ["google.com", "www.google.ru", "google.ru"]),
+        "yandex": ("yandex.ru", "/search/", "text", ["www.yandex.ru", "ya.ru", "www.ya.ru"]),
+        "bing": ("www.bing.com", "/search", "q", ["bing.com"]),
+        "duckduckgo": ("duckduckgo.com", "/", "q", ["www.duckduckgo.com"]),
+    ]
 
     static func resolve(_ input: String, engine: String) throws -> URL {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -27,18 +33,27 @@ enum AddressResolver {
         if !text.contains(where: { $0.isWhitespace }), text.contains(".") || text.hasPrefix("localhost") {
             return try validated("https://" + text)
         }
-        let endpoint: String
-        let key: String
-        switch engine {
-        case "yandex": endpoint = "https://yandex.ru/search/"; key = "text"
-        case "bing": endpoint = "https://www.bing.com/search"; key = "q"
-        case "duckduckgo": endpoint = "https://duckduckgo.com/"; key = "q"
-        default: endpoint = "https://www.google.com/search"; key = "q"
-        }
-        var components = URLComponents(string: endpoint)!
-        components.queryItems = [URLQueryItem(name: key, value: text)]
+        let search = searchTargets[engine] ?? searchTargets[defaultEngine]!
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = search.host
+        components.path = search.path
+        components.queryItems = [URLQueryItem(name: search.key, value: text)]
+        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         guard let url = components.url else { throw BrowserFailure.invalid("Invalid search query.") }
         return url
+    }
+
+    static func isSearchResults(_ url: URL) -> Bool {
+        guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              ["http", "https"].contains(parts.scheme?.lowercased() ?? ""),
+              parts.user == nil, parts.password == nil, let host = parts.host?.lowercased() else { return false }
+        let path = parts.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return searchTargets.values.contains { search in
+            (host == search.host || search.aliases.contains(host))
+                && path == search.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                && parts.queryItems?.contains { $0.name == search.key && !($0.value ?? "").isEmpty } == true
+        }
     }
 
     static func validated(_ text: String) throws -> URL {

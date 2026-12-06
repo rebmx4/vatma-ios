@@ -4,6 +4,18 @@ import AVFoundation
 import MediaPlayer
 import UIKit
 
+private final class BrowserRemoteAvailability: @unchecked Sendable {
+    struct State: Sendable {
+        var hasMedia = false
+        var canSeek = false
+        var generation = 0
+    }
+    private let lock = NSLock()
+    private var value = State()
+    func read() -> State { lock.withLock { value } }
+    func update(_ state: State) { lock.withLock { value = state } }
+}
+
 @MainActor
 final class BrowserMediaController: NSObject, WKScriptMessageHandler {
     private final class Binding {
@@ -17,6 +29,9 @@ final class BrowserMediaController: NSObject, WKScriptMessageHandler {
     private weak var owner: WKWebView?
     private var snapshot: [String: Any] = ["available": false]
     private var generation = 0
+    private var interruptedGeneration: Int?
+    private var pendingPlayGeneration: Int?
+    private let remoteAvailability = BrowserRemoteAvailability()
     var didChange: (() -> Void)?
     var isActive: ((WKWebView) -> Bool)?
     private var observers: [NSObjectProtocol] = []
@@ -29,8 +44,7 @@ final class BrowserMediaController: NSObject, WKScriptMessageHandler {
 
     override init() {
         super.init()
-        // Configure before any site starts playing. WebKit owns activation and
-        // interruptions of its player; passive state reports must not take over.
+        // Leave activation to WebKit until the user presses Play or iOS allows resumption.
         do { try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback) }
         catch { snapshot["error"] = error.localizedDescription }
         installRemoteControls(); observeAudioLifecycle()
@@ -54,6 +68,7 @@ final class BrowserMediaController: NSObject, WKScriptMessageHandler {
         bindings[ObjectIdentifier(view)]?.pageVisible = nil
         guard owner === view else { return }
         generation += 1; owner = nil; snapshot = ["available": false]
+        interruptedGeneration = nil; pendingPlayGeneration = nil
         updateRemote(); didChange?()
     }
 
@@ -87,8 +102,29 @@ final class BrowserMediaController: NSObject, WKScriptMessageHandler {
     func command(_ body: [String: Any], reply: @escaping (Any?, String?) -> Void) throws {
         let command = try BrowserMediaPolicy.command(body)
         guard let view = owner else { throw BrowserFailure.invalid("Open a video and activate the player first.") }
+        let type = command["type"] as? String
+        if type == "pause" || type == "toggle" { pendingPlayGeneration = nil }
+        let requestsPlay = type == "play" || (type == "toggle" && snapshot["paused"] as? Bool == true) || command["resume"] as? Bool == true
         let version = generation
-        view.callAsyncJavaScript("return await window.__atmaMediaPage.command(command);", arguments: ["command": command], in: nil, in: .page) { [weak self, weak view] result in
+        if requestsPlay || type == "toggle" {
+            do { try AVAudioSession.sharedInstance().setActive(true) }
+            catch {
+                if requestsPlay, interruptedGeneration == version { pendingPlayGeneration = version }
+            }
+        }
+        send("return await window.__atmaMediaPage.command(command);", arguments: ["command": command], to: view) { [weak self] value, error in
+            if requestsPlay, let self, self.interruptedGeneration == version, self.generation == version {
+                let playing = (value as? [String: Any])?["paused"] as? Bool == false
+                self.pendingPlayGeneration = playing ? nil : version
+            }
+            reply(value, error)
+        }
+    }
+
+    private func send(_ script: String, arguments: [String: Any], to view: WKWebView,
+                      reply: @escaping (Any?, String?) -> Void) {
+        let version = generation
+        view.callAsyncJavaScript(script, arguments: arguments, in: nil, in: .page) { [weak self, weak view] result in
             guard let self, let view, self.owner === view, self.generation == version else { reply(nil, "Media page changed during the command."); return }
             switch result {
             case .success(let body):
@@ -143,6 +179,15 @@ final class BrowserMediaController: NSObject, WKScriptMessageHandler {
 
     private func observeAudioLifecycle() {
         let center = NotificationCenter.default
+        observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] notification in
+            guard let rawType = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: rawType) else { return }
+            let flags = notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+            let suspended = notification.userInfo?[AVAudioSessionInterruptionWasSuspendedKey] as? Bool == true
+            MainActor.assumeIsolated {
+                if !suspended { self?.handleAudioInterruption(type, shouldResume: AVAudioSession.InterruptionOptions(rawValue: flags).contains(.shouldResume)) }
+            }
+        })
         for name in [UIApplication.protectedDataWillBecomeUnavailableNotification, UIApplication.protectedDataDidBecomeAvailableNotification] {
             observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
                 let locked = notification.name == UIApplication.protectedDataWillBecomeUnavailableNotification
@@ -165,40 +210,82 @@ final class BrowserMediaController: NSObject, WKScriptMessageHandler {
         })
     }
 
+    private func handleAudioInterruption(_ type: AVAudioSession.InterruptionType, shouldResume: Bool) {
+        switch type {
+        case .began:
+            guard interruptedGeneration == nil, let view = owner, snapshot["available"] as? Bool == true else { return }
+            interruptedGeneration = generation
+            guard snapshot["paused"] as? Bool != true else { return }
+            view.callAsyncJavaScript("window.__atmaMediaPage?.beginInterruption();", arguments: [:],
+                                     in: nil, in: .page, completionHandler: nil)
+        case .ended:
+            guard interruptedGeneration == generation, let view = owner else { return }
+            let explicitlyRequested = pendingPlayGeneration == generation
+            let version = generation
+            interruptedGeneration = nil
+            pendingPlayGeneration = nil
+            view.evaluateJavaScript("window.__atmaMediaPage?.canResumeInterruption() === true") { [weak self, weak view] result, _ in
+                guard let self, let view, self.owner === view, self.generation == version,
+                      self.interruptedGeneration == nil else { return }
+                var resume = explicitlyRequested || (shouldResume && result as? Bool == true)
+                if resume {
+                    do { try AVAudioSession.sharedInstance().setActive(true) }
+                    catch { resume = false }
+                }
+                self.send("return await window.__atmaMediaPage.endInterruption(resume, explicitlyRequested);",
+                          arguments: ["resume": resume, "explicitlyRequested": explicitlyRequested], to: view) { _, _ in }
+            }
+        @unknown default: break
+        }
+    }
+
     private func accept(_ value: [String: Any], from view: WKWebView) {
+        if owner === view, interruptedGeneration == generation, value["available"] as? Bool != true {
+            return
+        }
         if owner !== view {
             owner?.pauseAllMediaPlayback(completionHandler: nil)
             owner?.closeAllMediaPresentations(completionHandler: nil)
             generation += 1; owner = view
+            interruptedGeneration = nil; pendingPlayGeneration = nil
         }
         snapshot = value
         updateRemote(); didChange?()
     }
 
     private func updateRemote() {
-        let center = MPRemoteCommandCenter.shared(), available = snapshot["available"] as? Bool == true
-        for command in [center.playCommand, center.pauseCommand, center.togglePlayPauseCommand, center.skipForwardCommand, center.skipBackwardCommand, center.changePlaybackPositionCommand] { command.isEnabled = available }
+        let center = MPRemoteCommandCenter.shared(), available = owner != nil && snapshot["available"] as? Bool == true
+        let seekable = available && snapshot["seekable"] as? Bool == true
+        remoteAvailability.update(.init(hasMedia: available, canSeek: seekable, generation: generation))
+        for command in [center.playCommand, center.pauseCommand, center.togglePlayPauseCommand] { command.isEnabled = available }
+        for command in [center.skipForwardCommand, center.skipBackwardCommand, center.changePlaybackPositionCommand] { command.isEnabled = seekable }
         guard available else {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
             return
         }
         var info: [String: Any] = [MPMediaItemPropertyTitle: snapshot["title"] as? String ?? "ATMA",
                                   MPNowPlayingInfoPropertyElapsedPlaybackTime: snapshot["currentTime"] as? Double ?? 0,
-                                  MPNowPlayingInfoPropertyPlaybackRate: snapshot["paused"] as? Bool == true ? 0.0 : 1.0]
-        if let duration = snapshot["duration"] as? Double { info[MPMediaItemPropertyPlaybackDuration] = duration }
+                                   MPNowPlayingInfoPropertyPlaybackRate: snapshot["paused"] as? Bool == true ? 0.0 : (snapshot["playbackRate"] as? Double ?? 1)]
+        if let duration = snapshot["duration"] as? Double, duration > 0 {
+            info[MPMediaItemPropertyPlaybackDuration] = duration
+        } else { info[MPNowPlayingInfoPropertyIsLiveStream] = true }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 
     private func installRemoteControls() {
         let center = MPRemoteCommandCenter.shared()
         func add(_ command: MPRemoteCommand, type: String, seconds: Double? = nil) {
-            command.addTarget { [weak self] event in
+            command.addTarget { [weak self, remoteAvailability] event in
+                let availability = remoteAvailability.read()
+                guard self != nil, availability.hasMedia else { return .noActionableNowPlayingItem }
+                guard !["seek", "skip"].contains(type) || availability.canSeek else { return .commandFailed }
+                let position = (event as? MPChangePlaybackPositionCommandEvent)?.positionTime
+                guard type != "seek" || position?.isFinite == true else { return .commandFailed }
                 Task { @MainActor in
-                    guard let self else { return }
+                    guard let self, self.generation == availability.generation else { return }
                     var body: [String: Any] = ["type": type]
                     if let seconds { body["seconds"] = seconds }
-                    if let position = event as? MPChangePlaybackPositionCommandEvent { body["seconds"] = position.positionTime }
-                    if type == "toggle" { body["type"] = self.snapshot["paused"] as? Bool == true ? "play" : "pause" }
+                    if let position { body["seconds"] = position; body["resume"] = true }
                     try? self.command(body) { _, _ in }
                 }
                 return .success

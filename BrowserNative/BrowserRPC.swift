@@ -172,7 +172,9 @@ extension BrowserController: WKScriptMessageHandlerWithReply {
         case "back": currentRenderer?.goBack()
         case "forward": currentRenderer?.goForward()
         case "shortcut/expand": expandShortcutToolbar()
-        case "tabs/start": try goToTabStart()
+        case "tabs/start":
+            if let tabID = body["tabId"] as? String, tabID != model.activeTabId { break }
+            try goToTabStart()
         case "tabs/navigation-history":
             reply(try tabNavigationHistory(tabID: string("tabId", body)), nil)
             return
@@ -193,9 +195,10 @@ extension BrowserController: WKScriptMessageHandlerWithReply {
             present(activity, animated: true)
             reply(true, nil)
             return
-        case "refresh":
-            if let currentRenderer { currentRenderer.reload() }
-            else if !model.active.url.isEmpty { try selectTab(model.activeTabId) }
+        case "refresh", "stop-loading":
+            if let tabID = body["tabId"] as? String, tabID != model.activeTabId { break }
+            if action == "refresh" { refreshCurrentPage() }
+            else { stopCurrentPageLoading() }
         case "site-resource":
             let address = try string("url", body), kind = try string("kind", body)
             _ = try AddressResolver.validated(address)

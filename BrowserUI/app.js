@@ -20,6 +20,7 @@ import {createWebsiteIconLoader} from './assets/site-icons.js';
 import {SHORTCUT_ICON_CHOICES,normalizeShortcutIconStyle,shortcutIconArtwork} from './assets/shortcut-artwork.js';
 import {createShortcutPhotoEditor,shortcutPhotoSource} from './assets/shortcut-photo.js';
 import {messageProvider,messagesEnabled,enabledMessageProviders,shortcutMessageCount,badgeLabel} from './assets/message-badges.js';
+import {installPressFeedback} from './press-feedback.js';
 const localization=createLocalization();
 document.body.dataset.runtime=window.webkit?.messageHandlers?.atma?'ios':'preview';
 const usesTranslatedShortcutLabel=app=>app.type==='system'||hasTranslatedDesktopLabel(app);
@@ -125,6 +126,7 @@ let appEditorVersion=0;
 let pendingPanelRequest=null;
 const DESKTOP_HOLD_MS = 1000;
 const ICON_EDIT_HOLD_MS = 1500;
+installPressFeedback({menuDelay:DESKTOP_HOLD_MS,editDelay:ICON_EDIT_HOLD_MS});
 let openFolderId = null, gesture = null, suppressClickUntil = 0;
 let folderAnimation=null, editorFolder=null;
 let desktopPage=0, publicPages=1;
@@ -560,7 +562,18 @@ function consume(next) {
     try{domain=new URL(next.url).hostname||domain;}catch{}
     if(domainButton.textContent!==domain)domainButton.textContent=domain;
   }
-  $('refresh').disabled = next.mode !== 'browse';
+  const refresh=$('refresh'),loading=next.mode==='browse'&&next.loading===true;
+  refresh.disabled=next.mode!=='browse';
+  if(refresh.dataset.loading!==String(loading)){
+    refresh.dataset.loading=String(loading);
+    refresh.innerHTML=icon(loading?'close':'refresh');
+    refresh.setAttribute('aria-label',loading?'Остановить загрузку':'Обновить страницу');
+  }
+  const progressBar=$('page-load-progress');
+  const progress=loading&&Number.isFinite(next.loadProgress)?Math.round(Math.max(0,Math.min(1,next.loadProgress))*100):0;
+  progressBar.hidden=!loading;
+  progressBar.style.setProperty('--page-load-progress',`${progress}%`);
+  progressBar.setAttribute('aria-valuenow',String(progress));
   if(translationChanged){
     const translateButton=$('show-original');
     const translated=next.translationStatus==='translated',translating=next.translationStatus==='translating';
@@ -1049,7 +1062,7 @@ function beginGesture(event, app, parentId,scope='public') {
   current.startedAt=event.timeStamp;
   current.holdSlop=event.pointerType==='touch'?13:7;
   if (editing) { event.preventDefault(); capturePointer(current); setDesktopGrab(current,true); }
-  if(!editing&&app.url&&app.type!=='system'&&!isFolder(app)){
+  if(!editing){
     current.canShowMenu=true;
     current.menuTimer=setTimeout(()=>showHeldShortcutMenu(current),DESKTOP_HOLD_MS);
   }
@@ -1110,7 +1123,8 @@ function showShortcutMenu(app,press) {
       await updatePool(scope,removeEntry(freezeSlots(poolFor(scope),gridMetrics().columns),entry.id));
     }]
   ];
-  for(const [label,glyph,run] of actions){
+  const available=app.url&&app.type!=='system'&&!isFolder(app)?actions:actions.filter(([,glyph])=>glyph==='move');
+  for(const [label,glyph,run] of available){
     const button=document.createElement('button');button.type='button';
     button.innerHTML=`<span>${escape(localization.t(label))}</span>${icon(glyph)}`;
     button.onclick=async()=>{
@@ -1653,7 +1667,7 @@ async function renderFiles(preserveSearch=false){
   const search=preserveSearch===true?$('file-search')?.value??'':'';
   $('sheet-content').classList.remove('cookie-browser');
   if(filePreviewUrl){URL.revokeObjectURL(filePreviewUrl);filePreviewUrl=null;}
-  $('sheet-content').innerHTML=`<div id="file-list" class="file-list"><p class="files-empty">Загрузка…</p></div><div class="files-tools"><label class="model-search downloads-search">${icon('search')}<input id="file-search" placeholder="Поиск файлов" aria-label="Поиск файлов"></label><button id="files-refresh" aria-label="Обновить список файлов">${icon('refresh')}</button></div>`;
+  $('sheet-content').innerHTML=`<div id="file-list" class="file-list"><p class="files-empty">Загрузка…</p></div><div class="files-tools"><label class="model-search downloads-search" data-press-input>${icon('search')}<input id="file-search" placeholder="Поиск файлов" aria-label="Поиск файлов"></label><button id="files-refresh" aria-label="Обновить список файлов">${icon('refresh')}</button></div>`;
   const fileList=$('file-list');
   const transfers=document.createElement('section');transfers.id='download-transfers';
   fileList.before(transfers);paintDownloadTransfers();
@@ -2479,9 +2493,9 @@ for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) tabStar
 tabStartButton.addEventListener('contextmenu', event => event.preventDefault());
 tabStartButton.addEventListener('click', event => {
   if (suppressTabStartTap && event?.detail !== 0) return;
-  if (!panel) return action('tabs/start').catch(() => {});
+  if (!panel) return action('tabs/start',{tabId:state?.activeTabId}).catch(() => {});
 });
-$('refresh').addEventListener('click', () => action('refresh').catch(() => {}));
+$('refresh').addEventListener('click', () => action(state?.loading===true?'stop-loading':'refresh',{tabId:state?.activeTabId}).catch(() => {}));
 $('show-original').addEventListener('click', () => action('translation/toggle').catch(() => reportError('Не удалось запустить перевод страницы')));
 $('scrim').addEventListener('click', () => setPanel(null)); $('sheet-close').addEventListener('click', () => setPanel(null));
 const downloadsHandle=$('downloads-handle');

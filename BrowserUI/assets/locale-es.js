@@ -237,6 +237,7 @@ export default {
   "К началу вкладки": "Ir al inicio de la pestaña",
   "Вперёд": "Adelante",
   "Обновить страницу": "Recargar página",
+  "Остановить загрузку": "Detener la carga",
   "Закрыть окно": "Cerrar ventana",
   "Закрыть": "Cerrar",
   "Закрыть выбор": "Cerrar selección",

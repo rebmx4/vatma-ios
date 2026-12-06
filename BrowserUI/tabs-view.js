@@ -53,6 +53,7 @@ function createOverview(root, options) {
  const normal = element('div', 'tabs-top-line');
  const search = element('div', 'tabs-search');
  search.setAttribute('role', 'search');
+ search.dataset.pressInput = '';
  const symbol = element('span', 'tabs-search-icon');
  symbol.innerHTML = glyph(view, 'search');
  const query = element('input', 'tabs-query');

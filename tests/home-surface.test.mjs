@@ -9,7 +9,7 @@ function browser(){
  const begin=source.indexOf('function updateTabSurface()'),end=source.indexOf('async function newBrowserTab()',begin);
  assert.ok(begin>0&&end>begin);
  const controls=new Map(),rootStyle=new Map();
- const element=id=>{if(!controls.has(id))controls.set(id,{dataset:{},value:'',setAttribute(){}});return controls.get(id);};
+ const element=id=>{if(!controls.has(id))controls.set(id,{dataset:{},value:'',style:{setProperty(){}},setAttribute(){}});return controls.get(id);};
  const context={vaultKey:null,messageCounts:{},state:undefined,profiles:[],panel:null,pendingPanelRequest:null,busy:false,desktopTabId:null,desktopSurfaceKey:'desktop',
   document:{body:{dataset:{}},documentElement:{style:{setProperty:(name,value)=>rootStyle.set(name,value)}},activeElement:null},
   sessionStorage:{setItem(){},removeItem(){}},location:{origin:'https://ui.invalid'},$:element,

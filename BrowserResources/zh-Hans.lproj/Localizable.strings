@@ -3,3 +3,6 @@
 "Could not protect the private desktop key." = "无法保护私密桌面密钥。";
 "Unlock your private desktop in ATMA" = "解锁 ATMA 的私密桌面";
 "Could not unlock the private desktop key." = "无法解锁私密桌面密钥。";
+"appUpdate.action" = "更新 ATMA";
+"appUpdate.version" = "版本 %@ 已可用";
+"appUpdate.dismiss" = "关闭更新提示";

@@ -83,6 +83,21 @@ extension BrowserController {
             page.observe(\.canGoForward, options: [.new]) { page, _ in changed(page, false) },
             page.observe(\.url, options: [.new]) { page, _ in changed(page, true) },
             page.observe(\.title, options: [.new]) { page, _ in changed(page, false) },
+            page.observe(\.estimatedProgress, options: [.old, .new]) { [weak self] page, change in
+                guard let before = change.oldValue, let after = change.newValue,
+                      (before * 100).rounded() != (after * 100).rounded() else { return }
+                DispatchQueue.main.async { [weak self, weak page] in
+                    guard let self, let page, self.mode == "browse",
+                          self.currentRenderer === page, page.isLoading else { return }
+                    self.publish()
+                }
+            },
+            page.observe(\.isLoading, options: [.new]) { [weak self] page, _ in
+                DispatchQueue.main.async { [weak self, weak page] in
+                    guard let page else { return }
+                    self?.pageLoadingDidChange(page, tabID: tabID)
+                }
+            },
             observeShortcutScroll(in: page)
         ]
     }

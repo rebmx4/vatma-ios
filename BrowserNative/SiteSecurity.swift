@@ -119,9 +119,17 @@ final class SiteBlocker {
         else { pendingLoads[ObjectIdentifier(view)] = request }
     }
 
+    func hasPendingLoad(in view: WKWebView) -> Bool {
+        pendingLoads[ObjectIdentifier(view)] != nil
+    }
+
+    func cancelPendingLoad(in view: WKWebView) {
+        pendingLoads.removeValue(forKey: ObjectIdentifier(view))
+    }
+
     func forget(_ view: WKWebView) {
         let id = ObjectIdentifier(view)
-        pendingLoads.removeValue(forKey: id)
+        cancelPendingLoad(in: view)
         views.removeValue(forKey: id)
         installed.remove(id)
     }

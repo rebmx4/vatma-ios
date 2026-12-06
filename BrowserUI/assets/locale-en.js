@@ -107,6 +107,7 @@ export default {
  'Действия':'Actions','История':'History','К вкладкам':'Back to tabs','В открытых вкладках нет истории':'No history in open tabs',
  'Открыть вкладку':'Open tab','Закрыть вкладку':'Close tab','Создать копию':'Duplicate tab','Закрыть {name}':'Close {name}',
  'Назад':'Back','Вперёд':'Forward','К началу вкладки':"Go to tab start",'Обновить страницу':'Reload page','Закрыть окно':'Close window','Закрыть':'Close','Закрыть выбор':'Close selection',
+ 'Остановить загрузку':'Stop loading',
  'О предпросмотре':'About preview','О браузере':'About browser','Локальный прототип ATMA в Responsively':'Local ATMA prototype in Responsively',
  'Это предпросмотр интерфейса. Работа сайтов в приложении iOS использует системный WebKit.':'This is an interface preview. Websites in the iOS app use system WebKit.',
  'Уведомления, синхронизация, перевод и диктовка Apple в этом этапе не подключены.':'Notifications, sync, translation and Apple dictation are not connected in this preview.',

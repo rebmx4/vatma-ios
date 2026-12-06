@@ -3,3 +3,6 @@
 "Could not protect the private desktop key." = "Impossibile proteggere la chiave della schermata Home privata.";
 "Unlock your private desktop in ATMA" = "Sblocca la schermata Home privata di ATMA";
 "Could not unlock the private desktop key." = "Impossibile sbloccare la chiave della schermata Home privata.";
+"appUpdate.action" = "Aggiorna ATMA";
+"appUpdate.version" = "Versione %@ disponibile";
+"appUpdate.dismiss" = "Chiudi l’avviso di aggiornamento";

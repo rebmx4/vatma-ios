@@ -237,6 +237,7 @@ export default {
   "К началу вкладки": "Zum Anfang des Tabs",
   "Вперёд": "Vorwärts",
   "Обновить страницу": "Seite neu laden",
+  "Остановить загрузку": "Laden stoppen",
   "Закрыть окно": "Fenster schließen",
   "Закрыть": "Schließen",
   "Закрыть выбор": "Auswahl schließen",

@@ -12,6 +12,7 @@ struct BrowserTab: Codable {
     var error: String?
     var webApp: Bool?
     var initialURL: String?
+    var searchStartURL: String?
     var shortcutId: String?
     var shortcutStartURL: String?
     var appControlsCollapsed: Bool?

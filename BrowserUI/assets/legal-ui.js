@@ -13,7 +13,7 @@ export function renderLegalInfo(container,{kind='privacy',language='ru',onOpen,d
   const ru=locale==='ru';
   const details=add('details');details.className='support-diagnostics';
   const summary=document.createElement('summary');
-  summary.textContent=ru?'Журнал сбоев ATMA':'ATMA startup diagnostics';
+  summary.textContent=ru?'Журнал сбоев ATMA':'ATMA diagnostics';
   const note=document.createElement('p');note.setAttribute('role','status');
   const report=document.createElement('pre');report.hidden=true;
   const share=document.createElement('button');share.type='button';share.className='setting-row';share.hidden=true;
@@ -32,7 +32,7 @@ export function renderLegalInfo(container,{kind='privacy',language='ru',onOpen,d
     report.hidden=share.hidden=!result.report;
     note.textContent=result.report
      ?(ru?'Отчёт хранится на этом устройстве. Его можно отправить через меню «Поделиться».':'This report stays on this device. Use Share to send it.')
-     :(ru?'Сбоев запуска пока не записано.':'No startup incidents recorded.');
+     :(ru?'Сбоев пока не записано.':'No incidents recorded.');
    }catch{if(details.isConnected)note.textContent=ru?'Не удалось загрузить журнал.':'Could not load the report.';}
   });
  }

@@ -6,7 +6,13 @@ function setup(){
  const source=fs.readFileSync(new URL('../BrowserUI/app.js',import.meta.url),'utf8');
  const begin=source.indexOf('function consume(next)'),end=source.indexOf('async function newBrowserTab()',begin);
  assert.ok(begin>0&&end>begin);
- const nodes=new Map(),get=id=>{if(!nodes.has(id))nodes.set(id,{dataset:{},value:'',setAttribute(){}});return nodes.get(id);};
+ const nodes=new Map(),get=id=>{
+  if(!nodes.has(id))nodes.set(id,{dataset:{},value:'',attributes:new Map(),css:new Map(),
+   setAttribute(name,value){this.attributes.set(name,value);}});
+  const node=nodes.get(id);
+  node.style??={setProperty:(name,value)=>node.css.set(name,value)};
+  return node;
+ };
  const context={URL,vaultKey:null,messageCounts:{},$:get,icon:name=>name,escape:value=>String(value??''),profiles:[],state:undefined,panel:null,pendingPanelRequest:null,renderedPanels:[],location:{origin:'http://127.0.0.1:9999'},
   document:{body:{dataset:{}},documentElement:{style:{setProperty(){}}},activeElement:null},
   chooseDesktopSurface(){},updateTabSurface(){},renderApps(){},updateQuickAdd(){},renderTabs(){}};
@@ -33,6 +39,25 @@ test('out-of-order native state cannot undo a newer tab or its compact toolbar',
 test('a native sequence cannot be replaced by an unsequenced stale message',()=>{
  const f=setup();f.consume(f.snapshot(20));f.consume(f.snapshot(undefined,{panel:'settings'}));
  assert.equal(f.context.panel,null);assert.equal(f.context.state.sequence,20);
+});
+test('reload and progress track the active load and ignore older snapshots',()=>{
+ const f=setup(),button=f.get('refresh'),progress=f.get('page-load-progress');
+ const browse={mode:'browse',url:'https://example.invalid/'};
+ f.consume(f.snapshot(20,browse));
+ assert.equal(button.innerHTML,'refresh');
+ assert.equal(progress.hidden,true);
+ f.consume(f.snapshot(22,{...browse,loading:true,loadProgress:0.34}));
+ f.consume(f.snapshot(21,{...browse,loading:false}));
+ assert.equal(button.innerHTML,'close');
+ assert.equal(progress.hidden,false);
+ assert.equal(progress.css.get('--page-load-progress'),'34%');
+ assert.equal(progress.attributes.get('aria-valuenow'),'34');
+ f.consume(f.snapshot(23,{...browse,loading:true,loadProgress:0.71}));
+ assert.equal(progress.css.get('--page-load-progress'),'71%');
+ f.consume(f.snapshot(24,{...browse,activeTabId:'b',loading:false}));
+ assert.equal(button.innerHTML,'refresh');
+ assert.equal(progress.hidden,true);
+ assert.equal(progress.css.get('--page-load-progress'),'0%');
 });
 test('the main toolbar caps its visible tab counter at 99',()=>{
  const f=setup();

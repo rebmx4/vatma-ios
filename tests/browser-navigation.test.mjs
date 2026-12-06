@@ -24,6 +24,14 @@ test('back, tab start, forward, reload and Home retain distinct actions',async()
  assert.deepEqual(f.effects.filter(e=>e[0]==='action'),[['action','back'],['action','tabs/start'],['action','forward'],['action','refresh'],['action','home']]);
  assert.ok(f.effects.some(e=>e[0]==='desktop'&&e[1]==='active'));assert.equal(f.context.desktopPage,0);assert.equal(f.get('address').value,'');
 });
+test('the same toolbar button stops a load and can reload again once idle',async()=>{
+ const f=setup();
+ f.context.state.loading=true;
+ await f.click('refresh');
+ f.context.state.loading=false;
+ await f.click('refresh');
+ assert.deepEqual(f.effects,[['action','stop-loading'],['action','refresh']]);
+});
 test('a one-second hold opens tab history without invoking tab start',async()=>{
  const f=setup(),button=f.get('go-start');
  const event={isPrimary:true,button:0,pointerId:1,clientX:20,clientY:20};

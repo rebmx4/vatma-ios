@@ -3,3 +3,6 @@
 "Could not protect the private desktop key." = "プライベートホームの鍵を保護できませんでした。";
 "Unlock your private desktop in ATMA" = "ATMAのプライベートホームのロックを解除";
 "Could not unlock the private desktop key." = "プライベートホームの鍵のロックを解除できませんでした。";
+"appUpdate.action" = "ATMAをアップデート";
+"appUpdate.version" = "バージョン%@が利用できます";
+"appUpdate.dismiss" = "アップデートのお知らせを閉じる";

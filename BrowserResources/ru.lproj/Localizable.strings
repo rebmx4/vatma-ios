@@ -3,3 +3,10 @@
 "Could not protect the private desktop key." = "Не удалось защитить ключ приватного стола.";
 "Unlock your private desktop in ATMA" = "Открыть приватный стол ATMA";
 "Could not unlock the private desktop key." = "Не удалось открыть ключ приватного стола.";
+"appUpdate.action" = "Обновить ATMA";
+"appUpdate.version" = "Доступна версия %@";
+"appUpdate.dismiss" = "Закрыть плашку обновления";
+"pageRecovery.title" = "Страница не отвечает";
+"pageRecovery.message" = "Можно заново открыть текущую страницу.";
+"pageRecovery.wait" = "Подождать";
+"pageRecovery.restore" = "Восстановить вкладку";

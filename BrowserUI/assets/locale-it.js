@@ -237,6 +237,7 @@ export default {
   "К началу вкладки": "Vai alla pagina iniziale della scheda",
   "Вперёд": "Avanti",
   "Обновить страницу": "Ricarica pagina",
+  "Остановить загрузку": "Interrompi il caricamento",
   "Закрыть окно": "Chiudi finestra",
   "Закрыть": "Chiudi",
   "Закрыть выбор": "Chiudi selezione",

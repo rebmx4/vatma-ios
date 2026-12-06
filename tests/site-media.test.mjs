@@ -18,18 +18,126 @@ test('download offers a direct media file and skips live, protected or manifest 
  video.querySelectorAll=()=>[];video.mediaKeys={};
  assert.equal(api.downloadURL(),null);
 });
-function setup({queuedMediaEvents=false,mediaDevices,hostname='example.invalid'}={}){
+function setup({queuedMediaEvents=false,mediaDevices,mediaSession,hostname='example.invalid'}={}){
  const listeners=new Map(),pendingMediaEvents=[],timers=new Map();
- let nextTimer=0;
+ let nextTimer=0, observer;
  const drainTimers=()=>{const work=[...timers.values()];timers.clear();for(const callback of work)callback();};
  const emit=(target,type)=>{const fire=()=>target.dispatchEvent(new Event(type));if(queuedMediaEvents)pendingMediaEvents.push(fire);else fire();};
  class Media extends EventTarget {addEventListener(type,callback,...args){if(!listeners.has(type))listeners.set(type,[]);listeners.get(type).push(callback);super.addEventListener(type,callback,...args);}play(){const changed=this.paused;this.paused=false;if(changed)emit(this,'play');return Promise.resolve();}pause(){if(this.paused)return;this.paused=true;emit(this,'pause');}}
  const video=new Media();Object.assign(video,{tagName:'VIDEO',paused:true,ended:false,currentTime:20,duration:100,readyState:4,videoWidth:640,videoHeight:360,webkitPresentationMode:'inline',getBoundingClientRect:()=>({width:640,height:360}),webkitSupportsPresentationMode:()=>true,webkitSetPresentationMode(mode){this.webkitPresentationMode=mode;}});
  const inputs=new Map(),document=new EventTarget(),addInput=document.addEventListener.bind(document);document.addEventListener=(type,callback,...args)=>{if(!inputs.has(type))inputs.set(type,[]);inputs.get(type).push(callback);addInput(type,callback,...args);};Object.assign(document,{title:'Fixture video',readyState:'complete',querySelectorAll:()=>[video],pictureInPictureEnabled:false});
- const context={document,HTMLMediaElement:Media,DOMException,navigator:{userActivation:{isActive:false},mediaDevices},location:{hostname},MutationObserver:class{observe(){}disconnect(){}},setInterval:()=>1,clearInterval(){},setTimeout(callback){timers.set(++nextTimer,callback);return nextTimer;},clearTimeout(id){timers.delete(id);},Event,URL,console};context.window=context;context.addEventListener=()=>{};context.removeEventListener=()=>{};
+ let hidden=false;
+ if(hostname==='m.youtube.com')Object.defineProperty(document,'hidden',{configurable:true,get:()=>hidden});
+ const context={document,HTMLMediaElement:Media,DOMException,navigator:{userActivation:{isActive:false},mediaDevices,mediaSession},location:{hostname},MutationObserver:class{constructor(callback){observer=callback;}observe(){}disconnect(){}},setInterval:()=>1,clearInterval(){},setTimeout(callback){timers.set(++nextTimer,callback);return nextTimer;},clearTimeout(id){timers.delete(id);},Event,URL,console};context.window=context;context.addEventListener=()=>{};context.removeEventListener=()=>{};
  vm.createContext(context);if(fs.existsSync(path))vm.runInContext(`(${fs.readFileSync(path,'utf8')})({background:true})`,context);
- return{context,document,video,drainTimers,api:context.__atmaMediaPage,trustedInput(target){for(const callback of inputs.get('pointerup')||[])callback({isTrusted:true,target});},nativePlay(){video.paused=false;const fire=()=>{for(const callback of listeners.get('play')||[])callback({isTrusted:true});};if(queuedMediaEvents)pendingMediaEvents.push(fire);else fire();},nativePause(){video.paused=true;emit(video,'pause');},flushNextMediaEvent(){pendingMediaEvents.shift()?.();},flushMediaEvents(){let count=0;while(pendingMediaEvents.length){if(++count>30)throw Error('Media event loop did not settle');pendingMediaEvents.shift()();}} };
+ return{context,document,video,drainTimers,api:context.__atmaMediaPage,setHidden(value){hidden=value;document.dispatchEvent(new Event('visibilitychange'));},mutate(...addedNodes){observer([{addedNodes}]);},trustedInput(target,type='pointerup'){for(const callback of inputs.get(type)||[])callback({isTrusted:true,target});},nativePlay(){video.paused=false;const fire=()=>{for(const callback of listeners.get('play')||[])callback({isTrusted:true});};if(queuedMediaEvents)pendingMediaEvents.push(fire);else fire();},nativePause(){video.paused=true;emit(video,'pause');},flushNextMediaEvent(){pendingMediaEvents.shift()?.();},flushMediaEvents(){let count=0;while(pendingMediaEvents.length){if(++count>30)throw Error('Media event loop did not settle');pendingMediaEvents.shift()();}} };
 }
+
+test('YouTube keeps the first requested video when locking before metadata and with reordered pause events',async()=>{
+ for(const queuedMediaEvents of [false,true]){
+  const f=setup({hostname:'m.youtube.com',queuedMediaEvents});
+  f.video.readyState=0;
+  const player={contains:video=>video===f.video,getBoundingClientRect:()=>({width:640,height:360})};
+  f.trustedInput({closest:()=>player});
+  await f.video.play();
+  assert.equal(f.api.element(),f.video,'Track the requested playback before metadata loads');
+  f.nativePause();
+  f.api.setScreenLocked(true);
+  f.flushMediaEvents();
+  assert.equal(f.video.paused,false);
+  assert.equal(f.api.element(),f.video,'Keep the same media in the lock-screen controls');
+  assert.equal(f.video.currentTime,20);
+  f.nativePause();
+  f.flushMediaEvents();
+  assert.equal(f.video.paused,true,'A retry must only happen once');
+ }
+});
+
+test('the real visibility transition can recover YouTube before iOS delivers the lock notification',async()=>{
+ const f=setup({hostname:'m.youtube.com'});
+ await f.api.command({type:'play'});
+ f.nativePause();
+ assert.equal(f.video.paused,true);
+ f.setHidden(true);
+ assert.equal(f.video.paused,false);
+});
+
+test('YouTube never retries an intentional pause, a different source or a hidden tab on lock',async()=>{
+ for(const reason of ['pause','site control','source changed','tab hidden','background disabled','expired']){
+  const f=setup({hostname:'m.youtube.com'});
+  let now=1000;
+  f.context.Date={now:()=>now};
+  f.video.currentSrc='blob:https://m.youtube.com/original';
+  await f.api.command({type:'play'});
+  if(reason==='pause')await f.api.command({type:'pause'});
+  if(reason==='site control')f.trustedInput(null,'pointerdown');
+  if(reason==='source changed')f.video.currentSrc='blob:https://m.youtube.com/next';
+  if(reason==='tab hidden')f.api.setPageVisible(false);
+  if(reason==='background disabled')f.api.setBackground(false);
+  if(reason==='expired')now+=3000;
+  f.nativePause();
+  f.api.setScreenLocked(true);
+  assert.equal(f.video.paused,true,reason);
+ }
+});
+
+test('a playing PiP resumes at the same position when iOS permits after a temporary interruption',async()=>{
+ const f=setup();await f.api.command({type:'play'});await f.api.command({type:'pip'});
+ f.document.hidden=true;f.api.setPageVisible(false);
+ f.api.beginInterruption();assert.equal(f.video.paused,false);
+ f.nativePause();assert.equal(f.api.canResumeInterruption(),true);
+ await f.api.endInterruption(true);
+ assert.equal(f.video.paused,false);assert.equal(f.video.currentTime,20);
+});
+
+test('interruption recovery honors manual pause, source replacement and the system decision',async()=>{
+ for(const reason of ['manual','source','system']){
+  const f=setup();await f.api.command({type:'play'});await f.api.command({type:'pip'});
+  f.api.beginInterruption();f.nativePause();
+  if(reason==='manual')await f.api.command({type:'pause'});
+  if(reason==='source')Object.assign(f.video,{currentSrc:'https://example.invalid/next',querySelectorAll:()=>[],getAttribute:()=>null});
+  await f.api.endInterruption(reason!=='system');
+  assert.equal(f.video.paused,true,reason);
+ }
+});
+
+test('one explicit Play targets the paused PiP video on a locked screen',async()=>{
+ const f=setup();await f.api.command({type:'play'});await f.api.command({type:'pip'});
+ f.api.setScreenLocked(true);f.document.hidden=true;f.nativePause();
+ f.video.webkitPresentationMode='inline';f.video.dispatchEvent(new Event('webkitpresentationmodechanged'));
+ f.api.setPageVisible(false);
+ const other=Object.assign(new f.context.HTMLMediaElement(),{
+  tagName:'VIDEO',readyState:4,paused:true,duration:95,getBoundingClientRect:()=>({width:1200,height:900})
+ });
+ f.document.querySelectorAll=()=>[other,f.video];
+ await f.api.command({type:'toggle'});
+ assert.equal(f.video.paused,false);assert.equal(other.paused,true);
+});
+
+test('PiP absolute seeking uses the same media, and preserves an existing site handler',async()=>{
+ const handlers=new Map(),mediaSession={setActionHandler(type,value){handlers.set(type,value);}};
+ const f=setup({mediaSession});await f.api.command({type:'pip'});
+ f.video.seekable={length:2,start:i=>[0,60][i],end:i=>[30,100][i]};
+ handlers.get('seekto')({seekTime:49});await Promise.resolve();
+ assert.equal(f.video.currentTime,60);assert.equal(f.video.paused,false);
+ const siteHandler=()=>{};
+ mediaSession.setActionHandler('seekto',siteHandler);
+ f.video.webkitPresentationMode='inline';f.video.dispatchEvent(new Event('webkitpresentationmodechanged'));
+ assert.equal(handlers.get('seekto'),siteHandler);
+});
+test('unrelated page updates avoid rescanning and a burst of new media coalesces',()=>{
+ const f=setup();
+ let scans=0;
+ f.document.querySelectorAll=()=>{scans++;return [f.video];};
+ const unrelated={nodeType:1,matches:()=>false,querySelector:()=>null};
+ for(let index=0;index<50;index++)f.mutate(unrelated);
+ f.drainTimers();
+ assert.equal(scans,0);
+ const embeddedMedia={nodeType:1,matches:()=>false,querySelector:()=>f.video};
+ for(let index=0;index<50;index++)f.mutate(embeddedMedia);
+ f.drainTimers();
+ assert.equal(scans,1);
+});
 test('media commands use the original element, preserve position and honor deliberate pause',async()=>{
  const f=setup();assert.ok(f.api,'Media controller must be installed');
  assert.equal(f.api.state().title,'Fixture video');await f.api.command({type:'play'});assert.equal(f.video.paused,false);

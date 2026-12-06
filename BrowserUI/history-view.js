@@ -7,6 +7,7 @@ function element(tag, className, text = '') {
 
 export function renderBrowserHistory(root, {api, icon, t, language, privateDesktop, bundledSiteArtwork, clearButton, onOpen, onError}) {
   const search = element('label', 'history-search');
+  search.dataset.pressInput = '';
   search.innerHTML = icon('search');
   const input = element('input', 'history-query');
   input.type = 'search';

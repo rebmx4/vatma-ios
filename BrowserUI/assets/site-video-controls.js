@@ -32,7 +32,7 @@ function installAtmaVideoControls({accent,shineCSS=''}={}) {
     if(typeof color==='string' && /^#[0-9a-f]{6}$/i.test(color))button.style.setProperty('--atma-pip-accent',color);
   }
   setAccent(accent);
-  let lastInteraction=Date.now(),queued=false,frame,stopped=false;
+  let lastInteraction=Date.now(),queued=false,frame,stopped=false,pressAnimation;
   const listeners=[];
   function listen(target,type,callback,capture=false){target.addEventListener(type,callback,{passive:true,capture});listeners.push(()=>target.removeEventListener(type,callback,capture));}
   function visible(element,stop){
@@ -72,16 +72,38 @@ function installAtmaVideoControls({accent,shineCSS=''}={}) {
   }
   function schedule(){if(!queued&&!stopped){queued=true;frame=requestAnimationFrame(()=>{queued=false;render();});}}
   function interact(){lastInteraction=Date.now();schedule();}
+  function animatePress(){
+    if(button.hidden||window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)return;
+    pressAnimation?.cancel();
+    pressAnimation=button.animate?.([
+      {scale:'1',filter:'brightness(1)',offset:0,easing:'cubic-bezier(.16,1,.3,1)'},
+      {scale:'1.43',filter:'brightness(1.32) drop-shadow(0 1px 7px rgba(255,255,255,.52))',offset:0.30,easing:'cubic-bezier(.16,1,.3,1)'},
+      {scale:'1',filter:'brightness(1)',offset:1}
+    ],{duration:278});
+  }
+  listen(button,'pointerdown',event=>{if(event.isPrimary&&event.button===0)animatePress();});
+  listen(button,'pointercancel',()=>pressAnimation?.cancel());
+  listen(button,'keydown',event=>{if(!event.repeat&&(event.key==='Enter'||event.key===' '))animatePress();});
   button.addEventListener('click',event=>{
     event.preventDefault();event.stopPropagation();
     // Call before yielding so the browser retains the actual user activation.
     const operation=window.__atmaMediaPage.command({type:'pip'},window.__atmaMediaPage.pictureInPictureTarget());
     Promise.resolve(operation).catch(()=>{}).finally(schedule);
   });
-  for(const event of ['pointerdown','pointermove','touchstart'])listen(document,event,interact,true);
-  for(const event of ['scroll','fullscreenchange','visibilitychange'])listen(document,event,schedule);
-  listen(window,'resize',schedule);
+  for(const event of ['pointerdown','touchstart'])listen(document,event,interact,true);
+  // Layout reads are throttled while a scroll or drag produces many pointer moves.
+  let lastPositionRefresh=0;
+  function reposition(){
+    const now=Date.now();
+    if(now-lastPositionRefresh<120)return;
+    lastPositionRefresh=now;
+    schedule();
+  }
+  listen(document,'pointermove',()=>{lastInteraction=Date.now();reposition();},true);
+  listen(document,'scroll',reposition,true);
+  for(const event of ['fullscreenchange','visibilitychange'])listen(document,event,schedule);
+  listen(window,'resize',reposition);
   const timer=setInterval(render,500);
-  window.__atmaVideoControls={version:2,refresh:render,setAccent,dispose(){stopped=true;clearInterval(timer);cancelAnimationFrame(frame);for(const remove of listeners)remove();host.remove();delete window.__atmaVideoControls;}};
+  window.__atmaVideoControls={version:2,refresh:render,setAccent,dispose(){stopped=true;clearInterval(timer);cancelAnimationFrame(frame);pressAnimation?.cancel();for(const remove of listeners)remove();host.remove();delete window.__atmaVideoControls;}};
   render();
 }

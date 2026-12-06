@@ -154,7 +154,7 @@ final class BrowserRenderingTests: XCTestCase {
         try await waitFor("document.body.dataset.webApp==='true' && document.body.dataset.controlsCollapsed==='false' && document.getElementById('address').getBoundingClientRect().height>0", in: controller.ui)
         controller.view.layoutIfNeeded()
         let compactHeight = controller.ui.frame.height
-        XCTAssertLessThan(compactHeight, 90)
+        XCTAssertLessThan(compactHeight - controller.ui.passthroughTop, 90)
         _ = try await script("window.__retainedPage='same document'; return true;", in: page)
         _ = try await rpc("state")
         try await waitFor("document.getElementById('address').getBoundingClientRect().height>0 && !document.getElementById('device-picker')", in: controller.ui)
@@ -181,7 +181,8 @@ final class BrowserRenderingTests: XCTestCase {
         let fullHeight = page.frame.height
         let bottom = controller.ui.convert(controller.ui.bounds, to: controller.view).maxY
         XCTAssertEqual(bottom, controller.view.bounds.maxY, accuracy: 1, "Closed-keyboard chrome must use the physical bottom edge")
-        XCTAssertEqual(controller.ui.frame.height, 128, accuracy: 1)
+        XCTAssertEqual(controller.ui.frame.height - controller.ui.passthroughTop, 128, accuracy: 1)
+        XCTAssertEqual(controller.ui.frame.minY + controller.ui.passthroughTop, page.frame.maxY, accuracy: 1)
         try await waitFor("!document.getElementById('device-picker') && document.getElementById('address').getBoundingClientRect().height>0 && document.getElementById('go-home').getBoundingClientRect().height>0", in: controller.ui)
         for (action, body) in [("profile", ["profileId": "windows-chrome"] as [String: Any]),
                                ("shortcut-profile", ["url": url]),

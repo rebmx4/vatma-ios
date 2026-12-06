@@ -4,6 +4,7 @@ import WebKit
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
     var window: UIWindow?
+    private var updateNotice: BrowserAppUpdateNotice?
 
     func application(_ app: UIApplication, open url: URL, options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
         GoogleAccount.handleCallback(url)
@@ -14,6 +15,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         window.rootViewController = BrowserController()
         self.window = window
         window.makeKeyAndVisible()
+        updateNotice = BrowserAppUpdateNotice(window: window)
         return true
     }
 }
@@ -23,13 +25,14 @@ final class BrowserController: UIViewController {
     let model: BrowserModel
     let server = LocalUIServer()
     lazy var uiStartup = BrowserUIStartup(browser: self)
+    lazy var pageRecovery = BrowserPageRecovery(browser: self)
     let blocker = SiteBlocker()
     let downloads = DownloadService()
     let downloadCard = DownloadCard(material: .systemThickMaterial)
     let documentDownload = UIVisualEffectView(effect: UIBlurEffect(style: .systemThickMaterial))
-    let documentDownloadButton = UIButton(type: .system)
+    let documentDownloadButton = BrowserPressButton(type: .system)
     let documentClose = UIVisualEffectView(effect: UIBlurEffect(style: .systemThickMaterial))
-    let documentCloseButton = UIButton(type: .system)
+    let documentCloseButton = BrowserPressButton(type: .system)
     var activeDownloadDocument: UIDocumentInteractionController?
     var downloadLanguage = Locale.preferredLanguages.first?.components(separatedBy: "-").first ?? "en"
     private var downloadCardBottom: NSLayoutConstraint!
@@ -43,7 +46,7 @@ final class BrowserController: UIViewController {
     let browserViewport = UIView()
     private var keyboardBottomConstraint: NSLayoutConstraint!
     private var windowBottomConstraint: NSLayoutConstraint!
-    var ui: WKWebView!
+    var ui: BrowserChromeWebView!
     var renderers: [String: WKWebView] = [:]
     var historyObservations: [String: [NSKeyValueObservation]] = [:]
     var windowOpeners: [String: String] = [:]
@@ -67,10 +70,10 @@ final class BrowserController: UIViewController {
     static let footerHeight: CGFloat = 128
     var webApp: Bool { mode == "browse" && model.active.webApp == true }
     var shortcutToolbar = ShortcutToolbarScroll()
-    var controlsCollapsed: Bool { webApp && panel == nil && addressEditingTabID == nil && shortcutToolbar.collapsed }
+    var controlsCollapsed: Bool { webApp && panel == nil && addressEditingTabID == nil && shortcutToolbar.collapsed && !currentPageIsLoading }
     var currentFooterHeight: CGFloat {
         if isPrivateStart { return 64 + view.safeAreaInsets.bottom }
-        if webApp { return (controlsCollapsed ? 40 : 52) + view.safeAreaInsets.bottom }
+        if webApp { return (controlsCollapsed ? 40 : 52) + max(6, view.safeAreaInsets.bottom) }
         return Self.footerHeight
     }
 
@@ -92,6 +95,7 @@ final class BrowserController: UIViewController {
         browserViewport.translatesAutoresizingMaskIntoConstraints = false
         browserViewport.clipsToBounds = true
         view.addSubview(browserViewport)
+        pageRecovery.observeTaps(in: browserViewport)
         view.keyboardLayoutGuide.usesBottomSafeArea = false
         let safe = view.safeAreaLayoutGuide
         keyboardBottomConstraint = browserViewport.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor)
@@ -165,9 +169,7 @@ final class BrowserController: UIViewController {
         super.viewDidLayoutSubviews()
         let frame = browserViewport.bounds
         let browsing = mode == "browse" && panel == nil
-        let chromeHeight = addressEditingTabID == model.activeTabId ? max(264, currentFooterHeight) : currentFooterHeight
-        ui.frame = browsing ? CGRect(x: frame.minX, y: max(frame.minY, frame.maxY - chromeHeight),
-                                     width: frame.width, height: min(chromeHeight, frame.height)) : frame
+        ui.layout(in: frame, browsing: browsing, editing: addressEditingTabID == model.activeTabId, footerHeight: currentFooterHeight)
         for (id, renderer) in renderers {
             renderer.isHidden = !browsing || id != model.activeTabId
             media.setPageVisible(renderer, visible: !renderer.isHidden || (panel == "media" && id == model.activeTabId))
@@ -244,6 +246,7 @@ final class BrowserController: UIViewController {
         if model.active.initialURL == nil {
             model.tabs[model.activeIndex].initialURL = startPageURL(for: model.active)?.absoluteString ?? url.absoluteString
         }
+        if AddressResolver.isSearchResults(url) { model.tabs[model.activeIndex].searchStartURL = url.absoluteString }
         model.tabs[model.activeIndex].url = url.absoluteString
         model.tabs[model.activeIndex].error = nil
         if let shortcutId {
@@ -257,19 +260,15 @@ final class BrowserController: UIViewController {
     }
 
     func startPageURL(for tab: BrowserTab) -> URL? {
-        if let saved = tab.shortcutStartURL ?? tab.initialURL,
-           let url = try? AddressResolver.validated(saved) { return url }
+        for saved in [tab.searchStartURL, tab.shortcutStartURL, tab.initialURL].compactMap({ $0 }) {
+            if let url = try? AddressResolver.validated(saved) { return url }
+        }
         if let list = renderers[tab.id]?.backForwardList {
             for item in list.backList {
                 if let url = try? AddressResolver.validated(item.url.absoluteString) { return url }
             }
         }
         return try? AddressResolver.validated(tab.url)
-    }
-
-    func goToTabStart() throws {
-        guard mode == "browse", let url = startPageURL(for: model.active) else { return }
-        if currentRenderer?.url != url { try open(URLRequest(url: url)) }
     }
 
     func openShortcut(_ input: String, shortcutId: String) throws {
@@ -312,8 +311,8 @@ final class BrowserController: UIViewController {
         changed()
     }
 
-    func removeRenderer(for id: String) {
-        downloads.tabClosed(id)
+    func removeRenderer(for id: String, closingTab: Bool = true) {
+        if closingTab { downloads.tabClosed(id) }
         historyObservations.removeValue(forKey: id)?.forEach { $0.invalidate() }
         invalidatePreview(for: id)
         if let renderer = renderers.removeValue(forKey: id) {
@@ -349,9 +348,10 @@ final class BrowserController: UIViewController {
                 "canGoBack": mode == "browse" && currentRenderer?.canGoBack == true,
                 "canGoForward": mode == "browse" && currentRenderer?.canGoForward == true,
                 "canGoToTabStart": mode == "browse" && startURL != nil,
-                "atTabStart": startURL?.absoluteString == tab.url || (startURL != nil && currentRenderer?.backForwardList.currentItem?.initialURL == startURL),
+                "atTabStart": startURL.map { isAtPage($0, in: tab) } ?? false,
                 "canDownloadPDF": mode == "browse" && currentRenderer.flatMap(pdfDownloadURL(for:)) != nil,
-                "loading": tab.loading, "error": nativeError as Any? ?? tab.error as Any? ?? NSNull(),
+                "loading": currentPageIsLoading, "error": nativeError as Any? ?? tab.error as Any? ?? NSNull(),
+                "loadProgress": pageLoadProgress,
                 "translationStatus": pageTranslation.status, "translationOffered": pageTranslation.offered,
                 "capabilities": ["incognito": true, "cookies": true, "downloads": true, "tabs": true,
                                  "persistentProfiles": false, "contentBlocking": blocker.available, "media": true,
@@ -392,7 +392,7 @@ final class BrowserController: UIViewController {
             model.tabs[index].siteName = url.host ?? ""
         }
         model.tabs[index].title = webView.title ?? ""
-        model.tabs[index].loading = loading ?? webView.isLoading
+        model.tabs[index].loading = loading ?? isPageLoading(webView)
         model.tabs[index].error = error
         model.save(); publish()
     }

@@ -12,8 +12,9 @@ extension BrowserController {
             address = try AddressResolver.validated(url.absoluteString).absoluteString
         } else { address = "about:blank" }
         var tab = BrowserTab(profileId: opener.profileId, url: address)
-        // A shortcut's auxiliary window still belongs to the same site entry point.
-        tab.initialURL = opener.webApp == true ? startPageURL(for: opener)?.absoluteString : nil
+        // A result opened in a new tab keeps the search page that opened it.
+        let sourceSearch = source.url.flatMap { AddressResolver.isSearchResults($0) ? $0.absoluteString : nil }
+        tab.initialURL = sourceSearch ?? startPageURL(for: opener)?.absoluteString
         if tab.initialURL == nil, address != "about:blank" { tab.initialURL = address }
         tab.privateBrowsing = opener.isPrivate
         if opener.isPrivate { tab.privateSessionID = model.privateSessionID(for: opener) }

@@ -2,7 +2,7 @@ import Foundation
 import CoreFoundation
 
 enum BrowserMediaPolicy {
-    static let commands: Set<String> = ["play", "pause", "seek", "skip", "pip"]
+    static let commands: Set<String> = ["play", "pause", "toggle", "seek", "skip", "pip"]
 
     static func number(_ value: Any?) -> Double? {
         guard let value = value as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID(), value.doubleValue.isFinite else { return nil }
@@ -13,7 +13,9 @@ enum BrowserMediaPolicy {
         guard let type = body["type"] as? String, commands.contains(type) else { throw BrowserFailure.invalid("Unsupported media command.") }
         if type == "seek" || type == "skip" {
             guard let seconds = number(body["seconds"]), abs(seconds) <= 1_000_000_000 else { throw BrowserFailure.invalid("Invalid playback position.") }
-            return ["type": type, "seconds": type == "skip" ? min(600, max(-600, seconds)) : max(0, seconds)]
+            var result: [String: Any] = ["type": type, "seconds": type == "skip" ? min(600, max(-600, seconds)) : max(0, seconds)]
+            if type == "seek", body["resume"] as? Bool == true { result["resume"] = true }
+            return result
         }
         return ["type": type]
     }
@@ -24,8 +26,11 @@ enum BrowserMediaPolicy {
               let paused = body["paused"] as? Bool else { throw BrowserFailure.invalid("Invalid media state.") }
         let duration = number(body["duration"])
         guard duration == nil || (duration! >= 0 && duration! <= 1_000_000_000) else { throw BrowserFailure.invalid("Invalid media duration.") }
+        let rate = number(body["playbackRate"]) ?? 1
         return ["available": true, "title": String((body["title"] as? String ?? "").prefix(200)),
                 "paused": paused, "currentTime": time, "duration": duration as Any? ?? NSNull(),
+                "playbackRate": rate > 0 && rate <= 16 ? rate : 1,
+                "seekable": (duration ?? 0) > 0 && body["seekable"] as? Bool != false,
                 "pip": body["pip"] as? Bool == true, "pipAvailable": body["pipAvailable"] as? Bool == true,
                 "pipHandoff": body["pipHandoff"] as? Bool == true,
                 "downloadable": body["downloadable"] as? Bool == true]

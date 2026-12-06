@@ -32,6 +32,20 @@ body[data-theme] :is(.address-entry,#incognito-form,.downloads-search) {
   box-shadow:var(--chrome-rim); -webkit-backdrop-filter:blur(16px) saturate(1.15); backdrop-filter:blur(16px) saturate(1.15);
 }
 body[data-theme] :is(.address-entry,#incognito-form,.downloads-search):focus-within { background:var(--chrome-input-focus) }
+.address-entry { position:relative }
+.browser-nav button[data-press-active] { z-index:2 }
+.page-load-progress {
+  position:absolute; inset:0; overflow:hidden; border-radius:inherit; pointer-events:none;
+}
+.page-load-progress[hidden] { display:none }
+.page-load-progress > span {
+  position:absolute; left:0; bottom:0; width:var(--page-load-progress,0%); height:3px;
+  background:var(--appearance-accent,#6672ef); border-radius:0 2px 2px 0;
+  transition:width .18s ease-out;
+}
+@media (prefers-reduced-motion:reduce) { .page-load-progress > span { transition:none } }
+.browser-nav:has(#refresh[data-loading=true]) #lock-private { display:none }
+.browser-nav:has(#refresh[data-loading=true]) #refresh { visibility:visible }
 body[data-theme] :is(.address-form input,#incognito-address,.downloads-search input,.search-symbol) { color:#fcfcfd }
 body[data-theme] :is(.address-form input,#incognito-address,.downloads-search input)::placeholder { color:#f2f2f4c9 }
 body[data-theme] #files-refresh {

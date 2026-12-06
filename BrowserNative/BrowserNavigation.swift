@@ -1,6 +1,82 @@
 import UIKit
 import WebKit
 
+extension BrowserController {
+    var currentPageIsLoading: Bool {
+        currentRenderer.map { isPageLoading($0) } ?? false
+    }
+
+    var pageLoadProgress: Double {
+        guard mode == "browse", let page = currentRenderer, page.isLoading else { return 0 }
+        return page.estimatedProgress
+    }
+
+    func isPageLoading(_ page: WKWebView) -> Bool {
+        page.isLoading || blocker.hasPendingLoad(in: page)
+    }
+
+    func pageLoadingDidChange(_ page: WKWebView, tabID: String) {
+        guard renderers[tabID] === page, let index = model.tabs.firstIndex(where: { $0.id == tabID }) else { return }
+        model.tabs[index].loading = isPageLoading(page)
+        if page === currentRenderer {
+            updateDownloadCard()
+            view.setNeedsLayout()
+            publish()
+        }
+    }
+
+    func refreshCurrentPage() {
+        guard mode == "browse", !currentPageIsLoading,
+              let url = try? AddressResolver.validated(model.active.url) else { return }
+        let page = renderer(for: model.active)
+        if page.reload() == nil { blocker.load(URLRequest(url: url), in: page) }
+        pageLoadingDidChange(page, tabID: model.activeTabId)
+    }
+
+    func stopCurrentPageLoading() {
+        guard mode == "browse", let page = currentRenderer, currentPageIsLoading else { return }
+        blocker.cancelPendingLoad(in: page)
+        page.stopLoading()
+        pageLoadingDidChange(page, tabID: model.activeTabId)
+    }
+
+    func syncCurrentPageOnResume() {
+        guard let page = currentRenderer else { return }
+        pageLoadingDidChange(page, tabID: model.activeTabId)
+        pageRecovery.checkVisiblePage()
+    }
+
+    func isAtPage(_ url: URL, in tab: BrowserTab) -> Bool {
+        if tab.url == url.absoluteString { return true }
+        guard let item = renderers[tab.id]?.backForwardList.currentItem, item.url.absoluteString == tab.url else { return false }
+        return item.initialURL == url
+    }
+
+    func goToTabStart() throws {
+        let tab = model.active
+        guard mode == "browse", let target = startPageURL(for: tab) else { return }
+        if let page = currentRenderer {
+            if isAtPage(target, in: tab), tab.error == nil {
+                if !isPageLoading(page) {
+                    let scroll = page.scrollView
+                    scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: -scroll.adjustedContentInset.top), animated: true)
+                    expandShortcutToolbar()
+                }
+                return
+            }
+            let list = page.backForwardList
+            if let item = (list.backList + list.forwardList).first(where: { $0.url == target || $0.initialURL == target }),
+               let navigation = page.go(to: item) {
+                currentNavigations[ObjectIdentifier(page)] = navigation
+                shortcutToolbar = ShortcutToolbarScroll()
+                changed()
+                return
+            }
+        }
+        try open(URLRequest(url: target))
+    }
+}
+
 extension BrowserController: WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
@@ -35,6 +111,11 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate {
             // A new window's destination must not change its opener's navigation state.
             if navigationAction.targetFrame?.isMainFrame == true {
                 downloadTransitions.removeValue(forKey: ObjectIdentifier(webView))
+                if navigationAction.navigationType == .formSubmitted, AddressResolver.isSearchResults(url),
+                   let index = model.tabs.firstIndex(where: { renderers[$0.id] === webView }) {
+                    model.tabs[index].searchStartURL = url.absoluteString
+                    model.save()
+                }
             }
         } else if !ExternalLinkPolicy.allowsSubframe(url) {
             decisionHandler(.cancel); return
@@ -178,7 +259,8 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate {
         else {
             pageTranslation.invalidate(webView)
             media.invalidate(webView)
-            update(webView, error: "WebKit ended this tab's content process. Reload the tab to continue.", loading: false)
+            update(webView, error: BrowserPageRecovery.terminatedMessage, loading: false)
+            pageRecovery.processEnded(webView)
         }
     }
 

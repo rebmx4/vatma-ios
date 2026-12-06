@@ -4,15 +4,15 @@ import WebKit
 @MainActor
 final class BrowserUIStartup: NSObject {
     enum Trigger: String {
-        case launch, webContentTerminated, listenerInterrupted, manualRetry, foregroundAfterFailure
+        case launch, webContentTerminated, interfaceUnresponsive, listenerInterrupted, manualRetry, foregroundAfterFailure
     }
 
     private unowned let browser: BrowserController
     private let cover = UIView()
     private let message = UILabel()
     private let restartHint = UILabel()
-    private let retryButton = UIButton(type: .system)
-    private let diagnosticsButton = UIButton(type: .system)
+    private let retryButton = BrowserPressButton(type: .system)
+    private let diagnosticsButton = BrowserPressButton(type: .system)
     private let journal = BrowserStartupJournal()
     private var diagnostics: [String] = []
     private var startupID: UUID?
@@ -78,7 +78,7 @@ final class BrowserUIStartup: NSObject {
         diagnosticsButton.isHidden = true
         diagnosticsButton.setTitle("Скопировать отчёт", for: .normal)
         let restartServer = trigger == .manualRetry || trigger == .foregroundAfterFailure
-        if restartServer || trigger == .webContentTerminated { browser.installBrowserUI() }
+        if restartServer || trigger == .webContentTerminated || trigger == .interfaceUnresponsive { browser.installBrowserUI() }
         browser.ui.accessibilityElementsHidden = true
         load(startup: id, restartServer: restartServer)
     }
@@ -212,6 +212,11 @@ final class BrowserUIStartup: NSObject {
         diagnosticsButton.setTitle("Отчёт скопирован", for: .normal)
     }
 
+    func recordPageRecovery(_ event: String) {
+        guard !browser.model.active.isPrivate, !browser.model.active.isPrivateDesktop else { return }
+        journal.record(id: UUID(), version: versionHeading, events: [event])
+    }
+
     func supportReport() -> String? { journal.report() }
 
     func shareSupportReport() throws {
@@ -250,12 +255,16 @@ final class BrowserUIStartup: NSObject {
         backgrounded = true
         timeout?.cancel()
         timeout = nil
+        browser.pageRecovery.pauseChecks()
     }
 
     @objc private func resumed(_ notification: Notification) {
         backgrounded = false
         if failed { start(.foregroundAfterFailure) }
-        else { watchNavigation() }
+        else {
+            watchNavigation()
+            browser.syncCurrentPageOnResume()
+        }
     }
 
     private func clearNavigation() {
@@ -282,7 +291,7 @@ extension BrowserController {
             configuration.userContentController.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
         configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "atma")
-        let replacement = WKWebView(frame: .zero, configuration: configuration)
+        let replacement = BrowserChromeWebView(frame: .zero, configuration: configuration)
         replacement.accessibilityIdentifier = "atma.ui"
         replacement.navigationDelegate = self
         replacement.isOpaque = false

@@ -39,6 +39,17 @@ final class BrowserSecurityTests: XCTestCase {
                           CookieIdentity.id(profile: "a", domain: "b|c", path: "/", name: "x"))
     }
 
+    func testSearchResultsRecognitionKeepsTheExactQuery() throws {
+        for engine in AddressResolver.engines {
+            let search = try AddressResolver.resolve("Учебник C++", engine: engine)
+            XCTAssertTrue(AddressResolver.isSearchResults(search), engine)
+            XCTAssertEqual(URLComponents(url: search, resolvingAgainstBaseURL: false)?.queryItems?.first?.value, "Учебник C++")
+            XCTAssertTrue(search.absoluteString.contains("C%2B%2B"), engine)
+        }
+        XCTAssertFalse(AddressResolver.isSearchResults(try AddressResolver.validated("https://www.google.com/")))
+        XCTAssertFalse(AddressResolver.isSearchResults(try AddressResolver.validated("https://www.google.com/search?q=")))
+    }
+
     func testCookieSelectionDoesNotDeleteSameNameAtAnotherPath() throws {
         let root = try XCTUnwrap(HTTPCookie(properties: [.domain: "example.com", .path: "/", .name: "sid", .value: "root"]))
         let admin = try XCTUnwrap(HTTPCookie(properties: [.domain: "example.com", .path: "/admin", .name: "sid", .value: "admin"]))

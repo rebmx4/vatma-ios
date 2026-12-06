@@ -3,3 +3,6 @@
 "Could not protect the private desktop key." = "Der Schlüssel für den privaten Startbildschirm konnte nicht geschützt werden.";
 "Unlock your private desktop in ATMA" = "Privaten Startbildschirm in ATMA entsperren";
 "Could not unlock the private desktop key." = "Der Schlüssel für den privaten Startbildschirm konnte nicht entsperrt werden.";
+"appUpdate.action" = "ATMA aktualisieren";
+"appUpdate.version" = "Version %@ ist verfügbar";
+"appUpdate.dismiss" = "Aktualisierungshinweis schließen";

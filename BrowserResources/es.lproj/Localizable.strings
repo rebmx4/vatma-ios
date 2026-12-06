@@ -3,3 +3,6 @@
 "Could not protect the private desktop key." = "No se pudo proteger la clave del escritorio privado.";
 "Unlock your private desktop in ATMA" = "Desbloquear el escritorio privado de ATMA";
 "Could not unlock the private desktop key." = "No se pudo desbloquear la clave del escritorio privado.";
+"appUpdate.action" = "Actualizar ATMA";
+"appUpdate.version" = "Versión %@ disponible";
+"appUpdate.dismiss" = "Cerrar el aviso de actualización";

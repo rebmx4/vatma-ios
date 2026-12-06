@@ -7,6 +7,17 @@ final class BrowserMediaTests: XCTestCase {
         XCTAssertThrowsError(try BrowserMediaPolicy.command(["type": "navigate", "url": "file:///private"]))
         XCTAssertThrowsError(try BrowserMediaPolicy.command(["type": "seek", "seconds": Double.nan]))
         XCTAssertThrowsError(try BrowserMediaPolicy.command(["type": "seek", "seconds": true]))
+        XCTAssertEqual(try BrowserMediaPolicy.command(["type": "toggle"])["type"] as? String, "toggle")
+        XCTAssertEqual(try BrowserMediaPolicy.command(["type": "seek", "seconds": 25, "resume": true])["resume"] as? Bool, true)
+        XCTAssertNil(try BrowserMediaPolicy.command(["type": "skip", "seconds": 10, "resume": true])["resume"])
+    }
+
+    func testPlaybackStateAllowsRemoteScrubbingOnlyForSeekableRecordedMedia() throws {
+        let media: [String: Any] = ["available": true, "paused": false, "currentTime": 4.0, "duration": 100.0, "playbackRate": 1.5]
+        XCTAssertEqual(try BrowserMediaPolicy.snapshot(media)["seekable"] as? Bool, true)
+        XCTAssertEqual(try BrowserMediaPolicy.snapshot(media)["playbackRate"] as? Double, 1.5)
+        XCTAssertEqual(try BrowserMediaPolicy.snapshot(media.merging(["seekable": false]) { _, new in new })["seekable"] as? Bool, false)
+        XCTAssertEqual(try BrowserMediaPolicy.snapshot(media.merging(["duration": NSNull()]) { _, new in new })["seekable"] as? Bool, false)
     }
 
     func testUntrustedStateIsBoundedAndNeverReturnsMediaURLs() throws {
