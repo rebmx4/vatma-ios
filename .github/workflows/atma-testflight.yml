@@ -1,21 +1,9 @@
 {
     "name":  "ATMA 2 - signed IPA and TestFlight upload",
-    "run-name":  "ATMA TestFlight 1.0.4 - 530c924",
+    "run-name":  "ATMA 1.0.4 (29) - retry TestFlight group assignment",
     "on":  {
                "workflow_dispatch":  {
-                                         "inputs":  {
-                                                        "revision":  {
-                                                                         "description":  "Pinned TestFlight candidate for owner testing",
-                                                                         "required":  true,
-                                                                         "type":  "string"
-                                                                     },
-                                                        "upload_to_testflight":  {
-                                                                                     "description":  "Upload binary to App Store Connect (separate owner authorization)",
-                                                                                     "required":  true,
-                                                                                     "type":  "boolean",
-                                                                                     "default":  false
-                                                                                 }
-                                                    }
+
                                      }
            },
     "permissions":  {
@@ -32,98 +20,6 @@
                              }
                  },
     "jobs":  {
-                 "ios":  {
-                             "name":  "Sign and upload the ATMA device-test candidate",
-                             "runs-on":  "macos-26",
-                             "timeout-minutes":  30,
-                             "env":  {
-                                         "DEVELOPER_DIR":  "/Applications/Xcode_26.4.app/Contents/Developer",
-                                         "CM_BUILD_DIR":  "${{ github.workspace }}",
-                                         "HOMEBREW_NO_AUTO_UPDATE":  "1",
-                                         "PYTHONDONTWRITEBYTECODE":  "1",
-                                         "SOURCE_REVISION":  "${{ inputs.revision }}",
-                                         "ATMA_DEVICE_TEST_REVISION":  "530c9249e2c274c1c14e625732212eed7c639c93"
-                                     },
-                             "steps":  [
-                                           {
-                                               "name":  "Checkout requested source",
-                                               "uses":  "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-                                               "with":  {
-                                                            "ref":  "${{ inputs.revision }}",
-                                                            "persist-credentials":  false
-                                                        }
-                                           },
-                                           {
-                                               "name":  "Use Python 3.12",
-                                               "uses":  "actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1",
-                                               "with":  {
-                                                            "python-version":  "3.12"
-                                                        }
-                                           },
-                                           {
-                                               "name":  "Check the exact approved source revision",
-                                               "run":  "test \"$SOURCE_REVISION\" = \"$ATMA_DEVICE_TEST_REVISION\"\ntest \"$(git rev-parse HEAD)\" = \"$ATMA_DEVICE_TEST_REVISION\""
-                                           },
-                                           {
-                                               "name":  "Require Apple signing secrets",
-                                               "env":  {
-                                                           "APP_STORE_CONNECT_ISSUER_ID":  "${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}",
-                                                           "APP_STORE_CONNECT_KEY_IDENTIFIER":  "${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}",
-                                                           "APP_STORE_CONNECT_PRIVATE_KEY":  "${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}",
-                                                           "CERT_KEY_B64":  "${{ secrets.CERT_KEY_B64 }}"
-                                                       },
-                                               "run":  "python3 - \u003c\u003c\u0027PY\u0027\nimport os\nnames = (\"APP_STORE_CONNECT_ISSUER_ID\", \"APP_STORE_CONNECT_KEY_IDENTIFIER\", \"APP_STORE_CONNECT_PRIVATE_KEY\", \"CERT_KEY_B64\")\nmissing = [name for name in names if not os.environ.get(name)]\nif missing:\n    raise SystemExit(\"Missing GitHub secrets: \" + \", \".join(missing))\nPY"
-                                           },
-                                           {
-                                               "name":  "Validate sources and generate Xcode project",
-                                               "run":  "bash release/ci.sh prepare"
-                                           },
-                                           {
-                                               "name":  "Install pinned Apple signing tools in workspace",
-                                               "run":  "python3 -m venv .cache/release-tools\n.cache/release-tools/bin/python -m pip install --disable-pip-version-check codemagic-cli-tools==0.70.0\nprintf \"%s\\n\" \"$GITHUB_WORKSPACE/.cache/release-tools/bin\" \u003e\u003e \"$GITHUB_PATH\""
-                                           },
-                                           {
-                                               "name":  "Sign, archive, export and validate IPA",
-                                               "env":  {
-                                                           "APP_STORE_CONNECT_ISSUER_ID":  "${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}",
-                                                           "APP_STORE_CONNECT_KEY_IDENTIFIER":  "${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}",
-                                                           "APP_STORE_CONNECT_PRIVATE_KEY":  "${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}",
-                                                           "CERT_KEY_B64":  "${{ secrets.CERT_KEY_B64 }}"
-                                                       },
-                                               "run":  "bash release/ci.sh device-test-archive"
-                                           },
-                                           {
-                                               "name":  "Record the verified build number",
-                                               "id":  "build_info",
-                                               "run":  "set -euo pipefail\nnumber=\"$(cat out/build-number.txt)\"\n[[ \"$number\" =~ ^[1-9][0-9]*$ ]]\nprintf \u0027number=%s\\n\u0027 \"$number\" \u003e\u003e \"$GITHUB_OUTPUT\""
-                                           },
-                                           {
-                                               "name":  "Upload validated binary to App Store Connect",
-                                               "if":  "${{ inputs.upload_to_testflight }}",
-                                               "env":  {
-                                                           "APP_STORE_CONNECT_ISSUER_ID":  "${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}",
-                                                           "APP_STORE_CONNECT_KEY_IDENTIFIER":  "${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}",
-                                                           "APP_STORE_CONNECT_PRIVATE_KEY":  "${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}"
-                                                       },
-                                               "run":  "app-store-connect publish --path \"out/ipa/ATMA.ipa\" --enable-package-validation"
-                                           },
-                                           {
-                                               "name":  "Save signed IPA and validation logs",
-                                               "if":  "${{ always() }}",
-                                               "uses":  "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
-                                               "with":  {
-                                                            "name":  "atma-signed-${{ github.run_id }}",
-                                                            "path":  "out/ipa/*.ipa\nout/*.json\nout/*.log\nout/build-number.txt",
-                                                            "retention-days":  1,
-                                                            "if-no-files-found":  "warn",
-                                                            "overwrite":  true
-                                                        }
-                                           }
-                                       ],
-                             "outputs":  {
-                                             "build_number":  "${{ steps.build_info.outputs.number }}"
-                                         }
-                         },
                  "distribute":  {
                                     "runs-on":  "ubuntu-latest",
                                     "timeout-minutes":  45,
@@ -134,9 +30,9 @@
                                                                   "APP_STORE_CONNECT_ISSUER_ID":  "${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}",
                                                                   "APP_STORE_CONNECT_KEY_IDENTIFIER":  "${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}",
                                                                   "APP_STORE_CONNECT_PRIVATE_KEY":  "${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}",
-                                                                  "ATMA_BUILD_NUMBER":  "${{ needs.ios.outputs.build_number }}"
+                                                                  "ATMA_BUILD_NUMBER":  "29"
                                                               },
-                                                      "run":  "node - \u003c\u003c\u0027JS\u0027\nconst {createPrivateKey,sign}=require(\u0027node:crypto\u0027);\nconst env=process.env;\nconst key=createPrivateKey(env.APP_STORE_CONNECT_PRIVATE_KEY.replace(/\\\\n/g,\u0027\\n\u0027));\nconst app=\u00276826668990\u0027;\nconst buildNumber=env.ATMA_BUILD_NUMBER;\nif(!/^[1-9][0-9]*$/.test(buildNumber))throw Error(\u0027Invalid expected build number\u0027);\nconst encode=value=\u003eBuffer.from(JSON.stringify(value)).toString(\u0027base64url\u0027);\nfunction token(){\n const now=Math.floor(Date.now()/1000);\n const payload=encode({alg:\u0027ES256\u0027,kid:env.APP_STORE_CONNECT_KEY_IDENTIFIER,typ:\u0027JWT\u0027})+\u0027.\u0027+encode({iss:env.APP_STORE_CONNECT_ISSUER_ID,iat:now,exp:now+600,aud:\u0027appstoreconnect-v1\u0027});\n return payload+\u0027.\u0027+sign(\u0027sha256\u0027,Buffer.from(payload),{key,dsaEncoding:\u0027ieee-p1363\u0027}).toString(\u0027base64url\u0027);\n}\n\nconst desiredGroups = new Map([\n [\u0027c1231ead-b3b9-41f5-9729-1eb911c94c97\u0027, {name:\u0027Test\u0027, internal:true}],\n [\u0027d33d96df-5e15-4778-b996-af769afe76b2\u0027, {name:\u0027Test1\u0027, internal:false}],\n]);\nconst sleep = ms =\u003e new Promise(resolve =\u003e setTimeout(resolve, ms));\nasync function request(path, method=\u0027GET\u0027, body) {\n const res = await fetch(\u0027https://api.appstoreconnect.apple.com/v1\u0027+path,{\n  method, headers:{Authorization:\u0027Bearer \u0027+token(), Accept:\u0027application/json\u0027, ...(body?{\u0027Content-Type\u0027:\u0027application/json\u0027}:{})},\n  body:body?JSON.stringify(body):undefined, signal:AbortSignal.timeout(25000), redirect:\u0027error\u0027\n });\n if(res.status===204) return null;\n const json=await res.json();\n if(!res.ok) throw Error(\u0027Apple HTTP \u0027+res.status+\u0027 \u0027+JSON.stringify((json.errors||[]).map(({code,title,detail})=\u003e({code,title,detail}))));\n return json;\n}\nasync function main() {\n const query=new URLSearchParams({\n  \u0027filter[app]\u0027:app,\u0027filter[version]\u0027:buildNumber,include:\u0027preReleaseVersion\u0027,limit:\u002750\u0027\n });\n let row;\n for(let attempt=0;attempt\u003c120;attempt++){\n  const response=await request(\u0027/builds?\u0027+query);\n  row=response.data.find(item=\u003e{\n   const version=response.included?.find(v=\u003ev.type===\u0027preReleaseVersions\u0027\u0026\u0026v.id===item.relationships.preReleaseVersion?.data?.id);\n   return item.attributes.version===buildNumber\u0026\u0026version?.attributes.version===\u00271.0.4\u0027\u0026\u0026version.attributes.platform===\u0027IOS\u0027;\n  });\n  const state=row?.attributes.processingState;\n  if(row?.attributes.expired||state===\u0027INVALID\u0027||state===\u0027FAILED\u0027)throw Error(\u0027Apple processing failed: \u0027+state);\n  if(state===\u0027VALID\u0027)break;\n  console.log(\u0027ATMA_PROCESSING \u0027+(state||\u0027NOT_LISTED\u0027));\n  if(attempt\u003c119)await sleep(20000);\n }\n if(row?.attributes.processingState!==\u0027VALID\u0027)throw Error(\u0027Apple has not finished processing this build.\u0027);\n const build=row.id;\n console.log(\u0027ATMA_BUILD_ID \u0027+build);\n const groups=(await request(\u0027/apps/\u0027+app+\u0027/betaGroups?limit=200\u0027)).data;\n for(const [id,expected] of desiredGroups){\n  const actual=groups.find(group=\u003egroup.id===id)?.attributes;\n  if(actual?.name!==expected.name||actual.isInternalGroup!==expected.internal)throw Error(\u0027Missing expected TestFlight group: \u0027+expected.name);\n }\n const hasBuild=async id=\u003e{\n  let path=\u0027/betaGroups/\u0027+id+\u0027/relationships/builds?limit=200\u0027;\n  while(path){\n   const page=await request(path);\n   if(page.data.some(item=\u003eitem.id===build))return true;\n   const next=page.links?.next;\n   path=next ? new URL(next).pathname.replace(/^\\/v1/,\u0027\u0027)+new URL(next).search : null;\n  }\n  return false;\n };\n for(const [id,group] of desiredGroups){\n  const flags=groups.find(item=\u003eitem.id===id).attributes;\n  if(group.internal\u0026\u0026flags.hasAccessToAllBuilds===true){\n   console.log(\u0027ATMA_GROUP \u0027+JSON.stringify({name:group.name,internal:true,automatic:true}));\n   continue;\n  }\n  let added=false;\n  if(!await hasBuild(id)){\n   await request(\u0027/betaGroups/\u0027+id+\u0027/relationships/builds\u0027,\u0027POST\u0027,{data:[{type:\u0027builds\u0027,id:build}]});\n   added=true;\n  }\n  if(!await hasBuild(id))throw Error(\u0027Group assignment was not confirmed: \u0027+group.name);\n  console.log(\u0027ATMA_GROUP \u0027+JSON.stringify({name:group.name,internal:group.internal,added}));\n }\n const state=async()=\u003e(await request(\u0027/builds/\u0027+build+\u0027/buildBetaDetail\u0027)).data.attributes;\n let detail=await state();\n if(detail.externalBuildState===\u0027READY_FOR_BETA_SUBMISSION\u0027){\n  await request(\u0027/betaAppReviewSubmissions\u0027,\u0027POST\u0027,{\n   data:{type:\u0027betaAppReviewSubmissions\u0027,relationships:{build:{data:{type:\u0027builds\u0027,id:build}}}}\n  });\n  console.log(\u0027ATMA_BETA_REVIEW_SUBMITTED\u0027);\n }\n for(let pass=0;pass\u003c7;pass++){\n  detail=await state();\n  console.log(\u0027ATMA_BETA_STATE \u0027+JSON.stringify({internal:detail.internalBuildState,external:detail.externalBuildState}));\n  if(detail.externalBuildState===\u0027IN_BETA_TESTING\u0027 || detail.externalBuildState===\u0027BETA_REJECTED\u0027)break;\n  if(pass\u003c6)await sleep(10000);\n }\n}\nmain().catch(error=\u003e{console.error(error.message);process.exitCode=1});\nJS"
+                                                      "run":  "node - \u003c\u003c\u0027JS\u0027\nconst {createPrivateKey,sign}=require(\u0027node:crypto\u0027);\nconst env=process.env;\nconst key=createPrivateKey(env.APP_STORE_CONNECT_PRIVATE_KEY.replace(/\\\\n/g,\u0027\\n\u0027));\nconst app=\u00276826668990\u0027;\nconst buildNumber=env.ATMA_BUILD_NUMBER;\nif(!/^[1-9][0-9]*$/.test(buildNumber))throw Error(\u0027Invalid expected build number\u0027);\nconst encode=value=\u003eBuffer.from(JSON.stringify(value)).toString(\u0027base64url\u0027);\nfunction token(){\n const now=Math.floor(Date.now()/1000);\n const payload=encode({alg:\u0027ES256\u0027,kid:env.APP_STORE_CONNECT_KEY_IDENTIFIER,typ:\u0027JWT\u0027})+\u0027.\u0027+encode({iss:env.APP_STORE_CONNECT_ISSUER_ID,iat:now,exp:now+600,aud:\u0027appstoreconnect-v1\u0027});\n return payload+\u0027.\u0027+sign(\u0027sha256\u0027,Buffer.from(payload),{key,dsaEncoding:\u0027ieee-p1363\u0027}).toString(\u0027base64url\u0027);\n}\n\nconst desiredGroups = new Map([\n [\u0027c1231ead-b3b9-41f5-9729-1eb911c94c97\u0027, {name:\u0027Test\u0027, internal:true}],\n [\u0027d33d96df-5e15-4778-b996-af769afe76b2\u0027, {name:\u0027Test1\u0027, internal:false}],\n]);\nconst sleep = ms =\u003e new Promise(resolve =\u003e setTimeout(resolve, ms));\nasync function request(path, method=\u0027GET\u0027, body) {\n const res = await fetch(\u0027https://api.appstoreconnect.apple.com/v1\u0027+path,{\n  method, headers:{Authorization:\u0027Bearer \u0027+token(), Accept:\u0027application/json\u0027, ...(body?{\u0027Content-Type\u0027:\u0027application/json\u0027}:{})},\n  body:body?JSON.stringify(body):undefined, signal:AbortSignal.timeout(25000), redirect:\u0027error\u0027\n });\n if(res.status===204) return null;\n const json=await res.json();\n if(!res.ok) throw Error(\u0027Apple HTTP \u0027+res.status+\u0027 \u0027+JSON.stringify((json.errors||[]).map(({code,title,detail})=\u003e({code,title,detail}))));\n return json;\n}\nasync function main() {\n const query=new URLSearchParams({\n  \u0027filter[app]\u0027:app,\u0027filter[version]\u0027:buildNumber,include:\u0027preReleaseVersion\u0027,limit:\u002750\u0027\n });\n let row;\n for(let attempt=0;attempt\u003c120;attempt++){\n  const response=await request(\u0027/builds?\u0027+query);\n  row=response.data.find(item=\u003e{\n   const version=response.included?.find(v=\u003ev.type===\u0027preReleaseVersions\u0027\u0026\u0026v.id===item.relationships.preReleaseVersion?.data?.id);\n   return item.attributes.version===buildNumber\u0026\u0026version?.attributes.version===\u00271.0.4\u0027\u0026\u0026version.attributes.platform===\u0027IOS\u0027;\n  });\n  const state=row?.attributes.processingState;\n  if(row?.attributes.expired||state===\u0027INVALID\u0027||state===\u0027FAILED\u0027)throw Error(\u0027Apple processing failed: \u0027+state);\n  if(state===\u0027VALID\u0027)break;\n  console.log(\u0027ATMA_PROCESSING \u0027+(state||\u0027NOT_LISTED\u0027));\n  if(attempt\u003c119)await sleep(20000);\n }\n if(row?.attributes.processingState!==\u0027VALID\u0027)throw Error(\u0027Apple has not finished processing this build.\u0027);\n const build=row.id;\n if(build!==\u0027494defa7-f00c-4a76-8356-68c81861a3d8\u0027)throw Error(\u0027Unexpected Apple build ID\u0027);\n console.log(\u0027ATMA_BUILD_ID \u0027+build);\n const groups=(await request(\u0027/apps/\u0027+app+\u0027/betaGroups?limit=200\u0027)).data;\n for(const [id,expected] of desiredGroups){\n  const actual=groups.find(group=\u003egroup.id===id)?.attributes;\n  if(actual?.name!==expected.name||actual.isInternalGroup!==expected.internal)throw Error(\u0027Missing expected TestFlight group: \u0027+expected.name);\n }\n const hasBuild=async id=\u003e{\n  let path=\u0027/betaGroups/\u0027+id+\u0027/relationships/builds?limit=200\u0027;\n  while(path){\n   const page=await request(path);\n   if(page.data.some(item=\u003eitem.id===build))return true;\n   const next=page.links?.next;\n   path=next ? new URL(next).pathname.replace(/^\\/v1/,\u0027\u0027)+new URL(next).search : null;\n  }\n  return false;\n };\n for(const [id,group] of desiredGroups){\n  const flags=groups.find(item=\u003eitem.id===id).attributes;\n  if(group.internal\u0026\u0026flags.hasAccessToAllBuilds===true){\n   console.log(\u0027ATMA_GROUP \u0027+JSON.stringify({name:group.name,internal:true,automatic:true}));\n   continue;\n  }\n  let added=false;\n  for(let attempt=0;attempt\u003c12;attempt++){\n   if(await hasBuild(id))break;\n   try{\n    await request(\u0027/builds/\u0027+build+\u0027/relationships/betaGroups\u0027,\u0027POST\u0027,{data:[{type:\u0027betaGroups\u0027,id}]});\n    added=true;\n   }catch(error){\n    if(!error.message.startsWith(\u0027Apple HTTP 404\u0027) || attempt===11)throw error;\n    console.log(\u0027ATMA_GROUP_RETRY \u0027+group.name);\n   }\n   await sleep(5000);\n  }\n  if(!await hasBuild(id))throw Error(\u0027Group assignment was not confirmed: \u0027+group.name);\n  console.log(\u0027ATMA_GROUP \u0027+JSON.stringify({name:group.name,internal:group.internal,added}));\n }\n const state=async()=\u003e(await request(\u0027/builds/\u0027+build+\u0027/buildBetaDetail\u0027)).data.attributes;\n let detail=await state();\n if(detail.externalBuildState===\u0027READY_FOR_BETA_SUBMISSION\u0027){\n  await request(\u0027/betaAppReviewSubmissions\u0027,\u0027POST\u0027,{\n   data:{type:\u0027betaAppReviewSubmissions\u0027,relationships:{build:{data:{type:\u0027builds\u0027,id:build}}}}\n  });\n  console.log(\u0027ATMA_BETA_REVIEW_SUBMITTED\u0027);\n }\n for(let pass=0;pass\u003c7;pass++){\n  detail=await state();\n  console.log(\u0027ATMA_BETA_STATE \u0027+JSON.stringify({internal:detail.internalBuildState,external:detail.externalBuildState}));\n  if(detail.externalBuildState===\u0027IN_BETA_TESTING\u0027 || detail.externalBuildState===\u0027BETA_REJECTED\u0027)break;\n  if(pass\u003c6)await sleep(10000);\n }\n}\nmain().catch(error=\u003e{console.error(error.message);process.exitCode=1});\nJS"
                                                   },
                                                   {
                                                       "name":  "Verify the requested account and internal TestFlight group",
@@ -149,9 +45,7 @@
                                                       "run":  "node - \u003c\u003c\u0027JS\u0027\nconst {createPrivateKey,sign}=require(\u0027node:crypto\u0027);\nconst env=process.env;\nconst key=createPrivateKey(env.APP_STORE_CONNECT_PRIVATE_KEY.replace(/\\\\n/g,\u0027\\n\u0027));\nconst email=env.ATMA_TESTER_EMAIL?.trim().toLowerCase();\nif(!email){console.log(\u0027ATMA_INTERNAL_MEMBER not_configured\u0027);process.exit(0);}\nconst app=\u00276826668990\u0027;\nconst group=\u0027c1231ead-b3b9-41f5-9729-1eb911c94c97\u0027;\nconst encode=value=\u003eBuffer.from(JSON.stringify(value)).toString(\u0027base64url\u0027);\nfunction token(){\n const now=Math.floor(Date.now()/1000);\n const payload=encode({alg:\u0027ES256\u0027,kid:env.APP_STORE_CONNECT_KEY_IDENTIFIER,typ:\u0027JWT\u0027})+\u0027.\u0027+encode({iss:env.APP_STORE_CONNECT_ISSUER_ID,iat:now,exp:now+600,aud:\u0027appstoreconnect-v1\u0027});\n return payload+\u0027.\u0027+sign(\u0027sha256\u0027,Buffer.from(payload),{key,dsaEncoding:\u0027ieee-p1363\u0027}).toString(\u0027base64url\u0027);\n}\n\nasync function request(path, method=\u0027GET\u0027, body) {\n const res = await fetch(\u0027https://api.appstoreconnect.apple.com/v1\u0027+path,{\n  method, headers:{Authorization:\u0027Bearer \u0027+token(), Accept:\u0027application/json\u0027, ...(body?{\u0027Content-Type\u0027:\u0027application/json\u0027}:{})},\n  body:body?JSON.stringify(body):undefined, signal:AbortSignal.timeout(25000), redirect:\u0027error\u0027\n });\n if(res.status===204) return null;\n const json=await res.json();\n if(!res.ok) throw Error(\u0027Apple HTTP \u0027+res.status+\u0027 \u0027+JSON.stringify((json.errors||[]).map(({code,title,detail})=\u003e({code,title,detail}))));\n return json;\n}\n\nasync function list(path) {\n const data=[];\n while(path) {\n  const page=await request(path);\n  data.push(...page.data);\n  const next=page.links?.next?new URL(page.links.next):null;\n  path=next?next.pathname.slice(3)+next.search:null;\n }\n return data;\n}\nfunction filter(fields) {return new URLSearchParams(fields).toString();}\nconst groupMembers=()=\u003elist(\u0027/betaGroups/\u0027+group+\u0027/betaTesters?\u0027+filter({limit:\u0027200\u0027,\u0027fields[betaTesters]\u0027:\u0027email,state\u0027}));\nconst isMember=rows=\u003erows.some(row=\u003erow.attributes.email?.toLowerCase()===email);\nasync function main(){\n const groupDetails=await request(\u0027/betaGroups/\u0027+group);\n if(!groupDetails.data.attributes.isInternalGroup || groupDetails.data.relationships.app?.data?.id \u0026\u0026 groupDetails.data.relationships.app.data.id!==app){\n  throw Error(\u0027Unexpected beta group\u0027);\n }\n if(isMember(await groupMembers())) {console.log(\u0027ATMA_INTERNAL_MEMBER confirmed\u0027);return;}\n const users=await list(\u0027/users?\u0027+filter({\u0027filter[username]\u0027:email,limit:\u002720\u0027}));\n const user=users.find(row=\u003erow.attributes.username?.toLowerCase()===email);\n if(!user) {console.log(\u0027ATMA_INTERNAL_MEMBER no_app_store_connect_account\u0027);return;}\n const {roles,allAppsVisible}=user.attributes;\n if(!roles.some(role=\u003e[\u0027ACCOUNT_HOLDER\u0027,\u0027ADMIN\u0027,\u0027APP_MANAGER\u0027,\u0027DEVELOPER\u0027,\u0027MARKETING\u0027].includes(role))){\n  console.log(\u0027ATMA_INTERNAL_MEMBER no_eligible_role\u0027);return;\n }\n if(!allAppsVisible \u0026\u0026 !(await list(\u0027/users/\u0027+user.id+\u0027/visibleApps?limit=200\u0027)).some(item=\u003eitem.id===app)){\n  console.log(\u0027ATMA_INTERNAL_MEMBER missing_app_access\u0027);return;\n }\n const testers=await list(\u0027/betaTesters?\u0027+filter({\u0027filter[email]\u0027:email,limit:\u002720\u0027}));\n const tester=testers.find(row=\u003erow.attributes.email?.toLowerCase()===email);\n if(tester){\n  await request(\u0027/betaGroups/\u0027+group+\u0027/relationships/betaTesters\u0027,\u0027POST\u0027,{data:[{type:\u0027betaTesters\u0027,id:tester.id}]});\n }else{\n  await request(\u0027/betaTesters\u0027,\u0027POST\u0027,{data:{type:\u0027betaTesters\u0027,attributes:{email},relationships:{betaGroups:{data:[{type:\u0027betaGroups\u0027,id:group}]}}}});\n }\n if(!isMember(await groupMembers()))throw Error(\u0027Internal assignment was not confirmed\u0027);\n console.log(\u0027ATMA_INTERNAL_MEMBER added\u0027);\n}\nmain().catch(error=\u003e{\n console.error(String(error.message).split(email).join(\u0027[masked]\u0027));\n process.exitCode=1;\n});\nJS",
                                                       "continue-on-error":  true
                                                   }
-                                              ],
-                                    "needs":  "ios",
-                                    "if":  "${{ inputs.upload_to_testflight }}"
+                                              ]
                                 }
              }
 }
