@@ -689,6 +689,10 @@ body[data-desktop-search] .home :is(.desktop-pages, .desktop-controls) {
 #shortcut-popup{position:fixed;inset:0;z-index:1000}
 .shortcut-popup-card{position:absolute;width:min(224px,calc(100% - 16px));max-height:calc(100% - 16px);overflow-y:auto;padding:5px;border-radius:21px;border:1px solid color-mix(in srgb,var(--ink) 16%,transparent);background:color-mix(in srgb,var(--appearance-surface) 82%,transparent);color:var(--ink);backdrop-filter:blur(26px) saturate(1.3);-webkit-backdrop-filter:blur(26px) saturate(1.3);box-shadow:0 8px 30px #0003}
 .shortcut-popup-card button{width:100%;display:flex;align-items:center;justify-content:space-between;padding:0 13px;min-height:44px;background:transparent;border:0;border-radius:9px;color:inherit;font:inherit;text-align:start}
+@media (prefers-reduced-motion:no-preference){
+  .shortcut-popup-card{animation:shortcut-menu-appear .2s cubic-bezier(.16,1,.3,1) both}
+  @keyframes shortcut-menu-appear{from{opacity:0;scale:.76}to{opacity:1;scale:1}}
+}
 .shortcut-popup-card button+button{border-top:1px solid var(--appearance-line)}
 .shortcut-popup-card button:active{background:var(--appearance-control)}
 .shortcut-popup-card button:last-child{color:#d94143}

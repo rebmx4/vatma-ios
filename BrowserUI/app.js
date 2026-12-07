@@ -125,8 +125,9 @@ let shortcutLaunchVersion=0;
 let appEditorVersion=0;
 let pendingPanelRequest=null;
 const DESKTOP_HOLD_MS = 1000;
-const ICON_EDIT_HOLD_MS = 1500;
-installPressFeedback({menuDelay:DESKTOP_HOLD_MS,editDelay:ICON_EDIT_HOLD_MS});
+const ICON_MENU_HOLD_MS = 350;
+const ICON_EDIT_HOLD_MS = 750;
+installPressFeedback({menuDelay:ICON_MENU_HOLD_MS,editDelay:ICON_EDIT_HOLD_MS});
 let openFolderId = null, gesture = null, suppressClickUntil = 0;
 let folderAnimation=null, editorFolder=null;
 let desktopPage=0, publicPages=1;
@@ -1062,23 +1063,18 @@ function beginGesture(event, app, parentId,scope='public') {
   current.startedAt=event.timeStamp;
   current.holdSlop=event.pointerType==='touch'?13:7;
   if (editing) { event.preventDefault(); capturePointer(current); setDesktopGrab(current,true); }
-  if(!editing){
-    current.canShowMenu=true;
-    current.menuTimer=setTimeout(()=>showHeldShortcutMenu(current),DESKTOP_HOLD_MS);
-  }
+  if(!editing)current.tile=event.target.closest('.app-item')?.querySelector('.app-tile');
   current.hold = setTimeout(()=>startHeldEditing(current),editing?DESKTOP_HOLD_MS:ICON_EDIT_HOLD_MS);
 }
 function showHeldShortcutMenu(current) {
-  if(gesture!==current||current.swipe||current.active||current.menuShown)return;
+  if(gesture!==current||current.swipe||current.active||current.held)return;
   const entry=findEntry(poolFor(current.scope),current.id)?.entry;
   if(!entry)return;
-  if(!current.wasEditing&&editing)setEditing(false);
-  current.held=true;current.menuShown=true;capturePointer(current);
+  current.held=true;
   showShortcutMenu(entry,current);
 }
 function startHeldEditing(current) {
   if(gesture!==current||current.swipe||current.active||current.editHoldStarted)return;
-  if(current.menuShown){closeShortcutMenu();current.menuShown=false;}
   current.held=true;current.editHoldStarted=true;capturePointer(current);setEditing(true);
   setDesktopGrab(current,true);
   navigator.vibrate?.(12);
@@ -1137,9 +1133,15 @@ function showShortcutMenu(app,press) {
   }
   root.onclick=event=>{if(event.target===root)closeShortcutMenu();};
   root.append(menu);document.body.append(root);
-  const width=menu.offsetWidth,height=menu.offsetHeight;
-  menu.style.left=Math.max(8,Math.min(innerWidth-width-8,press.x-width/2))+'px';
-  menu.style.top=Math.max(8,Math.min(innerHeight-height-8,press.y+height+24<=innerHeight?press.y+16:press.y-height-16))+'px';
+  const tile=press.tile?.getBoundingClientRect(),width=menu.offsetWidth,height=menu.offsetHeight;
+  const center=tile?tile.left+tile.width/2:press.x;
+  const above=tile?.top??press.y,below=tile?.bottom??press.y;
+  const openBelow=below+height+16<=innerHeight||innerHeight-below>=above;
+  const left=Math.max(8,Math.min(innerWidth-width-8,center-width/2));
+  const top=Math.max(8,Math.min(innerHeight-height-8,openBelow?below+8:above-height-8));
+  menu.style.left=left+'px';
+  menu.style.top=top+'px';
+  menu.style.transformOrigin=`${Math.max(0,Math.min(width,center-left))}px ${openBelow?'top':'bottom'}`;
 }
 function turnDesktopDragPage(current,direction) {
   if(gesture!==current)return;
@@ -1211,8 +1213,7 @@ document.addEventListener('pointermove', event => {
   if(current.swipe){event.preventDefault();current.viewport.scrollLeft=current.scrollStart-(event.clientX-current.x);return;}
   if (!current.active && distance > current.holdSlop) {
     if (!editing) {
-      clearTimeout(current.hold);clearTimeout(current.menuTimer);
-      if(current.menuShown){closeShortcutMenu();gesture=null;suppressReleaseClick=true;return;}
+      clearTimeout(current.hold);
       const canSwipe=panel==='folder'?Boolean(current.parentId):!panel&&!current.fromDock;
       if(canSwipe&&Math.abs(event.clientX-current.x)>Math.abs(event.clientY-current.y)){
         current.swipe=true;capturePointer(current);event.preventDefault();
@@ -1334,14 +1335,12 @@ async function endGesture(event, cancelled = false) {
     return;
   }
   if(event.pointerId!==current.pointerId)return;
-  clearTimeout(current.menuTimer);
   const heldFor=event.timeStamp-current.startedAt;
   if(!cancelled&&!current.active&&!current.swipe&&Math.hypot(event.clientX-current.x,event.clientY-current.y)<=current.holdSlop){
     // Use the actual touch duration when WebKit delivers a delayed timer or pointer-up.
     if(heldFor>=(current.wasEditing?DESKTOP_HOLD_MS:ICON_EDIT_HOLD_MS))startHeldEditing(current);
-    else if(current.canShowMenu&&heldFor>=DESKTOP_HOLD_MS)showHeldShortcutMenu(current);
+    else if(!current.wasEditing&&heldFor>=ICON_MENU_HOLD_MS)showHeldShortcutMenu(current);
   }
-  if(current.menuShown&&cancelled)closeShortcutMenu();
   if(current.held)suppressReleaseClick=true;
   clearTimeout(current.hold);clearTimeout(current.pageTimer);clearTimeout(current.pageSettleTimer);
   setDesktopGrab(current,false);

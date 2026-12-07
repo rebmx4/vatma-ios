@@ -32,6 +32,7 @@ enum BrowserMediaPolicy {
                 "playbackRate": rate > 0 && rate <= 16 ? rate : 1,
                 "seekable": (duration ?? 0) > 0 && body["seekable"] as? Bool != false,
                 "pip": body["pip"] as? Bool == true, "pipAvailable": body["pipAvailable"] as? Bool == true,
+                "fullscreen": body["pip"] as? Bool != true && body["fullscreen"] as? Bool == true,
                 "pipHandoff": body["pipHandoff"] as? Bool == true,
                 "downloadable": body["downloadable"] as? Bool == true]
     }

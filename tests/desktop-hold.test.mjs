@@ -12,6 +12,7 @@ function tileFixture({editing=true,app={id:'custom-image',name:'Saved website',t
   poolFor:()=>[app],findEntry:(apps,id)=>({entry:apps.find(app=>app.id===id)}),activate:app=>opened.push(app.id),
   clearTimeout(){},clearHover(){},removeEntry(){},updatePool(){},freezeSlots(){},gridMetrics:()=>({columns:4}),reducedMotion:{matches:true}};
  vm.createContext(page);
+ page.ICON_MENU_HOLD_MS=Number(source.match(/ICON_MENU_HOLD_MS\s*=\s*(\d+)/)[1]);
  page.ICON_EDIT_HOLD_MS=Number(source.match(/ICON_EDIT_HOLD_MS\s*=\s*(\d+)/)[1]);
  const itemBegin=source.indexOf('function createItem('),itemEnd=source.indexOf('function activate(',itemBegin);
  const holdBegin=source.indexOf('function beginGesture('),holdEnd=source.indexOf('function clearHover(',holdBegin);
@@ -50,21 +51,34 @@ test('holding, cancelling, or moving away does not launch a shortcut',async()=>{
  press();await f.page.endGesture({...f.event(),clientX:40});
  assert.deepEqual(f.opened,[]);
 });
-test('folder icon holds menu for a second and begin editing at one and a half seconds even if timers are late',async()=>{
+test('a 350 ms hold opens the folder icon menu on release; a 750 ms hold edits directly',async()=>{
  const f=tileFixture({editing:false,app:{id:'custom-image',url:'https://example.com',name:'Saved website'}});
- const shown=[];
+ const shown=[],timers=[];
+ f.page.setTimeout=(callback,delay)=>{timers.push({callback,delay});return timers.length;};
  f.page.showShortcutMenu=(app,press)=>shown.push([app.id,press.parentId]);
- f.page.closeShortcutMenu=()=>shown.push('closed');
  f.page.setEditing=value=>{f.page.editing=value;};
  const down={...f.event('.app-tile'),pointerType:'touch',timeStamp:100};
  f.page.beginGesture(down,{id:'custom-image',url:'https://example.com'},'folder');
- await f.page.endGesture({...down,clientX:29,timeStamp:1100});
+ assert.deepEqual(timers.map(timer=>timer.delay),[750]);
+ assert.deepEqual(shown,[]);
+ await f.page.endGesture({...down,clientX:29,timeStamp:450});
  assert.deepEqual(shown,[['custom-image','folder']]);
  assert.equal(f.page.editing,false);
  f.page.beginGesture(down,{id:'custom-image',url:'https://example.com'},'folder');
- f.page.showHeldShortcutMenu(f.page.gesture);
- await f.page.endGesture({...down,clientX:29,timeStamp:1600});
- assert.deepEqual(shown,[['custom-image','folder'],['custom-image','folder'],'closed']);
+ timers.at(-1).callback();
+ assert.equal(f.page.editing,true);
+ await f.page.endGesture({...down,clientX:29,timeStamp:850});
+ assert.deepEqual(shown,[['custom-image','folder']]);
+ assert.deepEqual(f.opened,[]);
+});
+
+test('a late edit timer does not turn a 750 ms hold into a menu or a launch',async()=>{
+ const f=tileFixture({editing:false});
+ const down={...f.event('.app-tile'),pointerType:'touch',timeStamp:100};
+ f.page.showShortcutMenu=()=>assert.fail('A continuous hold must bypass the menu');
+ f.page.setEditing=value=>{f.page.editing=value;};
+ f.item.events.get('pointerdown')(down);
+ await f.page.endGesture({...down,timeStamp:850});
  assert.equal(f.page.editing,true);
  assert.deepEqual(f.opened,[]);
 });

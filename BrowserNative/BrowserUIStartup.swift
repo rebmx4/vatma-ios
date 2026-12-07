@@ -217,6 +217,11 @@ final class BrowserUIStartup: NSObject {
         journal.record(id: UUID(), version: versionHeading, events: [event])
     }
 
+    func recordMediaDiagnostics(id: UUID, events: [String]) {
+        guard !browser.model.active.isPrivate, !browser.model.active.isPrivateDesktop else { return }
+        journal.record(id: id, version: versionHeading, events: events)
+    }
+
     func supportReport() -> String? { journal.report() }
 
     func shareSupportReport() throws {

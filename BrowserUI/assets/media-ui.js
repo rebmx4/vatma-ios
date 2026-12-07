@@ -33,14 +33,15 @@ export function renderMediaPlayer(root,{api,openTab,openDownloads,t=value=>value
   $('#media-background').checked=value.backgroundEnabled!==false;
   $('#media-download').hidden=!(openDownloads&&available&&value.downloadable&&value.ownerTabId);
   if(!available)return;
-  const seekable=Number.isFinite(value.duration)&&value.duration>0;
+  const hasDuration=Number.isFinite(value.duration)&&value.duration>0;
+  const seekable=hasDuration&&value.seekable!==false;
   seek.disabled=!seekable;$('#media-rewind').disabled=!seekable;$('#media-forward').disabled=!seekable;
   if(seekPointer===null){
-   seek.max=seekable?Math.ceil(value.duration):100;
+   seek.max=hasDuration?Math.ceil(value.duration):100;
    seek.value=value.currentTime||0;
    $('#media-position').textContent=clock(value.currentTime);
   }
-  $('#media-duration').textContent=seekable?clock(value.duration):t('Прямой эфир');
+  $('#media-duration').textContent=hasDuration?clock(value.duration):t('Прямой эфир');
   $('#media-play').innerHTML=value.paused?play:pause;$('#media-play').setAttribute('aria-label',t(value.paused?'Воспроизвести':'Пауза'));
   $('#media-pip').disabled=!value.pipAvailable;$('#media-pip').setAttribute('aria-pressed',String(value.pip===true));$('.media-pip-note').hidden=value.pipAvailable;
  }

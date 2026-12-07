@@ -48,9 +48,9 @@ export function installPressFeedback({menuDelay, editDelay}) {
     const peak=field?Math.min(1.13,1+22/width):Math.min(1.43,1+31/width);
     const frames=icon?[
       {scale,filter,offset:0,easing:easeOut},
-      {scale:'1.10',filter:light,offset:0.065,easing:'ease'},
-      {scale:'1.32',filter:light,offset:menuDelay/editDelay,easing:'ease-out'},
-      {scale:'1.44',filter:glass,offset:1}
+      {scale:'1.05',filter:light,offset:0.10,easing:'ease'},
+      {scale:'1.16',filter:light,offset:menuDelay/editDelay,easing:'ease-out'},
+      {scale:'1.22',filter:glass,offset:1}
     ]:[
       {scale,filter,offset:0,easing:easeOut},
       {scale:String(peak),filter:glass,offset:0.66},

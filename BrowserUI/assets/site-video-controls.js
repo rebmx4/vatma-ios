@@ -1,5 +1,5 @@
 function installAtmaVideoControls({accent,shineCSS=''}={}) {
-  if (window.__atmaVideoControls?.version===2) {
+  if (window.__atmaVideoControls?.version===3) {
     window.__atmaVideoControls.setAccent(accent);
     window.__atmaVideoControls.refresh();
     return;
@@ -32,7 +32,7 @@ function installAtmaVideoControls({accent,shineCSS=''}={}) {
     if(typeof color==='string' && /^#[0-9a-f]{6}$/i.test(color))button.style.setProperty('--atma-pip-accent',color);
   }
   setAccent(accent);
-  let lastInteraction=Date.now(),queued=false,frame,stopped=false,pressAnimation;
+  let lastInteraction=Date.now(),queued=false,frame,stopped=false,pressAnimation,positionedVideo;
   const listeners=[];
   function listen(target,type,callback,capture=false){target.addEventListener(type,callback,{passive:true,capture});listeners.push(()=>target.removeEventListener(type,callback,capture));}
   function visible(element,stop){
@@ -41,34 +41,34 @@ function installAtmaVideoControls({accent,shineCSS=''}={}) {
   }
   function placeButton(){
     const video=window.__atmaMediaPage?.pictureInPictureTarget?.();
-    if(!video)return false;
+    if(!video)return null;
     const r=video.getBoundingClientRect();
-    if(r.width<100||r.height<64||r.bottom<=0||r.top>=innerHeight||r.right<=0||r.left>=innerWidth||!visible(video))return false;
+    if(r.width<100||r.height<64||r.bottom<=0||r.top>=innerHeight||r.right<=0||r.left>=innerWidth||!visible(video))return null;
     const player=video.closest('.player-container,#player-container-id,ytm-player')||video.closest('.html5-video-player,#player')||video.parentElement;
     const candidates=[...(player?.querySelectorAll('.ytp-fullscreen-button,.fullscreen-button,.player-controls-fullscreen-button,button[aria-label],[role="button"][aria-label],button[title]')||[])];
     const fullscreen=candidates.filter(e=>/fullscreen|full screen|полноэкран|на весь экран/i.test(`${e.className} ${e.getAttribute('aria-label')} ${e.getAttribute('title')}`));
+    const f=fullscreen.filter(e=>visible(e)).map(e=>e.getBoundingClientRect()).find(rect=>{
+      const x=rect.left+rect.width/2,y=rect.top+rect.height/2;
+      return rect.width>0&&rect.height>0&&x>=r.left&&x<=r.right&&y>=r.top&&y<=r.bottom;
+    });
     let left,top;
-    if(fullscreen.length){
-      // YouTube can retain hidden fullscreen controls when it replaces the active player.
-      const f=fullscreen.filter(e=>visible(e)).map(e=>e.getBoundingClientRect()).find(rect=>{
-        const x=rect.left+rect.width/2,y=rect.top+rect.height/2;
-        return rect.width>0&&rect.height>0&&x>=r.left&&x<=r.right&&y>=r.top&&y<=r.bottom;
-      });
-      if(!f)return false;
+    if(f){
       left=f.left-44;top=f.top+(f.height-44)/2;
     }else{
-      // Native controls live in a closed shadow tree. Keep the fallback above their timeline.
-      if((!video.paused&&Date.now()-lastInteraction>3200)||r.height<128)return false;
-      left=r.right-136;top=r.bottom-122;
+      // YouTube may keep a stale fullscreen button. Anchor to the video until its controls return.
+      if((!video.paused&&Date.now()-lastInteraction>3200)||r.height<128)return null;
+      left=Math.max(r.left,r.right-136);top=r.bottom-122;
     }
     left=Math.max(0,Math.min(innerWidth-44,left));top=Math.max(0,Math.min(innerHeight-44,top));
     button.style.left=`${Math.round(left)}px`;button.style.top=`${Math.round(top)}px`;
     const container=document.fullscreenElement||document.documentElement;
     if(host.parentElement!==container)container.append(host);
-    return true;
+    return video;
   }
   function render(){
-    if(!stopped)button.hidden=!placeButton();
+    if(stopped)return;
+    positionedVideo=placeButton();
+    button.hidden=!positionedVideo;
   }
   function schedule(){if(!queued&&!stopped){queued=true;frame=requestAnimationFrame(()=>{queued=false;render();});}}
   function interact(){lastInteraction=Date.now();schedule();}
@@ -86,8 +86,10 @@ function installAtmaVideoControls({accent,shineCSS=''}={}) {
   listen(button,'keydown',event=>{if(!event.repeat&&(event.key==='Enter'||event.key===' '))animatePress();});
   button.addEventListener('click',event=>{
     event.preventDefault();event.stopPropagation();
+    const target=window.__atmaMediaPage.pictureInPictureTarget();
+    if(!target||target!==positionedVideo){schedule();return;}
     // Call before yielding so the browser retains the actual user activation.
-    const operation=window.__atmaMediaPage.command({type:'pip'},window.__atmaMediaPage.pictureInPictureTarget());
+    const operation=window.__atmaMediaPage.command({type:'pip'},target);
     Promise.resolve(operation).catch(()=>{}).finally(schedule);
   });
   for(const event of ['pointerdown','touchstart'])listen(document,event,interact,true);
@@ -102,8 +104,11 @@ function installAtmaVideoControls({accent,shineCSS=''}={}) {
   listen(document,'pointermove',()=>{lastInteraction=Date.now();reposition();},true);
   listen(document,'scroll',reposition,true);
   for(const event of ['fullscreenchange','visibilitychange'])listen(document,event,schedule);
+  for(const event of ['webkitpresentationmodechanged','webkitendfullscreen','leavepictureinpicture'])listen(document,event,interact,true);
+  for(const event of ['webkitbeginfullscreen','enterpictureinpicture','loadedmetadata'])listen(document,event,schedule,true);
+  listen(window,'pageshow',interact);
   listen(window,'resize',reposition);
   const timer=setInterval(render,500);
-  window.__atmaVideoControls={version:2,refresh:render,setAccent,dispose(){stopped=true;clearInterval(timer);cancelAnimationFrame(frame);pressAnimation?.cancel();for(const remove of listeners)remove();host.remove();delete window.__atmaVideoControls;}};
+  window.__atmaVideoControls={version:3,refresh:render,setAccent,dispose(){stopped=true;clearInterval(timer);cancelAnimationFrame(frame);pressAnimation?.cancel();for(const remove of listeners)remove();host.remove();delete window.__atmaVideoControls;}};
   render();
 }

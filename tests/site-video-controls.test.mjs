@@ -77,10 +77,30 @@ test('window button sits immediately left of fullscreen and sends only PiP witho
 
 test('hide PiP with site controls and restore it when controls return',()=>{
  const f=fixture({supported:false});assert.ok(f.button());assert.equal(f.button().hidden,true);
- const visible=fixture();visible.anchor.computed={visibility:'hidden'};visible.tick();assert.equal(visible.button().hidden,true);
+ const visible=fixture();visible.video.paused=false;visible.context.Date={now:()=>Number.MAX_SAFE_INTEGER};
+ visible.anchor.computed={visibility:'hidden'};visible.tick();assert.equal(visible.button().hidden,true);
  visible.anchor.computed={};visible.retainHiddenFullscreenButton();visible.tick();assert.equal(visible.button().hidden,false);
  assert.equal(Number.parseFloat(visible.button().style.left)+44,visible.anchor.rect.left);
  visible.anchor.computed={};visible.video.rect={...visible.video.rect,top:-400,bottom:-180};visible.tick();assert.equal(visible.button().hidden,true);
+});
+
+test('PiP repeatedly returns to the video even if only the stale fullscreen button remains',()=>{
+ const f=fixture(),button=f.button();
+ let now=Date.now();
+ f.context.Date={now:()=>now};
+ f.video.paused=false;
+ for(let cycle=0;cycle<20;cycle++){
+  button.dispatchEvent(new Event('click',{cancelable:true}));
+  f.tick();
+  assert.equal(button.hidden,true);
+  now+=6000;
+  f.anchor.computed={visibility:'hidden'};
+  f.video.webkitPresentationMode='inline';
+  f.context.document.dispatchEvent(new Event('webkitpresentationmodechanged'));
+  assert.equal(button.hidden,false);
+  assert.ok(Number.parseFloat(button.style.top)+44<=f.video.rect.bottom-72);
+ }
+ assert.equal(f.calls.length,20);
 });
 
 test('native video controls get a nearby window button and reinstall does not duplicate controls',()=>{

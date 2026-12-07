@@ -26,6 +26,8 @@ final class BrowserMediaTests: XCTestCase {
             "url": "https://media.invalid/private-token"])
         XCTAssertEqual((parsed["title"] as? String)?.count, 200)
         XCTAssertNil(parsed["url"])
+        XCTAssertEqual(try BrowserMediaPolicy.snapshot(parsed.merging(["fullscreen": true]) { _, new in new })["fullscreen"] as? Bool, true)
+        XCTAssertEqual(try BrowserMediaPolicy.snapshot(parsed.merging(["fullscreen": true, "pip": true]) { _, new in new })["fullscreen"] as? Bool, false)
         XCTAssertThrowsError(try BrowserMediaPolicy.snapshot(["version": 1, "available": true, "currentTime": Double.infinity]))
     }
 

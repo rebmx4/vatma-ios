@@ -23,6 +23,10 @@ final class BrowserMediaController: NSObject, WKScriptMessageHandler {
         let tabID: String
         var revision = 0
         var pageVisible: Bool?
+        var traceID = UUID()
+        var traceStart: TimeInterval = 0
+        var lastTraceEvent: TimeInterval = 0
+        var trace: [String] = []
         init(_ view: WKWebView, _ tabID: String) { self.view = view; self.tabID = tabID }
     }
     private var bindings: [ObjectIdentifier: Binding] = [:]
@@ -34,6 +38,11 @@ final class BrowserMediaController: NSObject, WKScriptMessageHandler {
     private let remoteAvailability = BrowserRemoteAvailability()
     var didChange: (() -> Void)?
     var isActive: ((WKWebView) -> Bool)?
+    var didTrace: ((WKWebView, UUID, [String]) -> Void)?
+    private static let pageTraceEvents: Set<String> = [
+        "presentation-fullscreen", "presentation-pip", "presentation-inline",
+        "pip-seek-web", "pip-seek-site", "pip-seeked",
+    ]
     private var observers: [NSObjectProtocol] = []
     var state: [String: Any] {
         var value = snapshot
@@ -48,6 +57,16 @@ final class BrowserMediaController: NSObject, WKScriptMessageHandler {
         do { try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback) }
         catch { snapshot["error"] = error.localizedDescription }
         installRemoteControls(); observeAudioLifecycle()
+    }
+
+    convenience init(browser: BrowserController) {
+        self.init()
+        isActive = { [weak browser] in browser?.currentRenderer === $0 }
+        didChange = { [weak browser] in browser?.publish() }
+        didTrace = { [weak browser] view, id, events in
+            guard let browser, !browser.isPrivateRenderer(view) else { return }
+            browser.uiStartup.recordMediaDiagnostics(id: id, events: events)
+        }
     }
 
     func register(_ view: WKWebView, tabID: String) {
@@ -66,6 +85,7 @@ final class BrowserMediaController: NSObject, WKScriptMessageHandler {
     func invalidate(_ view: WKWebView) {
         bindings[ObjectIdentifier(view)]?.revision += 1
         bindings[ObjectIdentifier(view)]?.pageVisible = nil
+        bindings[ObjectIdentifier(view)]?.trace.removeAll()
         guard owner === view else { return }
         generation += 1; owner = nil; snapshot = ["available": false]
         interruptedGeneration = nil; pendingPlayGeneration = nil
@@ -79,8 +99,26 @@ final class BrowserMediaController: NSObject, WKScriptMessageHandler {
                                          host: message.frameInfo.securityOrigin.host, port: message.frameInfo.securityOrigin.port),
               let body = message.body as? [String: Any], body["version"] as? Int == 1,
               let value = try? BrowserMediaPolicy.snapshot(body) else { return }
-        guard owner === view || (isActive?(view) == true && value["available"] as? Bool == true && value["paused"] as? Bool == false) else { return }
+        let systemPresentation = value["pip"] as? Bool == true || value["fullscreen"] as? Bool == true
+        guard owner === view || (isActive?(view) == true && value["available"] as? Bool == true
+                                  && (value["paused"] as? Bool == false || systemPresentation)) else { return }
+        if let event = body["mediaEvent"] as? String, Self.pageTraceEvents.contains(event) { recordTrace(event, from: view) }
         accept(value, from: view)
+    }
+
+    private func recordTrace(_ event: String, from view: WKWebView) {
+        guard let binding = bindings[ObjectIdentifier(view)] else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if now - binding.lastTraceEvent > 90 || binding.trace.isEmpty {
+            binding.traceID = UUID()
+            binding.traceStart = now
+            binding.trace.removeAll()
+        }
+        binding.lastTraceEvent = now
+        let elapsed = Int((now - binding.traceStart) * 1000)
+        binding.trace.append("Media +\(elapsed) ms: \(event)")
+        if binding.trace.count > 12 { binding.trace.removeFirst() }
+        didTrace?(view, binding.traceID, binding.trace)
     }
 
     func activate(_ view: WKWebView?, reply: @escaping (Any?, String?) -> Void) {
@@ -160,10 +198,12 @@ final class BrowserMediaController: NSObject, WKScriptMessageHandler {
         guard let binding = bindings[ObjectIdentifier(view)], force || binding.pageVisible != visible else { return }
         binding.pageVisible = visible
         let pipIsOpen = snapshot["pip"] as? Bool == true
-        let continuingAudio = (UIApplication.shared.applicationState != .active || !UIApplication.shared.isProtectedDataAvailable)
-            && snapshot["pipHandoff"] as? Bool == true
+        let appLeavingForeground = UIApplication.shared.applicationState != .active || !UIApplication.shared.isProtectedDataAvailable
+        let continuingAudio = appLeavingForeground &&
+            (snapshot["pipHandoff"] as? Bool == true || snapshot["fullscreen"] as? Bool == true)
         if !visible, !(owner === view && (pipIsOpen || continuingAudio)) {
             // Covers cross-origin players that the main-frame adapter cannot inspect.
+            if owner === view, !binding.trace.isEmpty { recordTrace("native-hidden-pause", from: view) }
             view.pauseAllMediaPlayback(completionHandler: nil)
         }
         view.callAsyncJavaScript("window.__atmaMediaPage?.setPageVisible(visible);", arguments: ["visible": visible],
@@ -200,6 +240,9 @@ final class BrowserMediaController: NSObject, WKScriptMessageHandler {
                 if !UIApplication.shared.isProtectedDataAvailable { self.setScreenLocked(true) }
                 guard !BrowserPageScripts.backgroundEnabled, self.snapshot["pip"] as? Bool != true,
                       self.snapshot["pipHandoff"] as? Bool != true else { return }
+                if let owner = self.owner, self.snapshot["fullscreen"] as? Bool == true {
+                    self.recordTrace("native-background-pause", from: owner)
+                }
                 try? self.command(["type": "pause"]) { _, _ in }
             }
         })
@@ -244,6 +287,9 @@ final class BrowserMediaController: NSObject, WKScriptMessageHandler {
             return
         }
         if owner !== view {
+            if let owner, snapshot["pip"] as? Bool == true || snapshot["fullscreen"] as? Bool == true {
+                recordTrace("native-owner-replaced", from: owner)
+            }
             owner?.pauseAllMediaPlayback(completionHandler: nil)
             owner?.closeAllMediaPresentations(completionHandler: nil)
             generation += 1; owner = view
@@ -285,7 +331,13 @@ final class BrowserMediaController: NSObject, WKScriptMessageHandler {
                     guard let self, self.generation == availability.generation else { return }
                     var body: [String: Any] = ["type": type]
                     if let seconds { body["seconds"] = seconds }
-                    if let position { body["seconds"] = position; body["resume"] = true }
+                    if let position {
+                        body["seconds"] = position
+                        body["resume"] = true
+                        if let owner = self.owner, self.snapshot["pip"] as? Bool == true {
+                            self.recordTrace("pip-seek-native", from: owner)
+                        }
+                    }
                     try? self.command(body) { _, _ in }
                 }
                 return .success

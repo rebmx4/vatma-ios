@@ -120,10 +120,57 @@ test('PiP absolute seeking uses the same media, and preserves an existing site h
  f.video.seekable={length:2,start:i=>[0,60][i],end:i=>[30,100][i]};
  handlers.get('seekto')({seekTime:49});await Promise.resolve();
  assert.equal(f.video.currentTime,60);assert.equal(f.video.paused,false);
- const siteHandler=()=>{};
+ const positions=[],siteHandler=details=>positions.push(details.seekTime);
  mediaSession.setActionHandler('seekto',siteHandler);
+ handlers.get('seekto')({seekTime:75});
+ assert.deepEqual(positions,[75]);assert.equal(f.video.currentTime,60);
  f.video.webkitPresentationMode='inline';f.video.dispatchEvent(new Event('webkitpresentationmodechanged'));
- assert.equal(handlers.get('seekto'),siteHandler);
+ handlers.get('seekto')({seekTime:80});
+ assert.deepEqual(positions,[75,80],'Closing PiP must leave the site handler in place');
+});
+
+test('fullscreen and PiP keep the same media before metadata and when the page is hidden',async()=>{
+ const f=setup({hostname:'m.youtube.com'}),events=[];
+ f.context.webkit={messageHandlers:{atmaMedia:{postMessage:message=>events.push(message.mediaEvent)}}};
+ await f.api.command({type:'play'});
+ f.video.webkitPresentationMode='fullscreen';
+ f.video.dispatchEvent(new Event('webkitbeginfullscreen'));
+ const other=Object.assign(new f.context.HTMLMediaElement(),{
+  tagName:'VIDEO',readyState:4,paused:true,duration:100,getBoundingClientRect:()=>({width:1200,height:900})
+ });
+ f.document.querySelectorAll=()=>[other,f.video];
+ f.video.readyState=0;
+ assert.equal(f.api.element(),f.video);
+ f.setHidden(true);
+ f.api.setPageVisible(false);
+ assert.equal(f.video.paused,false);
+ f.video.webkitPresentationMode='picture-in-picture';
+ f.video.dispatchEvent(new Event('webkitpresentationmodechanged'));
+ assert.equal(f.api.element(),f.video);
+ assert.equal(f.api.state().pip,true);
+ f.video.webkitPresentationMode='fullscreen';
+ f.video.dispatchEvent(new Event('webkitpresentationmodechanged'));
+ f.drainTimers();
+ assert.equal(f.api.state().fullscreen,true);
+ assert.equal(f.video.paused,false);
+ assert.equal(f.video.currentTime,20);
+ assert.deepEqual(events.filter(Boolean),['presentation-fullscreen','presentation-pip','presentation-fullscreen']);
+});
+
+test('PiP registers seeking when a range becomes available and records the system command',async()=>{
+ const handlers=new Map(),mediaSession={setActionHandler(type,value){handlers.set(type,value);}};
+ const f=setup({mediaSession}),events=[];
+ f.context.webkit={messageHandlers:{atmaMedia:{postMessage:message=>events.push(message.mediaEvent)}}};
+ f.video.seekable={length:0};
+ await f.api.command({type:'pip'});
+ assert.equal(f.api.state().seekable,false);
+ assert.equal(handlers.has('seekto'),false);
+ f.video.seekable={length:1,start:()=>0,end:()=>100};
+ f.video.dispatchEvent(new Event('progress'));
+ handlers.get('seekto')({seekTime:75});
+ assert.equal(f.video.currentTime,75);
+ f.video.dispatchEvent(new Event('seeked'));
+ assert.deepEqual(events.filter(Boolean),['presentation-pip','pip-seek-web','pip-seeked']);
 });
 test('unrelated page updates avoid rescanning and a burst of new media coalesces',()=>{
  const f=setup();
