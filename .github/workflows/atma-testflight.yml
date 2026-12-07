@@ -1,146 +1,54 @@
 {
-  "name": "ATMA 2 - signed IPA and TestFlight upload",
-  "run-name": "ATMA signed build - ${{ inputs.revision }}",
-  "on": {
-    "workflow_dispatch": {
-      "inputs": {
-        "revision": {
-          "description": "Exact source SHA from successful native check artifact",
-          "required": true,
-          "type": "string"
-        },
-        "verified_run_id": {
-          "description": "Successful ATMA 1 GitHub Actions run ID",
-          "required": true,
-          "type": "string"
-        },
-        "upload_to_testflight": {
-          "description": "Upload binary to App Store Connect (separate owner authorization)",
-          "required": true,
-          "type": "boolean",
-          "default": false
-        }
-      }
-    }
-  },
-  "permissions": {
-    "contents": "read",
-    "actions": "read"
-  },
-  "concurrency": {
-    "group": "atma-signing",
-    "cancel-in-progress": false
-  },
-  "defaults": {
-    "run": {
-      "shell": "bash"
-    }
-  },
-  "jobs": {
-    "ios": {
-      "name": "Verify provenance, sign and optionally upload",
-      "runs-on": "macos-26",
-      "timeout-minutes": 30,
-      "env": {
-        "DEVELOPER_DIR": "/Applications/Xcode_26.4.app/Contents/Developer",
-        "CM_BUILD_DIR": "${{ github.workspace }}",
-        "HOMEBREW_NO_AUTO_UPDATE": "1",
-        "PYTHONDONTWRITEBYTECODE": "1",
-        "SOURCE_REVISION": "${{ inputs.revision }}",
-        "VERIFIED_RUN_ID": "${{ inputs.verified_run_id }}"
-      },
-      "steps": [
-        {
-          "name": "Checkout requested source",
-          "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-          "with": {
-            "ref": "${{ inputs.revision }}",
-            "persist-credentials": false
-          }
-        },
-        {
-          "name": "Use Python 3.12",
-          "uses": "actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1",
-          "with": {
-            "python-version": "3.12"
-          }
-        },
-        {
-          "name": "Fetch successful native run metadata",
-          "env": {
-            "GH_TOKEN": "${{ github.token }}"
-          },
-          "run": "[[ \"$SOURCE_REVISION\" =~ ^[a-f0-9]{40}$ ]]\n[[ \"$VERIFIED_RUN_ID\" =~ ^[1-9][0-9]*$ ]]\ntest \"$SOURCE_REVISION\" = \"$(git rev-parse HEAD)\"\nmkdir -p out\ncurl --fail --silent --show-error -H \"Authorization: Bearer $GH_TOKEN\" -H \"Accept: application/vnd.github+json\" \"https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs/$VERIFIED_RUN_ID\" -o out/native-run.json"
-        },
-        {
-          "name": "Download native verification evidence",
-          "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
-          "with": {
-            "name": "atma-native-${{ inputs.verified_run_id }}",
-            "run-id": "${{ inputs.verified_run_id }}",
-            "github-token": "${{ github.token }}",
-            "path": "out/verified-native"
-          }
-        },
-        {
-          "name": "Require successful native run and exact source SHA",
-          "run": "verified=\"$(python3 -B release/github_ci.py gate --run out/native-run.json --verified out/verified-native/verified-commit.txt --repository \"$GITHUB_REPOSITORY\" --run-id \"$VERIFIED_RUN_ID\" --revision \"$(git rev-parse HEAD)\")\"\nprintf \"ATMA_VERIFIED_COMMIT=%s\\n\" \"$verified\" >> \"$GITHUB_ENV\""
-        },
-        {
-          "name": "Require Apple signing secrets",
-          "env": {
-            "APP_STORE_CONNECT_ISSUER_ID": "${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}",
-            "APP_STORE_CONNECT_KEY_IDENTIFIER": "${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}",
-            "APP_STORE_CONNECT_PRIVATE_KEY": "${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}",
-            "CERT_KEY_B64": "${{ secrets.CERT_KEY_B64 }}"
-          },
-          "run": "python3 - <<'PY'\nimport os\nnames = (\"APP_STORE_CONNECT_ISSUER_ID\", \"APP_STORE_CONNECT_KEY_IDENTIFIER\", \"APP_STORE_CONNECT_PRIVATE_KEY\", \"CERT_KEY_B64\")\nmissing = [name for name in names if not os.environ.get(name)]\nif missing:\n    raise SystemExit(\"Missing GitHub secrets: \" + \", \".join(missing))\nPY"
-        },
-        {
-          "name": "Apply existing revision gate",
-          "run": "bash release/ci.sh gate"
-        },
-        {
-          "name": "Validate sources and generate Xcode project",
-          "run": "bash release/ci.sh prepare"
-        },
-        {
-          "name": "Install pinned Apple signing tools in workspace",
-          "run": "python3 -m venv .cache/release-tools\n.cache/release-tools/bin/python -m pip install --disable-pip-version-check codemagic-cli-tools==0.70.0\nprintf \"%s\\n\" \"$GITHUB_WORKSPACE/.cache/release-tools/bin\" >> \"$GITHUB_PATH\""
-        },
-        {
-          "name": "Sign, archive, export and validate IPA",
-          "env": {
-            "APP_STORE_CONNECT_ISSUER_ID": "${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}",
-            "APP_STORE_CONNECT_KEY_IDENTIFIER": "${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}",
-            "APP_STORE_CONNECT_PRIVATE_KEY": "${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}",
-            "CERT_KEY_B64": "${{ secrets.CERT_KEY_B64 }}"
-          },
-          "run": "bash release/ci.sh archive"
-        },
-        {
-          "name": "Upload validated binary to App Store Connect",
-          "if": "${{ inputs.upload_to_testflight }}",
-          "env": {
-            "APP_STORE_CONNECT_ISSUER_ID": "${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}",
-            "APP_STORE_CONNECT_KEY_IDENTIFIER": "${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}",
-            "APP_STORE_CONNECT_PRIVATE_KEY": "${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}"
-          },
-          "run": "app-store-connect publish --path \"out/ipa/ATMA.ipa\" --enable-package-validation"
-        },
-        {
-          "name": "Save signed IPA and validation logs",
-          "if": "${{ always() }}",
-          "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
-          "with": {
-            "name": "atma-signed-${{ github.run_id }}",
-            "path": "out/ipa/*.ipa\nout/*.json\nout/*.log\nout/build-number.txt",
-            "retention-days": 1,
-            "if-no-files-found": "warn",
-            "overwrite": true
-          }
-        }
-      ]
-    }
-  }
+    "name":  "ATMA App Store production release",
+    "run-name":  "Submit ATMA 1.0.4 (29) for App Store release",
+    "on":  {
+               "workflow_dispatch":  {
+                                         "inputs":  {
+
+                                                    }
+                                     }
+           },
+    "permissions":  {
+                        "contents":  "read"
+                    },
+    "jobs":  {
+                 "store":  {
+                               "runs-on":  "ubuntu-latest",
+                               "timeout-minutes":  13,
+                               "steps":  [
+                                             {
+                                                 "name":  "Verify build 29 and submit ATMA 1.0.4 to App Review",
+                                                 "env":  {
+                                                             "APP_STORE_CONNECT_KEY_IDENTIFIER":  "${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}",
+                                                             "APP_STORE_CONNECT_ISSUER_ID":  "${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}",
+                                                             "APP_STORE_CONNECT_PRIVATE_KEY":  "${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}"
+                                                         },
+                                                 "run":  "node - \u003c\u003c\u0027NODE\u0027\nconst {createPrivateKey,sign}=require(\u0027node:crypto\u0027);\nconst e=process.env;\nconst enc=x=\u003eBuffer.from(JSON.stringify(x)).toString(\u0027base64url\u0027);\nconst h=enc({alg:\u0027ES256\u0027,kid:e.APP_STORE_CONNECT_KEY_IDENTIFIER,typ:\u0027JWT\u0027})+\u0027.\u0027+enc({iss:e.APP_STORE_CONNECT_ISSUER_ID,iat:Math.floor(Date.now()/1000)-5,exp:Math.floor(Date.now()/1000)+600,aud:\u0027appstoreconnect-v1\u0027});\nconst key=createPrivateKey(e.APP_STORE_CONNECT_PRIVATE_KEY.replace(/\\\\n/g,\u0027\\n\u0027));\nconst jwt=h+\u0027.\u0027+sign(\u0027sha256\u0027,Buffer.from(h),{key,dsaEncoding:\u0027ieee-p1363\u0027}).toString(\u0027base64url\u0027);\nconst app=\u00276826668990\u0027;\nasync function req(path,method=\u0027GET\u0027,data){\n const r=await fetch(\u0027https://api.appstoreconnect.apple.com/v1\u0027+path,{method,headers:{Authorization:\u0027Bearer \u0027+jwt,\u0027Content-Type\u0027:\u0027application/json\u0027},body:data?JSON.stringify({data}):undefined});\n if(r.status===204)return null;\n const j=await r.json();\n if(!r.ok)throw Error(method+\u0027 \u0027+path.split(\u0027?\u0027)[0]+\u0027 \u0027+r.status+\u0027 \u0027+(j.errors||[]).map(x=\u003e[x.code,x.detail]).join(\u0027,\u0027));\n return j.data;\n}\n\n\n\n\n\n\n\nconst versionString=\u00271.0.4\u0027;\nconst approvedBuild=\u0027494defa7-f00c-4a76-8356-68c81861a3d8\u0027;\nconst previousVersion=\u0027902a7709-6197-47d8-b075-d2bc23ae2527\u0027;\nconst notes={\"ru\":\"\\u041c\\u0435\\u043d\\u044e \\u044f\\u0440\\u043b\\u044b\\u043a\\u0430 \\u043e\\u0442\\u043a\\u0440\\u044b\\u0432\\u0430\\u0435\\u0442\\u0441\\u044f \\u043f\\u043e\\u0441\\u043b\\u0435 \\u043a\\u043e\\u0440\\u043e\\u0442\\u043a\\u043e\\u0433\\u043e \\u0443\\u0434\\u0435\\u0440\\u0436\\u0430\\u043d\\u0438\\u044f \\u0438 \\u043e\\u0442\\u043f\\u0443\\u0441\\u043a\\u0430\\u043d\\u0438\\u044f. \\u0420\\u0435\\u0436\\u0438\\u043c \\u0440\\u0435\\u0434\\u0430\\u043a\\u0442\\u0438\\u0440\\u043e\\u0432\\u0430\\u043d\\u0438\\u044f \\u0432\\u043a\\u043b\\u044e\\u0447\\u0430\\u0435\\u0442\\u0441\\u044f \\u0431\\u044b\\u0441\\u0442\\u0440\\u0435\\u0435. \\u0423\\u043b\\u0443\\u0447\\u0448\\u0438\\u043b\\u0438 \\u0440\\u0430\\u0431\\u043e\\u0442\\u0443 \\u00ab\\u041a\\u0430\\u0440\\u0442\\u0438\\u043d\\u043a\\u0438 \\u0432 \\u043a\\u0430\\u0440\\u0442\\u0438\\u043d\\u043a\\u0435\\u00bb \\u0438 \\u0434\\u043e\\u0431\\u0430\\u0432\\u0438\\u043b\\u0438 \\u0438\\u043d\\u0434\\u0438\\u043a\\u0430\\u0442\\u043e\\u0440 \\u0437\\u0430\\u0433\\u0440\\u0443\\u0437\\u043a\\u0438 \\u0441\\u0442\\u0440\\u0430\\u043d\\u0438\\u0446\\u044b \\u0441 \\u043a\\u043d\\u043e\\u043f\\u043a\\u043e\\u0439 \\u043e\\u0441\\u0442\\u0430\\u043d\\u043e\\u0432\\u043a\\u0438.\",\"en-US\":\"The shortcut menu opens when you release after a short press, and editing mode starts sooner. This update also improves Picture in Picture and adds a page loading indicator and stop button.\",\"de-DE\":\"Das Schnellmen\\u00fc \\u00f6ffnet sich beim Loslassen nach kurzem Gedr\\u00fcckthalten. Der Bearbeitungsmodus startet schneller. Au\\u00dferdem wurden Bild-in-Bild verbessert und eine Ladeanzeige mit Stopp-Taste hinzugef\\u00fcgt.\",\"es-ES\":\"El men\\u00fa de accesos directos se abre al soltar tras una pulsaci\\u00f3n breve y el modo de edici\\u00f3n se activa antes. Tambi\\u00e9n mejoramos la funci\\u00f3n Imagen dentro de imagen y a\\u00f1adimos un indicador de carga con un bot\\u00f3n para detenerla.\",\"fr-FR\":\"Le menu des raccourcis s\\u2019ouvre au rel\\u00e2chement apr\\u00e8s un bref appui prolong\\u00e9, et le mode d\\u2019\\u00e9dition d\\u00e9marre plus vite. Nous avons am\\u00e9lior\\u00e9 l\\u2019image dans l\\u2019image et ajout\\u00e9 un indicateur de chargement avec un bouton d\\u2019arr\\u00eat.\",\"it\":\"Il menu dei collegamenti si apre al rilascio dopo una breve pressione prolungata e la modalit\\u00e0 di modifica si attiva prima. Abbiamo migliorato Picture in Picture e aggiunto un indicatore di caricamento con un pulsante per interromperlo.\",\"ja\":\"\\u30b7\\u30e7\\u30fc\\u30c8\\u30ab\\u30c3\\u30c8\\u3092\\u77ed\\u304f\\u9577\\u62bc\\u3057\\u3057\\u3066\\u6307\\u3092\\u96e2\\u3059\\u3068\\u30e1\\u30cb\\u30e5\\u30fc\\u304c\\u958b\\u304d\\u3001\\u7de8\\u96c6\\u30e2\\u30fc\\u30c9\\u306b\\u3082\\u3059\\u3070\\u3084\\u304f\\u5207\\u308a\\u66ff\\u3048\\u3089\\u308c\\u307e\\u3059\\u3002\\u30d4\\u30af\\u30c1\\u30e3\\u30fb\\u30a4\\u30f3\\u30fb\\u30d4\\u30af\\u30c1\\u30e3\\u3092\\u6539\\u5584\\u3057\\u3001\\u30da\\u30fc\\u30b8\\u306e\\u8aad\\u307f\\u8fbc\\u307f\\u72b6\\u6cc1\\u3068\\u505c\\u6b62\\u30dc\\u30bf\\u30f3\\u3092\\u8ffd\\u52a0\\u3057\\u307e\\u3057\\u305f\\u3002\",\"ko\":\"\\ubc14\\ub85c\\uac00\\uae30\\ub97c \\uc7a0\\uae50 \\uae38\\uac8c \\ub204\\ub978 \\ub4a4 \\uc190\\uc744 \\ub5bc\\uba74 \\uba54\\ub274\\uac00 \\uc5f4\\ub9ac\\uace0, \\ud3b8\\uc9d1 \\ubaa8\\ub4dc\\ub3c4 \\ub354 \\ube60\\ub974\\uac8c \\uc2dc\\uc791\\ub429\\ub2c8\\ub2e4. \\ud654\\uba74 \\uc18d \\ud654\\uba74\\uc744 \\uac1c\\uc120\\ud558\\uace0 \\ud398\\uc774\\uc9c0 \\ub85c\\ub529 \\ud45c\\uc2dc\\uc640 \\uc911\\uc9c0 \\ubc84\\ud2bc\\uc744 \\ucd94\\uac00\\ud588\\uc2b5\\ub2c8\\ub2e4.\",\"pt-BR\":\"O menu de atalhos abre ao soltar ap\\u00f3s um breve toque prolongado, e a edi\\u00e7\\u00e3o come\\u00e7a mais r\\u00e1pido. Melhoramos o recurso Picture in Picture e adicionamos um indicador de carregamento com bot\\u00e3o de parada.\",\"pt-PT\":\"O menu de atalhos abre ao largar ap\\u00f3s um breve toque prolongado, e o modo de edi\\u00e7\\u00e3o inicia-se mais depressa. Melhor\\u00e1mos o modo Picture in Picture e adicion\\u00e1mos um indicador de carregamento com um bot\\u00e3o para parar.\",\"zh-Hans\":\"\\u77ed\\u6682\\u6309\\u4f4f\\u5feb\\u6377\\u65b9\\u5f0f\\u540e\\u677e\\u5f00\\u5373\\u53ef\\u6253\\u5f00\\u83dc\\u5355\\uff0c\\u8fdb\\u5165\\u7f16\\u8f91\\u6a21\\u5f0f\\u4e5f\\u66f4\\u5feb\\u3002\\u6b64\\u7248\\u672c\\u6539\\u8fdb\\u4e86\\u753b\\u4e2d\\u753b\\uff0c\\u5e76\\u65b0\\u589e\\u9875\\u9762\\u52a0\\u8f7d\\u8fdb\\u5ea6\\u6307\\u793a\\u548c\\u505c\\u6b62\\u6309\\u94ae\\u3002\"};\nconst editable=[\u0027PREPARE_FOR_SUBMISSION\u0027,\u0027DEVELOPER_REJECTED\u0027,\u0027REJECTED\u0027,\u0027METADATA_REJECTED\u0027,\u0027INVALID_BINARY\u0027,\u0027READY_FOR_REVIEW\u0027];\nconst pending=[\u0027WAITING_FOR_REVIEW\u0027,\u0027IN_REVIEW\u0027,\u0027COMPLETING\u0027,\u0027PENDING_APPLE_RELEASE\u0027,\u0027PROCESSING_FOR_APP_STORE\u0027];\nconst live=[\u0027READY_FOR_SALE\u0027,\u0027READY_FOR_DISTRIBUTION\u0027];\nconst bag=(type,id)=\u003e({type,id});\nconst rel=(type,id)=\u003e({data:bag(type,id)});\nconst state=row=\u003erow.attributes.appVersionState||row.attributes.appStoreState;\nconst sleep=ms=\u003enew Promise(resolve=\u003esetTimeout(resolve,ms));\nconst optional=async path=\u003ereq(path).catch(error=\u003e{if(error.message.includes(\u0027 404 \u0027))return null;throw error;});\nconst localePath=id=\u003e\u0027/appStoreVersions/\u0027+id+\u0027/appStoreVersionLocalizations?limit=50\u0027;\n\nasync function confirmSubmission(project,id){\n for(let attempt=0;attempt\u003c15;attempt++){\n   const [v,s,b]=await Promise.all([req(project),req(\u0027/reviewSubmissions/\u0027+id),req(project+\u0027/build\u0027)]);\n   if(b?.id!==approvedBuild)throw Error(\u0027Submitted App Store version is not using approved build 29\u0027);\n   if([\u0027WAITING_FOR_REVIEW\u0027,\u0027IN_REVIEW\u0027,\u0027COMPLETING\u0027,\u0027COMPLETE\u0027].includes(s.attributes.state)){\n     console.log(\u0027ATMA_SUBMITTED \u0027+JSON.stringify({versionID:v.id,reviewID:s.id,reviewState:s.attributes.state,version:versionString,build:b.attributes.version,state:state(v),release:v.attributes.releaseType,submitted:s.attributes.submittedDate}));\n     return;\n   }\n   if([\u0027CANCELED\u0027,\u0027UNRESOLVED_ISSUES\u0027].includes(s.attributes.state))throw Error(\u0027App Review submission state: \u0027+s.attributes.state);\n   await sleep(2500);\n }\n throw Error(\u0027Apple has not yet confirmed acceptance of the submission\u0027);\n}\n\nasync function verifyArtwork(locale,id){\n const sets=await req(\u0027/appStoreVersionLocalizations/\u0027+id+\u0027/appScreenshotSets?limit=30\u0027);\n for(const format of [\u0027APP_IPHONE_67\u0027,\u0027APP_IPAD_PRO_3GEN_129\u0027]){\n   const set=sets.find(row=\u003erow.attributes.screenshotDisplayType===format);\n   if(!set)throw Error(\u0027App Store screenshots did not carry over: \u0027+locale+\u0027 \u0027+format);\n   const files=await req(\u0027/appScreenshotSets/\u0027+set.id+\u0027/appScreenshots?limit=30\u0027);\n   if(files.length!==5||files.some(row=\u003erow.attributes.assetDeliveryState?.state!==\u0027COMPLETE\u0027))\n     throw Error(\u0027App Store screenshots incomplete: \u0027+locale+\u0027 \u0027+format);\n }\n}\n\nasync function preserveReviewDetails(id,project){\n const attrs=[\u0027contactFirstName\u0027,\u0027contactLastName\u0027,\u0027contactPhone\u0027,\u0027contactEmail\u0027,\u0027demoAccountRequired\u0027,\u0027demoAccountName\u0027,\u0027demoAccountPassword\u0027,\u0027notes\u0027];\n const required=attrs.slice(0,5);\n const priorPath=\u0027/appStoreVersions/\u0027+previousVersion+\u0027/appStoreReviewDetail\u0027;\n try {\n   const current=await optional(project+\u0027/appStoreReviewDetail\u0027);\n   if(current\u0026\u0026required.every(key=\u003ecurrent.attributes[key]!=null\u0026\u0026current.attributes[key]!==\u0027\u0027))return;\n   const prior=await req(priorPath);\n   const fields=Object.fromEntries(attrs.filter(key=\u003eprior.attributes[key]!=null).map(key=\u003e[key,prior.attributes[key]]));\n   if(required.some(key=\u003efields[key]==null||fields[key]===\u0027\u0027))throw Error(\u0027Previous review contact is incomplete\u0027);\n   if(current) {\n     const fill=Object.fromEntries(Object.entries(fields).filter(([key])=\u003ecurrent.attributes[key]==null||current.attributes[key]===\u0027\u0027));\n     await req(\u0027/appStoreReviewDetails/\u0027+current.id,\u0027PATCH\u0027,{...bag(\u0027appStoreReviewDetails\u0027,current.id),attributes:fill});\n   } else {\n     await req(\u0027/appStoreReviewDetails\u0027,\u0027POST\u0027,{type:\u0027appStoreReviewDetails\u0027,attributes:fields,relationships:{appStoreVersion:rel(\u0027appStoreVersions\u0027,id)}});\n   }\n   console.log(\u0027ATMA_REVIEW_CONTACT verified from the existing App Store review settings\u0027);\n } catch(error) {\n   const code=error.message.match(/ (4\\d\\d|5\\d\\d) /)?.[1];\n   throw Error(\u0027Existing App Review contact could not be copied\u0027+(code?\u0027 (Apple HTTP \u0027+code+\u0027)\u0027:\u0027\u0027));\n }\n}\n\nasync function run(){\n const [a,binary,pre,versions]=await Promise.all([\n   req(\u0027/apps/\u0027+app),\n   req(\u0027/builds/\u0027+approvedBuild),\n   req(\u0027/builds/\u0027+approvedBuild+\u0027/preReleaseVersion\u0027),\n   req(\u0027/apps/\u0027+app+\u0027/appStoreVersions?filter[platform]=IOS\u0026limit=50\u0027)\n ]);\n if(a.attributes.bundleId!==\u0027ru.atma.browser\u0027||binary.attributes.version!==\u002729\u0027||\n    binary.attributes.processingState!==\u0027VALID\u0027||binary.attributes.expired||binary.attributes.buildAudienceType!==\u0027APP_STORE_ELIGIBLE\u0027||\n    pre.attributes.platform!==\u0027IOS\u0027||pre.attributes.version!==versionString)throw Error(\u0027Unexpected app identity or approved build 29 is unavailable\u0027);\n const source=versions.find(v=\u003ev.id===previousVersion\u0026\u0026v.attributes.versionString===\u00271.0.3\u0027);\n if(!source||!live.includes(state(source)))throw Error(\u0027The eligible production version was not found\u0027);\n const actual=versions.filter(v=\u003ev.attributes.versionString===versionString);\n if(actual.length\u003e1)throw Error(\u0027App Store returned multiple matching versions\u0027);\n let v=actual[0];\n if(!v){\n   const attributes={platform:\u0027IOS\u0027,versionString,releaseType:\u0027AFTER_APPROVAL\u0027};\n   if(source.attributes.copyright)attributes.copyright=source.attributes.copyright;\n   v=await req(\u0027/appStoreVersions\u0027,\u0027POST\u0027,{type:\u0027appStoreVersions\u0027,attributes,relationships:{app:rel(\u0027apps\u0027,app)}});\n   console.log(\u0027ATMA_CREATED \u0027+JSON.stringify({id:v.id,version:versionString,state:state(v)}));\n }\n const project=\u0027/appStoreVersions/\u0027+v.id;\n const selected=await optional(project+\u0027/build\u0027);\n const storeState=state(v);\n if(selected\u0026\u0026selected.id!==approvedBuild)throw Error(\u0027The App Store version contains another build\u0027);\n if((pending.includes(storeState)||live.includes(storeState))\u0026\u0026selected?.id===approvedBuild){\n   console.log(\u0027ATMA_ALREADY \u0027+JSON.stringify({versionID:v.id,version:versionString,build:29,state:storeState,release:v.attributes.releaseType}));\n   return;\n }\n if(storeState===\u0027PENDING_DEVELOPER_RELEASE\u0027\u0026\u0026selected?.id===approvedBuild){\n   await req(\u0027/appStoreVersionReleaseRequests\u0027,\u0027POST\u0027,{type:\u0027appStoreVersionReleaseRequests\u0027,relationships:{appStoreVersion:rel(\u0027appStoreVersions\u0027,v.id)}});\n   const current=await req(project);\n   console.log(\u0027ATMA_RELEASED \u0027+JSON.stringify({versionID:v.id,version:versionString,build:29,state:state(current)}));\n   return;\n }\n if(!editable.includes(storeState))throw Error(\u0027Unexpected App Store version state: \u0027+storeState);\n if(v.attributes.releaseType!==\u0027AFTER_APPROVAL\u0027){\n   v=await req(project,\u0027PATCH\u0027,{...bag(\u0027appStoreVersions\u0027,v.id),attributes:{releaseType:\u0027AFTER_APPROVAL\u0027}});\n   if(v.attributes.releaseType!==\u0027AFTER_APPROVAL\u0027)throw Error(\u0027Automatic release after approval was not confirmed\u0027);\n }\n if(!selected){\n   await req(project+\u0027/relationships/build\u0027,\u0027PATCH\u0027,bag(\u0027builds\u0027,approvedBuild));\n   if((await req(project+\u0027/build\u0027))?.id!==approvedBuild)throw Error(\u0027Build 29 selection was not saved\u0027);\n }\n\n const [existingLocales,previousLocales]=await Promise.all([req(localePath(v.id)),req(localePath(previousVersion))]);\n const expected=Object.keys(notes).sort();\n if(expected.join(\u0027,\u0027)!==previousLocales.map(row=\u003erow.attributes.locale).sort().join(\u0027,\u0027))throw Error(\u0027The current storefront localization list changed\u0027);\n if(expected.join(\u0027,\u0027)!==existingLocales.map(row=\u003erow.attributes.locale).sort().join(\u0027,\u0027))\n   throw Error(\u0027The App Store did not carry over all storefront localizations\u0027);\n for(const locale of existingLocales){\n   const info=locale.attributes;\n   if(!info.description?.trim()||!info.keywords?.trim()||!info.supportUrl?.trim())\n     throw Error(\u0027App Store metadata incomplete: \u0027+info.locale);\n   if(info.whatsNew!==notes[info.locale]){\n     await req(\u0027/appStoreVersionLocalizations/\u0027+locale.id,\u0027PATCH\u0027,{\n       ...bag(\u0027appStoreVersionLocalizations\u0027,locale.id),attributes:{whatsNew:notes[info.locale]}\n     });\n   }\n }\n await Promise.all(existingLocales.map(row=\u003everifyArtwork(row.attributes.locale,row.id)));\n const after=await req(localePath(v.id));\n if(after.length!==expected.length||after.some(row=\u003erow.attributes.whatsNew!==notes[row.attributes.locale]))throw Error(\u0027Could not verify all update descriptions\u0027);\n await preserveReviewDetails(v.id,project);\n console.log(\u0027ATMA_LOCALIZED \u0027+JSON.stringify({count:expected.length,locales:expected,screenshots:expected.length*10,release:v.attributes.releaseType,build:29,versionID:v.id}));\n\n const submissions=await req(\u0027/apps/\u0027+app+\u0027/reviewSubmissions?filter[platform]=IOS\u0026include=appStoreVersionForReview\u0026limit=50\u0027);\n const possible=submissions.filter(row=\u003e[\u0027READY_FOR_REVIEW\u0027,\u0027WAITING_FOR_REVIEW\u0027,\u0027IN_REVIEW\u0027,\u0027COMPLETING\u0027,\u0027UNRESOLVED_ISSUES\u0027].includes(row.attributes.state));\n let review;\n for(const row of possible){\n   const items=await req(\u0027/reviewSubmissions/\u0027+row.id+\u0027/items?include=appStoreVersion\u0026limit=50\u0027);\n   if(!items.some(item=\u003eitem.relationships?.appStoreVersion?.data?.id===v.id))continue;\n   if(items.length!==1)throw Error(\u0027The review draft contains other items\u0027);\n   if([\u0027WAITING_FOR_REVIEW\u0027,\u0027IN_REVIEW\u0027,\u0027COMPLETING\u0027].includes(row.attributes.state))return confirmSubmission(project,row.id);\n   if(row.attributes.state!==\u0027READY_FOR_REVIEW\u0027)throw Error(\u0027App Review reports issues with the current version\u0027);\n   review=row;\n   break;\n }\n if(!review){\n   review=await req(\u0027/reviewSubmissions\u0027,\u0027POST\u0027,{type:\u0027reviewSubmissions\u0027,attributes:{platform:\u0027IOS\u0027},relationships:{app:rel(\u0027apps\u0027,app)}});\n   await req(\u0027/reviewSubmissionItems\u0027,\u0027POST\u0027,{type:\u0027reviewSubmissionItems\u0027,relationships:{\n     reviewSubmission:rel(\u0027reviewSubmissions\u0027,review.id),appStoreVersion:rel(\u0027appStoreVersions\u0027,v.id)\n   }});\n }\n const items=await req(\u0027/reviewSubmissions/\u0027+review.id+\u0027/items?include=appStoreVersion\u0026limit=50\u0027);\n if(items.length!==1||items[0].relationships?.appStoreVersion?.data?.id!==v.id){\n   console.log(\u0027ATMA_DRAFT \u0027+JSON.stringify({id:review.id,items:items.map(item=\u003e({id:item.id,version:item.relationships?.appStoreVersion?.data?.id,state:item.attributes.state}))}));\n   throw Error(\u0027Could not verify the App Review draft\u0027);\n }\n await req(\u0027/reviewSubmissions/\u0027+review.id,\u0027PATCH\u0027,{...bag(\u0027reviewSubmissions\u0027,review.id),attributes:{submitted:true}});\n await confirmSubmission(project,review.id);\n}\nrun().catch(error=\u003e{console.error(\u0027ATMA_STORE_ERROR\u0027,error.message);process.exitCode=1});\n\nNODE\n"
+                                             }
+                                         ],
+                               "permissions":  {
+                                                   "contents":  "read"
+                                               }
+                           },
+                 "testflight":  {
+                                    "runs-on":  "ubuntu-latest",
+                                    "timeout-minutes":  45,
+                                    "steps":  [
+                                                  {
+                                                      "name":  "Verify build 29 in every ATMA TestFlight group",
+                                                      "env":  {
+                                                                  "APP_STORE_CONNECT_ISSUER_ID":  "${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}",
+                                                                  "APP_STORE_CONNECT_KEY_IDENTIFIER":  "${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}",
+                                                                  "APP_STORE_CONNECT_PRIVATE_KEY":  "${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}",
+                                                                  "ATMA_BUILD_NUMBER":  "29"
+                                                              },
+                                                      "run":  "node - \u003c\u003c\u0027JS\u0027\nconst {createPrivateKey,sign}=require(\u0027node:crypto\u0027);\nconst env=process.env;\nconst key=createPrivateKey(env.APP_STORE_CONNECT_PRIVATE_KEY.replace(/\\\\n/g,\u0027\\n\u0027));\nconst app=\u00276826668990\u0027;\nconst buildNumber=env.ATMA_BUILD_NUMBER;\nif(!/^[1-9][0-9]*$/.test(buildNumber))throw Error(\u0027Invalid expected build number\u0027);\nconst encode=value=\u003eBuffer.from(JSON.stringify(value)).toString(\u0027base64url\u0027);\nfunction token(){\n const now=Math.floor(Date.now()/1000);\n const payload=encode({alg:\u0027ES256\u0027,kid:env.APP_STORE_CONNECT_KEY_IDENTIFIER,typ:\u0027JWT\u0027})+\u0027.\u0027+encode({iss:env.APP_STORE_CONNECT_ISSUER_ID,iat:now,exp:now+600,aud:\u0027appstoreconnect-v1\u0027});\n return payload+\u0027.\u0027+sign(\u0027sha256\u0027,Buffer.from(payload),{key,dsaEncoding:\u0027ieee-p1363\u0027}).toString(\u0027base64url\u0027);\n}\n\nconst desiredGroups = new Map([\n [\u0027c1231ead-b3b9-41f5-9729-1eb911c94c97\u0027, {name:\u0027Test\u0027, internal:true}],\n [\u0027d33d96df-5e15-4778-b996-af769afe76b2\u0027, {name:\u0027Test1\u0027, internal:false}],\n]);\nconst sleep = ms =\u003e new Promise(resolve =\u003e setTimeout(resolve, ms));\nasync function request(path, method=\u0027GET\u0027, body) {\n const res = await fetch(\u0027https://api.appstoreconnect.apple.com/v1\u0027+path,{\n  method, headers:{Authorization:\u0027Bearer \u0027+token(), Accept:\u0027application/json\u0027, ...(body?{\u0027Content-Type\u0027:\u0027application/json\u0027}:{})},\n  body:body?JSON.stringify(body):undefined, signal:AbortSignal.timeout(25000), redirect:\u0027error\u0027\n });\n if(res.status===204) return null;\n const json=await res.json();\n if(!res.ok) throw Error(\u0027Apple HTTP \u0027+res.status+\u0027 \u0027+JSON.stringify((json.errors||[]).map(({code,title,detail})=\u003e({code,title,detail}))));\n return json;\n}\nasync function main() {\n const query=new URLSearchParams({\n  \u0027filter[app]\u0027:app,\u0027filter[version]\u0027:buildNumber,include:\u0027preReleaseVersion\u0027,limit:\u002750\u0027\n });\n let row;\n for(let attempt=0;attempt\u003c120;attempt++){\n  const response=await request(\u0027/builds?\u0027+query);\n  row=response.data.find(item=\u003e{\n   const version=response.included?.find(v=\u003ev.type===\u0027preReleaseVersions\u0027\u0026\u0026v.id===item.relationships.preReleaseVersion?.data?.id);\n   return item.attributes.version===buildNumber\u0026\u0026version?.attributes.version===\u00271.0.4\u0027\u0026\u0026version.attributes.platform===\u0027IOS\u0027;\n  });\n  const state=row?.attributes.processingState;\n  if(row?.attributes.expired||state===\u0027INVALID\u0027||state===\u0027FAILED\u0027)throw Error(\u0027Apple processing failed: \u0027+state);\n  if(state===\u0027VALID\u0027)break;\n  console.log(\u0027ATMA_PROCESSING \u0027+(state||\u0027NOT_LISTED\u0027));\n  if(attempt\u003c119)await sleep(20000);\n }\n if(row?.attributes.processingState!==\u0027VALID\u0027)throw Error(\u0027Apple has not finished processing this build.\u0027);\n const build=row.id;\n if(build!==\u0027494defa7-f00c-4a76-8356-68c81861a3d8\u0027)throw Error(\u0027Unexpected Apple build ID\u0027);\n console.log(\u0027ATMA_BUILD_ID \u0027+build);\n const groups=(await request(\u0027/apps/\u0027+app+\u0027/betaGroups?limit=200\u0027)).data;\n for(const group of groups){\n   if(!desiredGroups.has(group.id))desiredGroups.set(group.id,{name:group.attributes.name,internal:group.attributes.isInternalGroup});\n }\n for(const [id,expected] of desiredGroups){\n  const actual=groups.find(group=\u003egroup.id===id)?.attributes;\n  if(actual?.name!==expected.name||actual.isInternalGroup!==expected.internal)throw Error(\u0027Missing expected TestFlight group: \u0027+expected.name);\n }\n const hasBuild=async id=\u003e{\n  let path=\u0027/betaGroups/\u0027+id+\u0027/relationships/builds?limit=200\u0027;\n  while(path){\n   const page=await request(path);\n   if(page.data.some(item=\u003eitem.id===build))return true;\n   const next=page.links?.next;\n   path=next ? new URL(next).pathname.replace(/^\\/v1/,\u0027\u0027)+new URL(next).search : null;\n  }\n  return false;\n };\n for(const [id,group] of desiredGroups){\n  const flags=groups.find(item=\u003eitem.id===id).attributes;\n  if(group.internal\u0026\u0026flags.hasAccessToAllBuilds===true){\n   console.log(\u0027ATMA_GROUP \u0027+JSON.stringify({name:group.name,internal:true,automatic:true}));\n   continue;\n  }\n  let added=false;\n  for(let attempt=0;attempt\u003c12;attempt++){\n   if(await hasBuild(id))break;\n   try{\n    await request(\u0027/builds/\u0027+build+\u0027/relationships/betaGroups\u0027,\u0027POST\u0027,{data:[{type:\u0027betaGroups\u0027,id}]});\n    added=true;\n   }catch(error){\n    if(!error.message.startsWith(\u0027Apple HTTP 404\u0027) || attempt===11)throw error;\n    console.log(\u0027ATMA_GROUP_RETRY \u0027+group.name);\n   }\n   await sleep(5000);\n  }\n  if(!await hasBuild(id))throw Error(\u0027Group assignment was not confirmed: \u0027+group.name);\n  console.log(\u0027ATMA_GROUP \u0027+JSON.stringify({name:group.name,internal:group.internal,added}));\n }\n const state=async()=\u003e(await request(\u0027/builds/\u0027+build+\u0027/buildBetaDetail\u0027)).data.attributes;\n let detail=await state();\n if(detail.externalBuildState===\u0027READY_FOR_BETA_SUBMISSION\u0027){\n  await request(\u0027/betaAppReviewSubmissions\u0027,\u0027POST\u0027,{\n   data:{type:\u0027betaAppReviewSubmissions\u0027,relationships:{build:{data:{type:\u0027builds\u0027,id:build}}}}\n  });\n  console.log(\u0027ATMA_BETA_REVIEW_SUBMITTED\u0027);\n }\n for(let pass=0;pass\u003c7;pass++){\n  detail=await state();\n  console.log(\u0027ATMA_BETA_STATE \u0027+JSON.stringify({internal:detail.internalBuildState,external:detail.externalBuildState}));\n  if(detail.externalBuildState===\u0027IN_BETA_TESTING\u0027 || detail.externalBuildState===\u0027BETA_REJECTED\u0027)break;\n  if(pass\u003c6)await sleep(10000);\n }\n}\nmain().catch(error=\u003e{console.error(error.message);process.exitCode=1});\nJS"
+                                                  }
+                                              ]
+                                }
+             },
+    "concurrency":  {
+                        "group":  "atma-app-store-production",
+                        "cancel-in-progress":  false
+                    }
 }
