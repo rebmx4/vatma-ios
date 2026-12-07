@@ -1,5 +1,5 @@
 function installAtmaVideoControls({accent,shineCSS=''}={}) {
-  if (window.__atmaVideoControls?.version===3) {
+  if (window.__atmaVideoControls?.version===4) {
     window.__atmaVideoControls.setAccent(accent);
     window.__atmaVideoControls.refresh();
     return;
@@ -45,14 +45,19 @@ function installAtmaVideoControls({accent,shineCSS=''}={}) {
     const r=video.getBoundingClientRect();
     if(r.width<100||r.height<64||r.bottom<=0||r.top>=innerHeight||r.right<=0||r.left>=innerWidth||!visible(video))return null;
     const player=video.closest('.player-container,#player-container-id,ytm-player')||video.closest('.html5-video-player,#player')||video.parentElement;
-    const candidates=[...(player?.querySelectorAll('.ytp-fullscreen-button,.fullscreen-button,.player-controls-fullscreen-button,button[aria-label],[role="button"][aria-label],button[title]')||[])];
+    const mobileYouTube=window.location?.hostname==='m.youtube.com';
+    const candidates=mobileYouTube?[]:[...(player?.querySelectorAll('.ytp-fullscreen-button,.fullscreen-button,.player-controls-fullscreen-button,button[aria-label],[role="button"][aria-label],button[title]')||[])];
     const fullscreen=candidates.filter(e=>/fullscreen|full screen|полноэкран|на весь экран/i.test(`${e.className} ${e.getAttribute('aria-label')} ${e.getAttribute('title')}`));
     const f=fullscreen.filter(e=>visible(e)).map(e=>e.getBoundingClientRect()).find(rect=>{
       const x=rect.left+rect.width/2,y=rect.top+rect.height/2;
       return rect.width>0&&rect.height>0&&x>=r.left&&x<=r.right&&y>=r.top&&y<=r.bottom;
     });
     let left,top;
-    if(f){
+    if(mobileYouTube){
+      // Match the mobile control row without jumping when YouTube hides or rebuilds it.
+      left=Math.max(r.left,r.right-116);
+      top=Math.max(r.top,r.bottom-74);
+    }else if(f){
       left=f.left-44;top=f.top+(f.height-44)/2;
     }else{
       // YouTube may keep a stale fullscreen button. Anchor to the video until its controls return.
@@ -109,6 +114,6 @@ function installAtmaVideoControls({accent,shineCSS=''}={}) {
   listen(window,'pageshow',interact);
   listen(window,'resize',reposition);
   const timer=setInterval(render,500);
-  window.__atmaVideoControls={version:3,refresh:render,setAccent,dispose(){stopped=true;clearInterval(timer);cancelAnimationFrame(frame);pressAnimation?.cancel();for(const remove of listeners)remove();host.remove();delete window.__atmaVideoControls;}};
+  window.__atmaVideoControls={version:4,refresh:render,setAccent,dispose(){stopped=true;clearInterval(timer);cancelAnimationFrame(frame);pressAnimation?.cancel();for(const remove of listeners)remove();host.remove();delete window.__atmaVideoControls;}};
   render();
 }

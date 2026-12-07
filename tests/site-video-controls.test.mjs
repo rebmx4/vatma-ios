@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 const source=new URL('../BrowserUI/assets/site-video-controls.js',import.meta.url);
 
-function fixture({supported=true,fullscreen=true,trustedTypes=false,accent,reducedMotion=false}={}){
+function fixture({supported=true,fullscreen=true,trustedTypes=false,accent,reducedMotion=false,hostname}={}){
  const nodes=[],calls=[],animations=[],timers=new Map();let counter=0, layoutReads=0;
  class Element extends EventTarget{
   constructor(tag){super();this.tagName=tag.toUpperCase();this.style={setProperty(name,value){this[name]=value;}};this.attributes={};this.children=[];this.hidden=false;this.isConnected=true;}
@@ -29,7 +29,7 @@ function fixture({supported=true,fullscreen=true,trustedTypes=false,accent,reduc
  document.createElementNS=(_namespace,tag)=>document.createElement(tag);
  const api={pictureInPictureTarget:()=>supported&&video.webkitPresentationMode==='inline'?video:null,async command(body,target){assert.equal(target,video);calls.push(body);video.webkitPresentationMode='picture-in-picture';}};
  const context={document,navigator:{language:'ru'},innerWidth:390,innerHeight:844,Event,console,Date,getComputedStyle:e=>({visibility:'visible',display:'block',opacity:'1',...e.computed}),MutationObserver:class{observe(){}disconnect(){}},setInterval:callback=>{timers.set(++counter,callback);return counter;},clearInterval:id=>timers.delete(id),setTimeout:callback=>{timers.set(++counter,callback);return counter;},clearTimeout:id=>timers.delete(id),requestAnimationFrame:callback=>{callback();return 1;},cancelAnimationFrame(){}};
- context.window=context;context.matchMedia=()=>({matches:reducedMotion});context.addEventListener=()=>{};context.removeEventListener=()=>{};context.__atmaMediaPage=api;
+ context.window=context;context.location={hostname};context.matchMedia=()=>({matches:reducedMotion});context.addEventListener=()=>{};context.removeEventListener=()=>{};context.__atmaMediaPage=api;
  vm.createContext(context);const run=(nextAccent=accent)=>{if(fs.existsSync(source))vm.runInContext(`(${fs.readFileSync(source,'utf8')})(${JSON.stringify({accent:nextAccent})})`,context);};run();
  return{context,api,video,anchor,nodes,calls,animations,run,layoutReads:()=>layoutReads,tick(){for(const callback of [...timers.values()])callback();},button:()=>nodes.find(n=>n.tagName==='BUTTON'),
   retainHiddenFullscreenButton(){const stale=new Element('button');stale.setAttribute('aria-label','Full screen');stale.parentElement=player;stale.rect=anchor.rect;stale.computed={visibility:'hidden'};anchors.unshift(stale);}};
@@ -82,6 +82,23 @@ test('hide PiP with site controls and restore it when controls return',()=>{
  visible.anchor.computed={};visible.retainHiddenFullscreenButton();visible.tick();assert.equal(visible.button().hidden,false);
  assert.equal(Number.parseFloat(visible.button().style.left)+44,visible.anchor.rect.left);
  visible.anchor.computed={};visible.video.rect={...visible.video.rect,top:-400,bottom:-180};visible.tick();assert.equal(visible.button().hidden,true);
+});
+
+test('mobile YouTube keeps PiP aligned to the bottom control row after hiding its controls',()=>{
+ const f=fixture({hostname:'m.youtube.com'}),button=f.button();
+ const assertPosition=()=>{
+  assert.equal(button.hidden,false);
+  assert.equal(button.style.left,'274px');
+  assert.equal(button.style.top,'186px');
+ };
+ assertPosition();
+ f.video.paused=false;
+ f.context.Date={now:()=>Number.MAX_SAFE_INTEGER};
+ f.anchor.computed={visibility:'hidden'};
+ f.tick();assertPosition();
+ f.anchor.computed={};
+ f.context.document.dispatchEvent(new Event('touchstart'));
+ assertPosition();
 });
 
 test('PiP repeatedly returns to the video even if only the stale fullscreen button remains',()=>{

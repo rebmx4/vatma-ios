@@ -198,9 +198,10 @@ final class BrowserMediaController: NSObject, WKScriptMessageHandler {
         guard let binding = bindings[ObjectIdentifier(view)], force || binding.pageVisible != visible else { return }
         binding.pageVisible = visible
         let pipIsOpen = snapshot["pip"] as? Bool == true
+        let fullscreenTransition = snapshot["fullscreen"] as? Bool == true || snapshot["fullscreenHandoff"] as? Bool == true
         let appLeavingForeground = UIApplication.shared.applicationState != .active || !UIApplication.shared.isProtectedDataAvailable
-        let continuingAudio = appLeavingForeground &&
-            (snapshot["pipHandoff"] as? Bool == true || snapshot["fullscreen"] as? Bool == true)
+        let continuingAudio = (isActive?(view) == true && fullscreenTransition)
+            || (appLeavingForeground && snapshot["pipHandoff"] as? Bool == true)
         if !visible, !(owner === view && (pipIsOpen || continuingAudio)) {
             // Covers cross-origin players that the main-frame adapter cannot inspect.
             if owner === view, !binding.trace.isEmpty { recordTrace("native-hidden-pause", from: view) }
@@ -240,8 +241,13 @@ final class BrowserMediaController: NSObject, WKScriptMessageHandler {
                 if !UIApplication.shared.isProtectedDataAvailable { self.setScreenLocked(true) }
                 guard !BrowserPageScripts.backgroundEnabled, self.snapshot["pip"] as? Bool != true,
                       self.snapshot["pipHandoff"] as? Bool != true else { return }
-                if let owner = self.owner, self.snapshot["fullscreen"] as? Bool == true {
-                    self.recordTrace("native-background-pause", from: owner)
+                if self.snapshot["fullscreen"] as? Bool == true || self.snapshot["fullscreenHandoff"] as? Bool == true {
+                    let generation = self.generation
+                    try? await Task.sleep(nanoseconds: 1_300_000_000)
+                    guard self.generation == generation, UIApplication.shared.applicationState != .active,
+                          !BrowserPageScripts.backgroundEnabled, self.snapshot["pip"] as? Bool != true,
+                          self.snapshot["pipHandoff"] as? Bool != true else { return }
+                    if let owner = self.owner { self.recordTrace("native-background-pause", from: owner) }
                 }
                 try? self.command(["type": "pause"]) { _, _ in }
             }

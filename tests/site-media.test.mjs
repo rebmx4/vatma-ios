@@ -172,6 +172,61 @@ test('PiP registers seeking when a range becomes available and records the syste
  f.video.dispatchEvent(new Event('seeked'));
  assert.deepEqual(events.filter(Boolean),['presentation-pip','pip-seek-web','pip-seeked']);
 });
+
+test('fullscreen to PiP preserves the video through an intermediate inline event',async()=>{
+ const f=setup({hostname:'m.youtube.com'});
+ f.api.setBackground(false);
+ await f.api.command({type:'play'});
+ f.video.webkitPresentationMode='fullscreen';
+ f.video.dispatchEvent(new Event('webkitbeginfullscreen'));
+ f.video.webkitPresentationMode='inline';
+ f.video.dispatchEvent(new Event('webkitpresentationmodechanged'));
+ f.setHidden(true);
+ f.api.setPageVisible(false);
+ assert.equal(f.api.state().fullscreenHandoff,true);
+ assert.equal(f.video.paused,false);
+ f.nativePause();f.nativePlay();
+ assert.equal(f.video.paused,false);
+ f.video.webkitPresentationMode='picture-in-picture';
+ f.video.dispatchEvent(new Event('webkitpresentationmodechanged'));
+ f.drainTimers();
+ assert.equal(f.api.state().fullscreenHandoff,false);
+ assert.equal(f.api.state().pip,true);
+ assert.equal(f.video.paused,false);
+ assert.equal(f.video.currentTime,20);
+});
+
+test('ordinary fullscreen exit still pauses when the hidden page does not enter PiP',async()=>{
+ const f=setup(),clock={time:10000};
+ f.context.Date={now:()=>clock.time};
+ await f.api.command({type:'play'});
+ f.video.webkitPresentationMode='fullscreen';
+ f.video.dispatchEvent(new Event('webkitbeginfullscreen'));
+ f.api.setPageVisible(false);
+ f.video.webkitPresentationMode='inline';
+ f.video.dispatchEvent(new Event('webkitpresentationmodechanged'));
+ assert.equal(f.api.state().fullscreenHandoff,true);
+ clock.time+=1201;
+ assert.equal(f.api.state().fullscreenHandoff,false);
+ f.drainTimers();
+ assert.equal(f.video.paused,true);
+});
+
+test('PiP uses fast seeks during an incoming scrub and resumes at the precise final position',async()=>{
+ const handlers=new Map(),mediaSession={setActionHandler(type,value){handlers.set(type,value);}};
+ const f=setup({mediaSession}),previews=[];
+ f.video.fastSeek=position=>{previews.push(position);f.video.currentTime=position;};
+ await f.api.command({type:'pip'});
+ const seek=handlers.get('seekto');
+ seek({seekTime:65,fastSeek:true});
+ assert.deepEqual(previews,[65]);
+ assert.equal(f.video.paused,true);
+ seek({seekTime:70,fastSeek:false});
+ await Promise.resolve();
+ assert.deepEqual(previews,[65]);
+ assert.equal(f.video.currentTime,70);
+ assert.equal(f.video.paused,false);
+});
 test('unrelated page updates avoid rescanning and a burst of new media coalesces',()=>{
  const f=setup();
  let scans=0;

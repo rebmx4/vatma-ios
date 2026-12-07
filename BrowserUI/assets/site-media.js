@@ -3,6 +3,7 @@ function installAtmaMediaPage(options = {}) {
   let background = options.background !== false, lastSent = 0, current, scanTimer;
   let pageVisible = options.visible !== false, screenLocked = options.screenLocked === true;
   let pipVideo = null, fullscreenVideo = null, pipHandoff = null, pipCloseTimer;
+  let fullscreenExit = null;
   let interruptedPlayback = null, recentYouTubeStart = null;
   const mediaSession=navigator.mediaSession;
   let siteHandlesSeek=false, handlesPiPSeek=false, setSeekHandler;
@@ -56,6 +57,8 @@ function installAtmaMediaPage(options = {}) {
     const leavingPiP=pipHandoff??pipVideo;
     if(all.includes(leavingPiP)&&(keepPiPAudio(leavingPiP)||screenLocked))return leavingPiP;
     if(fullscreenVideo&&fullscreenVideo.isConnected!==false&&inFullscreen(fullscreenVideo))return fullscreenVideo;
+    const exiting=fullscreenExitVideo();
+    if(exiting)return exiting;
     const starting=youTubeStartVideo();
     if(starting&&!starting.paused)return starting;
     return preferredMedia(all.filter(v=>v.readyState>0));
@@ -91,7 +94,7 @@ function installAtmaMediaPage(options = {}) {
       currentTime:Number.isFinite(video.currentTime)?Math.max(0,video.currentTime):0, duration,
       playbackRate:Number.isFinite(video.playbackRate)?video.playbackRate:1,
       seekable:canSeek(video),
-      pip:inPiP(video), fullscreen:inFullscreen(video), pipHandoff:keepPiPAudio(video),
+      pip:inPiP(video), fullscreen:inFullscreen(video), fullscreenHandoff:fullscreenExitVideo()===video, pipHandoff:keepPiPAudio(video),
       pipAvailable:canUsePiP(video),
       downloadable:!!downloadURL(video), backgroundEnabled:background, live:duration === null};
   }
@@ -118,7 +121,7 @@ function installAtmaMediaPage(options = {}) {
         const video=pipVideo;
         if(!video||!inPiP(video))return;
         report(true,'pip-seek-web');
-        command({type:'seek',seconds:details.seekTime,resume:true},video).catch(()=>{});
+        command({type:'seek',seconds:details.seekTime,preview:details.fastSeek===true,resume:details.fastSeek!==true},video).catch(()=>{});
       }:null);
       handlesPiPSeek=Boolean(seekable);
     }catch{}
@@ -126,6 +129,25 @@ function installAtmaMediaPage(options = {}) {
   function inPiP(video) { return video.webkitPresentationMode === 'picture-in-picture' || document.pictureInPictureElement === video; }
   function inFullscreen(video) {
     return !inPiP(video)&&(video.webkitPresentationMode==='fullscreen'||video.webkitDisplayingFullscreen===true);
+  }
+  function matchesFullscreenExit(exit) {
+    return exit.video.isConnected!==false&&!exit.video.ended&&exit.video.currentSrc===exit.source&&exit.url===location.href;
+  }
+  function fullscreenExitVideo() {
+    const exit=fullscreenExit;
+    return exit&&Date.now()<exit.deadline&&matchesFullscreenExit(exit)?exit.video:null;
+  }
+  function beginFullscreenExit(video) {
+    const delay=1200;
+    const exit=fullscreenExit={video,source:video.currentSrc,url:location.href,deadline:Date.now()+delay};
+    // WebKit can report an inline frame between its two native presentations.
+    setTimeout(()=>{
+      if(fullscreenExit!==exit)return;
+      fullscreenExit=null;
+      updateSiteVisibility();
+      if(matchesFullscreenExit(exit)&&!pageVisible&&!inPiP(video)&&!inFullscreen(video))stop(video);
+      report(true);
+    },delay);
   }
   function elementOnScreen(element) {
     const r=element.getBoundingClientRect();
@@ -200,7 +222,11 @@ function installAtmaMediaPage(options = {}) {
     }
     report(true);
   }
-  function stop(video) { revoke(video);pauseFromGuard(video); }
+  function stop(video) {
+    if(fullscreenExit?.video===video){fullscreenExit=null;updateSiteVisibility();}
+    revoke(video);
+    pauseFromGuard(video);
+  }
   function allowPlay(video) {
     const freshGesture=Date.now()<=gestureUntil && (!blockedAt.has(video)||gesture>blockedAt.get(video));
     // WKWebView's native JS evaluation forces transient activation even for
@@ -224,7 +250,8 @@ function installAtmaMediaPage(options = {}) {
   function enforcePlay(video,event) {
     // Native controls do not call the page's JavaScript play() method.
     // Scripted calls are checked before WebKit receives them below.
-    const systemControl=inPiP(video)||(screenLocked&&pipHandoff===video&&navigator.userActivation?.isActive===true);
+    const systemControl=inPiP(video)||inFullscreen(video)||fullscreenExitVideo()===video||
+      (screenLocked&&pipHandoff===video&&navigator.userActivation?.isActive===true);
     if(!allowPlay(video) && playWrapped && event?.isTrusted && requested.has(video) && systemControl)approve(video);
     if(!approved.has(video))pauseFromGuard(video);
   }
@@ -245,6 +272,8 @@ function installAtmaMediaPage(options = {}) {
     const mode=inPiP(video)?'pip':inFullscreen(video)?'fullscreen':'inline';
     const previous=presentations.get(video)??'inline';
     presentations.set(video,mode);
+    if(mode==='inline'&&previous==='fullscreen'&&requested.has(video))beginFullscreenExit(video);
+    else if(mode!=='inline'&&fullscreenExit?.video===video)fullscreenExit=null;
     if(mode==='fullscreen'){
       fullscreenVideo=video;
       if(pipVideo===video)pipVideo=null;
@@ -281,8 +310,8 @@ function installAtmaMediaPage(options = {}) {
       for(const video of document.querySelectorAll('video,audio')){
         const lockedHandoff=screenLocked&&pipHandoff===video;
         const interruptedInBackground=interruptedPlayback?.video===video&&realHidden();
-        const nativeFullscreenInBackground=inFullscreen(video)&&realHidden()&&approved.has(video);
-        if(!inPiP(video)&&!lockedHandoff&&!interruptedInBackground&&!nativeFullscreenInBackground&&!(keepPiPAudio(video)&&realHidden()))stop(video);
+        const nativeFullscreen=requested.has(video)&&(inFullscreen(video)||fullscreenExitVideo()===video);
+        if(!inPiP(video)&&!lockedHandoff&&!interruptedInBackground&&!nativeFullscreen&&!(keepPiPAudio(video)&&realHidden()))stop(video);
       }
     }
     report(true);
@@ -350,7 +379,7 @@ function installAtmaMediaPage(options = {}) {
     report(true);
   }
   function updateSiteVisibility() {
-    const keepVisible=youtube&&(background||pipVideo!==null||pipHandoff!==null);
+    const keepVisible=youtube&&(background||pipVideo!==null||pipHandoff!==null||fullscreenVideo!==null||fullscreenExitVideo()!==null);
     if (keepVisible && !visibilityPatched) {
       visibilityOriginal=Object.getOwnPropertyDescriptor(document,'visibilityState');hiddenOriginal=Object.getOwnPropertyDescriptor(document,'hidden');
       try {Object.defineProperty(document,'visibilityState',{configurable:true,get:()=> 'visible'});Object.defineProperty(document,'hidden',{configurable:true,get:()=>false});visibilityPatched=true;}catch{}
@@ -409,7 +438,9 @@ function installAtmaMediaPage(options = {}) {
         if (typeof body.seconds !== 'number' || !Number.isFinite(body.seconds)) throw new Error('Invalid playback position.');
         if (!Number.isFinite(video.duration)) throw new Error('Seeking is not available for this live stream.');
         const seconds=body.type==='skip'?video.currentTime+Math.max(-600,Math.min(600,body.seconds)):body.seconds;
-        video.currentTime=seekPosition(video,seconds);
+        const position=seekPosition(video,seconds);
+        if(body.type==='seek'&&body.preview===true&&typeof video.fastSeek==='function')video.fastSeek(position);
+        else video.currentTime=position;
         if(body.type==='seek'&&body.resume===true&&!video.ended)await startPlayback(video);
         break;
       }
