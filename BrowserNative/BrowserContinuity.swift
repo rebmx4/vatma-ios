@@ -173,8 +173,14 @@ final class BrowserContinuity {
                                  in: nil, in: .defaultClient) { [weak self, weak page] result in
             guard let self, let page, self.navigation === finished, page === self.browser.currentRenderer,
                   page.url?.absoluteString == restoring.url else { return }
-            if case .failure = result, !page.scrollView.isTracking, let point = restoring.offset(in: page.scrollView) {
-                page.scrollView.setContentOffset(point, animated: false)
+            let scroll = page.scrollView
+            let positionWasOverridden: Bool
+            if case .success(let value) = result { positionWasOverridden = value as? Bool == false }
+            else { positionWasOverridden = false }
+            if !positionWasOverridden, !scroll.isTracking, !scroll.isDecelerating,
+               let point = restoring.offset(in: scroll) {
+                // Convert WebKit's document scroll to the saved offset in the laid-out native viewport.
+                scroll.setContentOffset(point, animated: false)
             }
             self.completeRestoring()
         }

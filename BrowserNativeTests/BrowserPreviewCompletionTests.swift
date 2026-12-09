@@ -160,13 +160,15 @@ final class BrowserPreviewCompletionTests: XCTestCase {
         XCTAssertEqual(relaunched.mode, "browse")
         XCTAssertEqual(relaunched.model.activeTabId, saved.tabID)
         let renderer = try XCTUnwrap(relaunched.currentRenderer)
+        let scroll = renderer.scrollView
         let deadline = Date().addingTimeInterval(25)
         while Date() < deadline {
-            if renderer.title == "Saved page", abs(renderer.scrollView.contentOffset.y - 760) < 3,
+            let offsetFromTop = scroll.contentOffset.y + scroll.adjustedContentInset.top
+            if renderer.title == "Saved page", abs(offsetFromTop - 760) < 3,
                relaunched.uiStartup.isReady { return }
             try await Task.sleep(for: .milliseconds(100))
         }
-        XCTFail("Expected the saved page and position. Title: \(renderer.title ?? "none"), y: \(renderer.scrollView.contentOffset.y), content height: \(renderer.scrollView.contentSize.height), UI ready: \(relaunched.uiStartup.isReady)")
+        XCTFail("Expected the saved page and position. Title: \(renderer.title ?? "none"), y: \(scroll.contentOffset.y), top inset: \(scroll.adjustedContentInset.top), UI ready: \(relaunched.uiStartup.isReady)")
     }
 
     func testRelaunchKeepsTheDesktopAndExcludesPrivateDestinations() {
