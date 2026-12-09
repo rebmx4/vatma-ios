@@ -41,12 +41,15 @@ struct BrowserPreferences: Codable {
     var searchEngineWasSelected: Bool?
     var locale = "ru-RU"
     var timezone = "Europe/Moscow"
+    var launchTheme: String?
 }
 
 struct BrowserSession: Codable {
     var tabs: [BrowserTab]
     var activeTabId: String
     var preferences = BrowserPreferences()
+    var resumePage: BrowserResumePage?
+    var resumeNeutral: Bool?
 }
 
 @MainActor
@@ -55,6 +58,8 @@ final class BrowserModel {
     var tabs: [BrowserTab]
     var activeTabId: String
     var preferences: BrowserPreferences
+    var resumePage: BrowserResumePage?
+    var resumeNeutral = false
     let history: BrowserHistoryStore
     let profiles: [[String: Any]]
     private var stores: [String: WKWebsiteDataStore] = [:]
@@ -100,6 +105,8 @@ final class BrowserModel {
             activeTabId = ordinary.contains(where: { $0.id == saved.activeTabId })
                 ? saved.activeTabId : (ordinary.first ?? first).id
             preferences = saved.preferences
+            if let page = saved.resumePage, page.matches(active) { resumePage = page }
+            resumeNeutral = saved.resumeNeutral == true
             if !AddressResolver.engines.contains(preferences.searchEngine)
                 || preferences.searchEngineWasSelected != true {
                 preferences.searchEngine = AddressResolver.defaultEngine
@@ -122,7 +129,9 @@ final class BrowserModel {
         if let data = try? JSONEncoder().encode(privateDesktop) { defaults.set(data, forKey: desktopTabsKey) }
         let retained = ordinary.isEmpty ? [BrowserTab(profileId: Self.actualProfile)] : ordinary
         let retainedActive = retained.contains(where: { $0.id == activeTabId }) ? activeTabId : retained[0].id
-        if let data = try? JSONEncoder().encode(BrowserSession(tabs: retained, activeTabId: retainedActive, preferences: preferences)) {
+        let resumable = resumePage.flatMap { $0.matches(active) ? $0 : nil }
+        if let data = try? JSONEncoder().encode(BrowserSession(tabs: retained, activeTabId: retainedActive,
+                                                              preferences: preferences, resumePage: resumable, resumeNeutral: resumeNeutral)) {
             defaults.set(data, forKey: sessionKey)
         }
     }

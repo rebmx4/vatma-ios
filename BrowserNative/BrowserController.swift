@@ -25,6 +25,7 @@ final class BrowserController: UIViewController {
     let model: BrowserModel
     let server = LocalUIServer()
     lazy var uiStartup = BrowserUIStartup(browser: self)
+    lazy var continuity = BrowserContinuity(browser: self)
     lazy var pageRecovery = BrowserPageRecovery(browser: self)
     let blocker = SiteBlocker()
     let downloads = DownloadService()
@@ -86,7 +87,8 @@ final class BrowserController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .systemBackground
+        applyLaunchAppearance()
+        refreshNativeBackdrop()
         browserViewport.translatesAutoresizingMaskIntoConstraints = false
         browserViewport.clipsToBounds = true
         view.addSubview(browserViewport)
@@ -120,6 +122,7 @@ final class BrowserController: UIViewController {
             self.updateDownloadCard()
             self.publish()
         }
+        continuity.restorePage()
         uiStartup.start()
         if LocalUIServer.diagnosticsEnabled {
             DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in self?.reportPageDiagnostics("15 seconds") }
@@ -148,18 +151,6 @@ final class BrowserController: UIViewController {
         }
     }
 
-    func reportPageDiagnostics(_ stage: String, webView: WKWebView? = nil) {
-        guard LocalUIServer.diagnosticsEnabled, let page = webView ?? ui else { return }
-        if isPrivateRenderer(page) { return }
-        LocalUIServer.diagnostic("\(stage): loading=\(page.isLoading), host=\(page.url?.host ?? "nil"), port=\(page.url?.port ?? 0)")
-        page.evaluateJavaScript("JSON.stringify({ready:document.readyState,title:document.title,bodyChildren:document.body?.children.length||0,home:!!document.getElementById('go-home'),mode:document.body?.dataset.mode,heading:document.querySelector('h1')?.textContent?.slice(0,100),errors:window.__atmaStartupErrors||[]})") { result, error in
-            if let error {
-                let failure = error as NSError
-                LocalUIServer.diagnostic("DOM evaluation: \(failure.domain) \(failure.code)")
-            } else { LocalUIServer.diagnostic("DOM: \(result as? String ?? "nil")") }
-        }
-    }
-
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         let frame = browserViewport.bounds
@@ -174,6 +165,7 @@ final class BrowserController: UIViewController {
         let cardOffset = browsing ? currentFooterHeight + 6 : max(12, view.safeAreaInsets.bottom + 8)
         if downloadCardBottom.constant != -cardOffset { downloadCardBottom.constant = -cardOffset }
         layoutDocumentControls(in: frame)
+        continuity.layoutFrame()
         browserViewport.bringSubviewToFront(downloadCard)
         updateDownloadCard()
         if LocalUIServer.diagnosticsEnabled {
@@ -322,6 +314,7 @@ final class BrowserController: UIViewController {
 
     func changed() {
         if isViewLoaded { refreshNativeBackdrop() }
+        continuity.rememberDestination()
         model.save()
         view.setNeedsLayout()
         publish()
@@ -389,6 +382,7 @@ final class BrowserController: UIViewController {
         model.tabs[index].title = webView.title ?? ""
         model.tabs[index].loading = loading ?? isPageLoading(webView)
         model.tabs[index].error = error
+        if index == model.activeIndex { continuity.rememberDestination() }
         model.save(); publish()
     }
 }

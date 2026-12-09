@@ -33,6 +33,7 @@ extension BrowserController {
         let opener = windowOpeners[activeID].flatMap { id in remaining.first { $0.id == id } }
         let keepOverview = panel == "tabs"
         windowOpeners = windowOpeners.filter { !ids.contains($0.key) && !ids.contains($0.value) }
+        continuity.discardFrame(for: ids)
         for id in ids {
             removeRenderer(for: id)
             model.history.forgetTab(id)

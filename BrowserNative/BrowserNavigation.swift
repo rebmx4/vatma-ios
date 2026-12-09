@@ -35,6 +35,7 @@ extension BrowserController {
 
     func stopCurrentPageLoading() {
         guard mode == "browse", let page = currentRenderer, currentPageIsLoading else { return }
+        continuity.failedNavigation(in: page, navigation: nil)
         blocker.cancelPendingLoad(in: page)
         page.stopLoading()
         pageLoadingDidChange(page, tabID: model.activeTabId)
@@ -160,6 +161,7 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         guard webView !== ui else { return }
+        continuity.beganNavigation(in: webView, navigation: navigation)
         if currentRenderer === webView { expandShortcutToolbar() }
         let key = ObjectIdentifier(webView)
         if let id = renderers.first(where: { $0.value === webView })?.key { invalidatePreview(for: id) }
@@ -200,6 +202,7 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate {
             media.setPageVisible(webView, visible: !webView.isHidden || (panel == "media" && webView === currentRenderer), force: true)
             downloadTransitions.removeValue(forKey: ObjectIdentifier(webView))
             update(webView, loading: false)
+            continuity.finishedNavigation(in: webView, navigation: navigation)
             recordHistory(for: webView)
             pageTranslation.didFinish(webView)
             let finishedURL = webView.url
@@ -250,6 +253,7 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate {
         }
         // A superseded navigation must not overwrite the new navigation's loading/error state.
         if let current = currentNavigations[key], let navigation, current !== navigation { return }
+        continuity.failedNavigation(in: webView, navigation: navigation)
         let cancelled = failure.domain == NSURLErrorDomain && failure.code == NSURLErrorCancelled
         update(webView, error: cancelled ? nil : error.localizedDescription, loading: false)
     }
@@ -257,6 +261,7 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate {
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         if webView === ui { uiStartup.processDidTerminate() }
         else {
+            continuity.siteProcessEnded(webView)
             pageTranslation.invalidate(webView)
             media.invalidate(webView)
             update(webView, error: BrowserPageRecovery.terminatedMessage, loading: false)

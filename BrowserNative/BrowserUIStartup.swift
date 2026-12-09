@@ -23,6 +23,7 @@ final class BrowserUIStartup: NSObject {
     private var retryCount = 0
     private var backgrounded = false
     private var failed = false
+    private var startupTime: TimeInterval?
     var isReady: Bool { browser.server.port != 0 && cover.superview == nil }
 
     init(browser: BrowserController) {
@@ -51,6 +52,7 @@ final class BrowserUIStartup: NSObject {
         cover.addSubview(stack)
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(resumed(_:)), name: UIApplication.didBecomeActiveNotification, object: nil)
+        center.addObserver(self, selector: #selector(leavingForeground(_:)), name: UIApplication.willResignActiveNotification, object: nil)
         center.addObserver(self, selector: #selector(suspended(_:)), name: UIApplication.didEnterBackgroundNotification, object: nil)
         NSLayoutConstraint.activate([
             stack.centerYAnchor.constraint(equalTo: cover.safeAreaLayoutGuide.centerYAnchor),
@@ -63,16 +65,20 @@ final class BrowserUIStartup: NSObject {
         guard startupID == nil else { return }
         let id = UUID()
         startupID = id
+        startupTime = ProcessInfo.processInfo.systemUptime
         retryCount = 0
         failed = false
         diagnostics = [trigger.rawValue]
         if trigger != .launch { saveIncident(id) }
         if cover.superview == nil {
+            cover.backgroundColor = browser.view.backgroundColor ?? .systemBackground
             cover.frame = browser.view.bounds
             cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             browser.view.addSubview(cover)
         }
-        message.text = "Загрузка ATMA…"
+        message.text = trigger == .launch ? nil : "Загрузка ATMA…"
+        if trigger == .launch { browser.continuity.prepareFrame(in: cover) }
+        else { browser.continuity.removeFrame() }
         restartHint.isHidden = true
         retryButton.isHidden = true
         diagnosticsButton.isHidden = true
@@ -86,12 +92,14 @@ final class BrowserUIStartup: NSObject {
     func receiveReady(attemptID: String, stylesReady: Bool) {
         guard attemptID == self.attemptID, browser.server.port != 0 else { return }
         guard stylesReady else { retry("Missing UI stylesheets"); return }
+        logTiming("Browser interface ready")
         if let startupID, retryCount > 0 || diagnostics.first != Trigger.launch.rawValue {
             diagnostics.append("Interface ready")
             saveIncident(startupID)
         }
         clearNavigation()
         startupID = nil
+        browser.continuity.interfaceReady()
         cover.removeFromSuperview()
         browser.ui.accessibilityElementsHidden = false
     }
@@ -135,11 +143,18 @@ final class BrowserUIStartup: NSObject {
                     self.retry("Local UI listener stopped before navigation")
                     return
                 }
+                self.logTiming("Local UI listener ready")
                 self.navigate(to: url)
             case .failure(let error):
                 self.showFailure("Local UI server: \(Self.errorCode(error as NSError))")
             }
         }
+    }
+
+    func logTiming(_ stage: String) {
+        guard LocalUIServer.diagnosticsEnabled, let startupTime else { return }
+        let elapsed = Int((ProcessInfo.processInfo.systemUptime - startupTime) * 1000)
+        LocalUIServer.diagnostic("\(stage): +\(elapsed) ms from native startup")
     }
 
     private func navigate(to rootURL: URL) {
@@ -175,6 +190,7 @@ final class BrowserUIStartup: NSObject {
         let rebuild = recreateUI || restartServer
         clearNavigation()
         browser.ui.stopLoading()
+        browser.continuity.removeFrame()
         message.text = "Открываем ATMA заново…"
         let delay = retryCount == 1 ? 150 : 500
         scheduledRetry = Task { [weak self] in
@@ -197,6 +213,7 @@ final class BrowserUIStartup: NSObject {
         startupID = nil
         failed = true
         browser.ui.stopLoading()
+        browser.continuity.removeFrame()
         diagnostics.append(reason)
         if let incidentID { saveIncident(incidentID) }
         NSLog("[ATMA UI] Startup failed: %@", diagnostics.joined(separator: " | "))
@@ -256,8 +273,13 @@ final class BrowserUIStartup: NSObject {
         }
     }
 
+    @objc private func leavingForeground(_ notification: Notification) {
+        browser.continuity.captureFrame()
+    }
+
     @objc private func suspended(_ notification: Notification) {
         backgrounded = true
+        browser.continuity.savePosition()
         timeout?.cancel()
         timeout = nil
         browser.pageRecovery.pauseChecks()
@@ -268,6 +290,7 @@ final class BrowserUIStartup: NSObject {
         if failed { start(.foregroundAfterFailure) }
         else {
             watchNavigation()
+            browser.continuity.restoreInterruptedPage()
             browser.syncCurrentPageOnResume()
         }
     }
@@ -281,6 +304,18 @@ final class BrowserUIStartup: NSObject {
 }
 
 extension BrowserController {
+    func reportPageDiagnostics(_ stage: String, webView: WKWebView? = nil) {
+        guard LocalUIServer.diagnosticsEnabled, let page = webView ?? ui else { return }
+        if isPrivateRenderer(page) { return }
+        LocalUIServer.diagnostic("\(stage): loading=\(page.isLoading), host=\(page.url?.host ?? "nil"), port=\(page.url?.port ?? 0)")
+        page.evaluateJavaScript("JSON.stringify({ready:document.readyState,title:document.title,bodyChildren:document.body?.children.length||0,home:!!document.getElementById('go-home'),mode:document.body?.dataset.mode,heading:document.querySelector('h1')?.textContent?.slice(0,100),errors:window.__atmaStartupErrors||[]})") { result, error in
+            if let error {
+                let failure = error as NSError
+                LocalUIServer.diagnostic("DOM evaluation: \(failure.domain) \(failure.code)")
+            } else { LocalUIServer.diagnostic("DOM: \(result as? String ?? "nil")") }
+        }
+    }
+
     func installBrowserUI() {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()

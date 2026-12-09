@@ -22,6 +22,17 @@ enum BrowserAppearancePolicy {
 }
 
 extension BrowserController {
+    func applyLaunchAppearance() {
+        let saved = model.preferences.launchTheme
+        let theme = saved.flatMap { BrowserAppearancePolicy.themes.contains($0) ? $0 : nil } ?? "auto"
+        setNativeTheme(theme)
+    }
+
+    private func setNativeTheme(_ theme: String) {
+        nativeTheme = theme
+        overrideUserInterfaceStyle = theme == "dark" ? .dark : theme == "light" ? .light : .unspecified
+    }
+
     var nativeStatusBarStyle: UIStatusBarStyle {
         switch nativeTheme {
         case "dark": return .lightContent
@@ -34,14 +45,17 @@ extension BrowserController {
         guard let theme = body["theme"] as? String, BrowserAppearancePolicy.themes.contains(theme) else {
             throw BrowserFailure.invalid("Theme must be auto, light or dark.")
         }
-        nativeTheme = theme
+        setNativeTheme(theme)
+        if model.preferences.launchTheme != theme {
+            model.preferences.launchTheme = theme
+            model.save()
+        }
         if let hex = body["accent"] as? String,
            let accent = BrowserAppearancePolicy.color(hex),
            let text = BrowserAppearancePolicy.color(body["accentText"]) {
             downloadCard.applyAccent(accent, text: text)
             BrowserPageScripts.setVideoAccent(hex, for: renderers.values)
         }
-        overrideUserInterfaceStyle = theme == "dark" ? .dark : theme == "light" ? .light : .unspecified
         refreshNativeBackdrop()
         return ["theme": theme]
     }

@@ -1,0 +1,246 @@
+import UIKit
+import WebKit
+
+struct BrowserResumePage: Codable {
+    let tabID: String
+    let url: String
+    var verticalOffset: Double?
+
+    init(tab: BrowserTab) {
+        tabID = tab.id
+        url = tab.url
+    }
+
+    func matches(_ tab: BrowserTab) -> Bool {
+        !tab.isPrivate && !tab.isPrivateDesktop && tab.id == tabID && tab.url == url
+    }
+
+    @MainActor func offset(in scroll: UIScrollView) -> CGPoint? {
+        guard let verticalOffset, verticalOffset.isFinite else { return nil }
+        let top = -scroll.adjustedContentInset.top
+        let bottom = max(top, scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom)
+        return CGPoint(x: scroll.contentOffset.x, y: min(bottom, max(top, CGFloat(verticalOffset) + top)))
+    }
+}
+
+@MainActor
+final class BrowserContinuity {
+    private struct Frame: Codable {
+        let tabID: String?
+        let url: String?
+        let verticalOffset: Double?
+        let screenSize: CGSize
+        let rect: CGRect
+        let dark: Bool
+        let jpeg: Data
+    }
+
+    private unowned let browser: BrowserController
+    private let frameURL = URL.cachesDirectory.appendingPathComponent("ATMAStartupFrame.json")
+    private let imageView = UIImageView()
+    private var visibleFrame: Frame?
+    private var restoring: BrowserResumePage?
+    private var navigation: WKNavigation?
+    private var frameTimeout: Task<Void, Never>?
+    private var captureID: UUID?
+    private weak var interruptedRenderer: WKWebView?
+
+    init(browser: BrowserController) {
+        self.browser = browser
+        imageView.contentMode = .scaleAspectFit
+        imageView.isAccessibilityElement = false
+        imageView.accessibilityElementsHidden = true
+        imageView.isUserInteractionEnabled = true
+    }
+
+    func restorePage() {
+        guard let saved = browser.model.resumePage, saved.matches(browser.model.active),
+              (try? AddressResolver.validated(saved.url)) != nil else { return }
+        restoring = saved
+        do { try browser.selectTab(saved.tabID) }
+        catch { restoring = nil }
+    }
+
+    func rememberDestination() {
+        let tab = browser.model.active
+        let privateScreen = tab.isPrivate || tab.isPrivateDesktop
+        if privateScreen { captureID = nil }
+        browser.model.resumeNeutral = privateScreen
+        if browser.mode == "browse", !privateScreen, (try? AddressResolver.validated(tab.url)) != nil {
+            if browser.model.resumePage?.matches(tab) != true { browser.model.resumePage = BrowserResumePage(tab: tab) }
+        } else {
+            browser.model.resumePage = nil
+        }
+        if let restoring, browser.mode != "browse" || browser.panel != nil || !restoring.matches(tab) {
+            finishRestoring()
+        }
+        if let frame = visibleFrame, privateScreen || browser.panel != nil
+            || (frame.tabID == nil && browser.mode != "home") { removeFrame() }
+    }
+
+    func prepareFrame(in container: UIView) {
+        guard !browser.model.resumeNeutral, let data = try? Data(contentsOf: frameURL),
+              let frame = try? JSONDecoder().decode(Frame.self, from: data),
+              frame.tabID == restoring?.tabID, frame.url == restoring?.url,
+              frame.verticalOffset == restoring?.verticalOffset,
+              let image = UIImage(data: frame.jpeg) else { return }
+        imageView.image = image
+        visibleFrame = frame
+        container.insertSubview(imageView, at: 0)
+        layoutFrame()
+    }
+
+    func layoutFrame() {
+        guard let frame = visibleFrame else { return }
+        let dark = browser.traitCollection.userInterfaceStyle == .dark
+        let size = browser.view.bounds.size
+        imageView.frame = frame.rect
+        imageView.isHidden = abs(frame.screenSize.width - size.width) > 1
+            || abs(frame.screenSize.height - size.height) > 1 || frame.dark != dark
+        if frame.tabID != nil, imageView.superview === browser.view, let webView = browser.currentRenderer {
+            let pageRect = webView.convert(webView.bounds, to: browser.view)
+            imageView.isHidden = imageView.isHidden || !pageRect.insetBy(dx: -1, dy: -1).contains(frame.rect)
+        }
+    }
+
+    func interfaceReady() {
+        guard visibleFrame != nil, !imageView.isHidden else {
+            removeFrame()
+            return
+        }
+        browser.view.addSubview(imageView)
+        layoutFrame()
+        if restoring == nil { fadeFrame(); return }
+        frameTimeout?.cancel()
+        frameTimeout = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled else { return }
+            self?.removeFrame()
+        }
+    }
+
+    func removeFrame() {
+        frameTimeout?.cancel()
+        frameTimeout = nil
+        visibleFrame = nil
+        imageView.removeFromSuperview()
+        imageView.image = nil
+        imageView.alpha = 1
+        imageView.isUserInteractionEnabled = true
+    }
+
+    private func fadeFrame() {
+        guard let image = imageView.image, !UIAccessibility.isReduceMotionEnabled else { removeFrame(); return }
+        imageView.isUserInteractionEnabled = false
+        UIView.animate(withDuration: 0.16, animations: { self.imageView.alpha = 0 }) { [weak self] _ in
+            guard let self, self.imageView.image === image else { return }
+            self.removeFrame()
+        }
+    }
+
+    func beganNavigation(in page: WKWebView, navigation next: WKNavigation?) {
+        guard restoring != nil, page === browser.currentRenderer else { return }
+        if navigation != nil { finishRestoring() }
+        else { navigation = next }
+    }
+
+    func finishedNavigation(in page: WKWebView, navigation finished: WKNavigation?) {
+        guard let restoring, let finished, finished === navigation, page === browser.currentRenderer else { return }
+        if restoring.matches(browser.model.active), page.url?.absoluteString == restoring.url {
+            page.layoutIfNeeded()
+            if let offset = restoring.offset(in: page.scrollView) { page.scrollView.setContentOffset(offset, animated: false) }
+            browser.uiStartup.logTiming("Restored site ready")
+            self.restoring = nil
+            navigation = nil
+            if browser.uiStartup.isReady, visibleFrame != nil { fadeFrame() }
+        } else {
+            finishRestoring()
+        }
+    }
+
+    func failedNavigation(in page: WKWebView, navigation failed: WKNavigation?) {
+        guard restoring != nil, page === browser.currentRenderer,
+              (failed == nil || navigation == nil || failed === navigation) else { return }
+        finishRestoring()
+    }
+
+    private func finishRestoring() {
+        restoring = nil
+        navigation = nil
+        removeFrame()
+    }
+
+    func savePosition() {
+        rememberDestination()
+        if restoring == nil, browser.panel == nil, var saved = browser.model.resumePage,
+           let page = browser.currentRenderer, page.url?.absoluteString == saved.url, !browser.isPageLoading(page) {
+            let scroll = page.scrollView
+            let top = -scroll.adjustedContentInset.top
+            let bottom = max(top, scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom)
+            saved.verticalOffset = Double(min(bottom, max(top, scroll.contentOffset.y)) - top)
+            browser.model.resumePage = saved
+        }
+        browser.model.save()
+    }
+
+    func captureFrame() {
+        savePosition()
+        guard browser.uiStartup.isReady, browser.panel == nil, browser.addressEditingTabID == nil,
+              browser.presentedViewController == nil, !browser.model.resumeNeutral, restoring == nil else { return }
+        let site = browser.model.resumePage
+        guard site != nil || browser.mode == "home" else { return }
+        guard let surface = site == nil ? browser.ui : browser.currentRenderer,
+              surface.window != nil, !surface.isHidden, surface.bounds.width > 0, surface.bounds.height > 0,
+              site == nil || (!browser.isPageLoading(surface) && surface.url?.absoluteString == site?.url) else { return }
+        let id = UUID()
+        captureID = id
+        let size = browser.view.bounds.size
+        let rect = surface.convert(surface.bounds, to: browser.view)
+        let dark = browser.traitCollection.userInterfaceStyle == .dark
+        let configuration = WKSnapshotConfiguration()
+        configuration.snapshotWidth = NSNumber(value: Double(min(surface.bounds.width, 900)))
+        surface.takeSnapshot(with: configuration) { [weak self, weak surface] image, _ in
+            guard let self, let surface, self.captureID == id, !self.browser.model.resumeNeutral,
+                  self.browser.panel == nil, self.browser.view.bounds.size == size,
+                  self.browser.model.resumePage?.tabID == site?.tabID, self.browser.model.resumePage?.url == site?.url,
+                  self.browser.model.resumePage?.verticalOffset == site?.verticalOffset,
+                  site == nil ? self.browser.mode == "home" && surface === self.browser.ui
+                    : surface === self.browser.currentRenderer && surface.url?.absoluteString == site?.url,
+                  let jpeg = image?.jpegData(compressionQuality: 0.72), jpeg.count <= 1_000_000 else { return }
+            let frame = Frame(tabID: site?.tabID, url: site?.url, verticalOffset: site?.verticalOffset,
+                              screenSize: size, rect: rect, dark: dark, jpeg: jpeg)
+            if let data = try? JSONEncoder().encode(frame) {
+                try? data.write(to: self.frameURL, options: [.atomic, .completeFileProtection])
+            }
+        }
+    }
+
+    func discardFrame(for tabIDs: Set<String>) {
+        if let id = browser.model.resumePage?.tabID, tabIDs.contains(id) { captureID = nil }
+        if let id = visibleFrame?.tabID, tabIDs.contains(id) { removeFrame() }
+        if let data = try? Data(contentsOf: frameURL),
+           let id = (try? JSONDecoder().decode(Frame.self, from: data))?.tabID, tabIDs.contains(id) {
+            try? FileManager.default.removeItem(at: frameURL)
+        }
+    }
+
+    func siteProcessEnded(_ page: WKWebView) {
+        failedNavigation(in: page, navigation: nil)
+        if UIApplication.shared.applicationState != .active, page === browser.currentRenderer,
+           browser.model.resumePage?.matches(browser.model.active) == true {
+            interruptedRenderer = page
+        }
+    }
+
+    func restoreInterruptedPage() {
+        guard let page = interruptedRenderer else { return }
+        interruptedRenderer = nil
+        guard page === browser.currentRenderer, browser.mode == "browse", browser.panel == nil,
+              let saved = browser.model.resumePage, saved.matches(browser.model.active),
+              let url = try? AddressResolver.validated(saved.url) else { return }
+        restoring = saved
+        prepareFrame(in: browser.view)
+        interfaceReady()
+        browser.blocker.load(URLRequest(url: url), in: page)
+    }
+}

@@ -130,6 +130,60 @@ final class BrowserPreviewCompletionTests: XCTestCase {
         }
     }
 
+    func testRelaunchRestoresTheOrdinaryTabAtTheSavedScrollPosition() async throws {
+        let document = """
+        <!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+        <title>Saved page</title><body style="min-height:5000px">Saved page</body>
+        """
+        let server = try BrowserRenderingFixtureServer(resources: ["/resume": Data(document.utf8)])
+        defer { server.stop() }
+        let url = try await server.start().appendingPathComponent("resume")
+        controller.model.tabs[0].url = url.absoluteString
+        var saved = BrowserResumePage(tab: controller.model.active)
+        saved.verticalOffset = 760
+        controller.model.resumePage = saved
+        controller.model.save()
+
+        let relaunched = BrowserController(model: BrowserModel(defaults: preferences))
+        window.rootViewController = relaunched
+        relaunched.loadViewIfNeeded()
+        defer {
+            relaunched.currentRenderer?.stopLoading()
+            relaunched.ui.stopLoading()
+            relaunched.ui.configuration.userContentController.removeScriptMessageHandler(forName: "atma", contentWorld: .page)
+            window.rootViewController = controller
+        }
+        XCTAssertEqual(relaunched.mode, "browse")
+        XCTAssertEqual(relaunched.model.activeTabId, saved.tabID)
+        let renderer = try XCTUnwrap(relaunched.currentRenderer)
+        let deadline = Date().addingTimeInterval(25)
+        while Date() < deadline {
+            if renderer.title == "Saved page", abs(renderer.scrollView.contentOffset.y - 760) < 3,
+               relaunched.uiStartup.isReady { return }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTFail("Expected the saved page and position. Title: \(renderer.title ?? "none"), y: \(renderer.scrollView.contentOffset.y)")
+    }
+
+    func testRelaunchKeepsTheDesktopAndExcludesPrivateDestinations() {
+        controller.continuity.rememberDestination()
+        XCTAssertNotNil(controller.model.resumePage)
+        controller.returnHome()
+        let home = BrowserModel(defaults: preferences)
+        XCTAssertNil(home.resumePage)
+        XCTAssertFalse(home.resumeNeutral)
+        for incognito in [true, false] {
+            controller.model.tabs[0].privateBrowsing = incognito
+            controller.model.tabs[0].privateDesktopBrowsing = !incognito
+            controller.mode = "browse"
+            controller.changed()
+            let restored = BrowserModel(defaults: preferences)
+            XCTAssertNil(restored.resumePage)
+            XCTAssertTrue(restored.resumeNeutral)
+            XCTAssertFalse(restored.active.isPrivate || restored.active.isPrivateDesktop)
+        }
+    }
+
     private func image(_ color: UIColor) -> UIImage {
         UIGraphicsImageRenderer(size: CGSize(width: 20, height: 20)).image { context in
             color.setFill(); context.fill(CGRect(x: 0, y: 0, width: 20, height: 20))
