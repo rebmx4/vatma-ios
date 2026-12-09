@@ -21,3 +21,7 @@
 "startup.copied" = "Bericht kopiert";
 "startup.reportUnavailable" = "Der Bericht konnte nicht geöffnet werden";
 "video.pictureInPicture" = "Bild-in-Bild";
+"pageRecovery.title" = "Die Seite reagiert nicht";
+"pageRecovery.message" = "Du kannst die aktuelle Seite erneut öffnen.";
+"pageRecovery.wait" = "Warten";
+"pageRecovery.restore" = "Tab wiederherstellen";

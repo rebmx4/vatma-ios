@@ -21,3 +21,7 @@
 "startup.copied" = "已复制报告";
 "startup.reportUnavailable" = "无法打开报告";
 "video.pictureInPicture" = "画中画";
+"pageRecovery.title" = "网页无响应";
+"pageRecovery.message" = "你可以重新打开当前网页。";
+"pageRecovery.wait" = "等待";
+"pageRecovery.restore" = "恢复标签页";

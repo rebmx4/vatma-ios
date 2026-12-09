@@ -29,7 +29,7 @@ final class BrowserLocalizationTests: XCTestCase {
         }
     }
 
-    func testNativeLabelsMatchTheSelectedInterfaceLanguage() {
+    func testNativeLabelsMatchTheSelectedInterfaceLanguage() throws {
         let keys = ["appUpdate.action", "appUpdate.version", "appUpdate.dismiss", "externalLink.title",
                     "externalLink.message", "externalLink.website", "externalLink.cancel", "externalLink.open",
                     "externalLink.unavailable", "pageRecovery.title", "pageRecovery.message", "pageRecovery.wait",
@@ -38,8 +38,13 @@ final class BrowserLocalizationTests: XCTestCase {
                     "video.pictureInPicture"]
         for language in BrowserLocalization.languages {
             let localization = BrowserLocalization(language: language)
+            let path = try XCTUnwrap(Bundle.main.path(forResource: language, ofType: "lproj"))
+            let strings = try XCTUnwrap(Bundle(path: path))
             for key in keys {
-                XCTAssertNotEqual(localization.label(key), key, "\(language): \(key)")
+                let expected = strings.localizedString(forKey: key, value: "", table: nil)
+                XCTAssertNotEqual(expected, key, "\(language): \(key)")
+                XCTAssertFalse(expected.isEmpty, "\(language): \(key)")
+                XCTAssertEqual(localization.label(key), expected)
             }
             let message = String(format: localization.label("externalLink.message"), "example.com", "mailto")
             XCTAssertTrue(message.contains("example.com") && message.contains("mailto"), language)

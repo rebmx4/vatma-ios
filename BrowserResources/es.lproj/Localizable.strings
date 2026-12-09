@@ -21,3 +21,7 @@
 "startup.copied" = "Informe copiado";
 "startup.reportUnavailable" = "No se pudo abrir el informe";
 "video.pictureInPicture" = "Imagen dentro de imagen";
+"pageRecovery.title" = "La página no responde";
+"pageRecovery.message" = "Puedes volver a abrir esta página.";
+"pageRecovery.wait" = "Esperar";
+"pageRecovery.restore" = "Recuperar pestaña";

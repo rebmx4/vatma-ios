@@ -21,3 +21,7 @@
 "startup.copied" = "Relatório copiado";
 "startup.reportUnavailable" = "Não foi possível abrir o relatório";
 "video.pictureInPicture" = "Janela flutuante (PiP)";
+"pageRecovery.title" = "A página não está respondendo";
+"pageRecovery.message" = "Você pode reabrir a página atual.";
+"pageRecovery.wait" = "Aguardar";
+"pageRecovery.restore" = "Recuperar aba";

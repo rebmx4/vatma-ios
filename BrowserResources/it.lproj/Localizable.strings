@@ -21,3 +21,7 @@
 "startup.copied" = "Resoconto copiato";
 "startup.reportUnavailable" = "Impossibile aprire il resoconto";
 "video.pictureInPicture" = "Picture in Picture";
+"pageRecovery.title" = "La pagina non risponde";
+"pageRecovery.message" = "Puoi riaprire la pagina attuale.";
+"pageRecovery.wait" = "Attendi";
+"pageRecovery.restore" = "Ripristina pannello";

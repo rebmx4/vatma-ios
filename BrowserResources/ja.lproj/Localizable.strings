@@ -21,3 +21,7 @@
 "startup.copied" = "レポートをコピーしました";
 "startup.reportUnavailable" = "レポートを開けませんでした";
 "video.pictureInPicture" = "ピクチャ・イン・ピクチャ";
+"pageRecovery.title" = "ページが応答していません";
+"pageRecovery.message" = "現在のページを開き直すことができます。";
+"pageRecovery.wait" = "待機";
+"pageRecovery.restore" = "タブを復元";

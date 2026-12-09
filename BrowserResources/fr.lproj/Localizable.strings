@@ -21,3 +21,7 @@
 "startup.copied" = "Rapport copié";
 "startup.reportUnavailable" = "Impossible d’ouvrir le rapport";
 "video.pictureInPicture" = "Image dans l’image";
+"pageRecovery.title" = "La page ne répond pas";
+"pageRecovery.message" = "Vous pouvez rouvrir la page actuelle.";
+"pageRecovery.wait" = "Attendre";
+"pageRecovery.restore" = "Récupérer l’onglet";
