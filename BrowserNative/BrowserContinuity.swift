@@ -71,7 +71,7 @@ final class BrowserContinuity {
         } else {
             browser.model.resumePage = nil
         }
-        if let restoring, browser.mode != "browse" || browser.panel != nil || !restoring.matches(tab) {
+        if let restoring, browser.mode != "browse" || browser.panel != nil || privateScreen || restoring.tabID != tab.id {
             finishRestoring()
         }
         if let frame = visibleFrame, privateScreen || browser.panel != nil
@@ -145,17 +145,52 @@ final class BrowserContinuity {
     }
 
     func finishedNavigation(in page: WKWebView, navigation finished: WKNavigation?) {
-        guard let restoring, let finished, finished === navigation, page === browser.currentRenderer else { return }
-        if restoring.matches(browser.model.active), page.url?.absoluteString == restoring.url {
-            page.layoutIfNeeded()
-            if let offset = restoring.offset(in: page.scrollView) { page.scrollView.setContentOffset(offset, animated: false) }
-            browser.uiStartup.logTiming("Restored site ready")
-            self.restoring = nil
-            navigation = nil
-            if browser.uiStartup.isReady, visibleFrame != nil { fadeFrame() }
-        } else {
-            finishRestoring()
+        guard let restoring, let finished, navigation == nil || finished === navigation,
+              page === browser.currentRenderer else { return }
+        guard restoring.matches(browser.model.active), page.url?.absoluteString == restoring.url else {
+            finishRestoring(); return
         }
+        navigation = finished
+        guard let offset = restoring.verticalOffset, offset.isFinite, offset > 0 else {
+            completeRestoring(); return
+        }
+        let script = """
+        const scroller = document.scrollingElement;
+        if (!scroller) return false;
+        const before = window.scrollY;
+        for (let attempt = 0; attempt < 8; attempt++) {
+            await new Promise(resolve => setTimeout(resolve, 50));
+            if (location.href !== url || window.scrollY !== before) return false;
+            const bottom = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+            if (bottom < offset && attempt < 7) continue;
+            window.scrollTo({left: window.scrollX, top: Math.min(offset, bottom), behavior: 'instant'});
+            return true;
+        }
+        return false;
+        """
+        let scale = max(page.scrollView.zoomScale, 0.01)
+        page.callAsyncJavaScript(script, arguments: ["url": restoring.url, "offset": offset / Double(scale)],
+                                 in: nil, in: .defaultClient) { [weak self, weak page] result in
+            guard let self, let page, self.navigation === finished, page === self.browser.currentRenderer,
+                  page.url?.absoluteString == restoring.url else { return }
+            if case .failure = result, !page.scrollView.isTracking, let point = restoring.offset(in: page.scrollView) {
+                page.scrollView.setContentOffset(point, animated: false)
+            }
+            self.completeRestoring()
+        }
+    }
+
+    func committedNavigation(in page: WKWebView) {
+        if let restoring, page === browser.currentRenderer, page.url?.absoluteString != restoring.url {
+            removeFrame()
+        }
+    }
+
+    private func completeRestoring() {
+        browser.uiStartup.logTiming("Restored site ready")
+        restoring = nil
+        navigation = nil
+        if browser.uiStartup.isReady, visibleFrame != nil { fadeFrame() }
     }
 
     func failedNavigation(in page: WKWebView, navigation failed: WKNavigation?) {

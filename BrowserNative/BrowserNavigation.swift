@@ -187,6 +187,7 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         guard webView !== ui else { return }
+        continuity.committedNavigation(in: webView)
         pageTranslation.invalidate(webView)
         media.setPageVisible(webView, visible: !webView.isHidden || (panel == "media" && webView === currentRenderer), force: true)
         update(webView)

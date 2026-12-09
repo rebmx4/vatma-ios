@@ -146,7 +146,9 @@ final class BrowserPreviewCompletionTests: XCTestCase {
 
         // The first controller is still alive in this fixture and holds its local listener.
         UserDefaults.standard.removeObject(forKey: "atma.ui.loopback.port")
-        let relaunched = BrowserController(model: BrowserModel(defaults: preferences))
+        let restoredModel = BrowserModel(defaults: preferences)
+        XCTAssertEqual(restoredModel.resumePage?.verticalOffset, 760)
+        let relaunched = BrowserController(model: restoredModel)
         window.rootViewController = relaunched
         relaunched.loadViewIfNeeded()
         defer {
@@ -164,7 +166,7 @@ final class BrowserPreviewCompletionTests: XCTestCase {
                relaunched.uiStartup.isReady { return }
             try await Task.sleep(for: .milliseconds(100))
         }
-        XCTFail("Expected the saved page and position. Title: \(renderer.title ?? "none"), y: \(renderer.scrollView.contentOffset.y)")
+        XCTFail("Expected the saved page and position. Title: \(renderer.title ?? "none"), y: \(renderer.scrollView.contentOffset.y), content height: \(renderer.scrollView.contentSize.height), UI ready: \(relaunched.uiStartup.isReady)")
     }
 
     func testRelaunchKeepsTheDesktopAndExcludesPrivateDestinations() {
