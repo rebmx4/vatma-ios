@@ -24,3 +24,4 @@
 "startup.copyReport" = "Copy report";
 "startup.copied" = "Report copied";
 "startup.reportUnavailable" = "Could not open the report";
+"video.pictureInPicture" = "Picture in Picture";

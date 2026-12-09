@@ -34,7 +34,8 @@ final class BrowserLocalizationTests: XCTestCase {
                     "externalLink.message", "externalLink.website", "externalLink.cancel", "externalLink.open",
                     "externalLink.unavailable", "pageRecovery.title", "pageRecovery.message", "pageRecovery.wait",
                     "pageRecovery.restore", "startup.hint", "startup.loading", "startup.reopening", "startup.tryAgain",
-                    "startup.unavailable", "startup.copyReport", "startup.copied", "startup.reportUnavailable"]
+                    "startup.unavailable", "startup.copyReport", "startup.copied", "startup.reportUnavailable",
+                    "video.pictureInPicture"]
         for language in BrowserLocalization.languages {
             let localization = BrowserLocalization(language: language)
             for key in keys {
@@ -55,7 +56,7 @@ final class BrowserLocalizationTests: XCTestCase {
         defer { fixture.close() }
         _ = try await fixture.start()
         let ui = try XCTUnwrap(fixture.controller.ui)
-        _ = try await fixture.rpc("panel", body: ["panel": "settings"])
+        _ = try await fixture.rpc("panel", body: ["panel": "appearance"])
         try await fixture.wait("!!document.getElementById('interface-language')", in: ui)
 
         let languages = [

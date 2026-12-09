@@ -24,3 +24,4 @@
 "startup.copyReport" = "Скопировать отчёт";
 "startup.copied" = "Отчёт скопирован";
 "startup.reportUnavailable" = "Не удалось открыть отчёт";
+"video.pictureInPicture" = "Картинка в картинке";

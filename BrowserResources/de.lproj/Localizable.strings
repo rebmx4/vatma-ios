@@ -20,3 +20,4 @@
 "startup.copyReport" = "Bericht kopieren";
 "startup.copied" = "Bericht kopiert";
 "startup.reportUnavailable" = "Der Bericht konnte nicht geöffnet werden";
+"video.pictureInPicture" = "Bild-in-Bild";

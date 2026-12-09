@@ -48,6 +48,7 @@ extension BrowserController {
                 model.save()
             }
         }
+        BrowserPageScripts.setVideoLanguage(language, for: renderers.values)
         pageTranslation.setTarget(language)
         updateDownloadCard()
         updateNotice?.refreshLabels(language: language)

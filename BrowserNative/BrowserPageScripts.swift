@@ -20,6 +20,14 @@ enum BrowserPageScripts {
     private static var signatures: [ObjectIdentifier: String] = [:]
     private static var privateIdentities: [ObjectIdentifier: [String: Any]] = [:]
     private static var videoAccent = ""
+    private static var videoLabel = BrowserLocalization(language: BrowserLocalization.deviceLanguage()).label("video.pictureInPicture")
+
+    static func setVideoLanguage(_ language: String, for views: Dictionary<String, WKWebView>.Values) {
+        let label = BrowserLocalization(language: language).label("video.pictureInPicture")
+        guard label != videoLabel else { return }
+        videoLabel = label
+        for view in views { configure(view) }
+    }
 
     static func setVideoAccent(_ accent: String, for views: Dictionary<String, WKWebView>.Values) {
         guard accent != videoAccent else { return }
@@ -34,7 +42,7 @@ enum BrowserPageScripts {
     static func configure(_ view: WKWebView, blocking: Bool = true) {
         let key = ObjectIdentifier(view)
         let identity = privateIdentities[key]
-        let signature = "\(blocking):\(backgroundEnabled):\(identity?["id"] as? String ?? "actual"):\(videoAccent)"
+        let signature = "\(blocking):\(backgroundEnabled):\(identity?["id"] as? String ?? "actual"):\(videoAccent):\(videoLabel)"
         guard signatures[key] != signature else { return }
         signatures[key] = signature
         let controller = view.configuration.userContentController
@@ -52,7 +60,9 @@ enum BrowserPageScripts {
             switch name {
             case "site-media": options = "{background:\(backgroundEnabled),screenLocked:\(!UIApplication.shared.isProtectedDataAvailable)}"
             case "youtube-protection", "site-ad-protection": options = "{enabled:\(blocking)}"
-            case "site-video-controls": options = "{accent:'\(videoAccent)',shineCSS:\(metalShineCSS)}"
+            case "site-video-controls":
+                let label = (try? JSONEncoder().encode(videoLabel)).map { String(decoding: $0, as: UTF8.self) } ?? "null"
+                options = "{accent:'\(videoAccent)',shineCSS:\(metalShineCSS),label:\(label)}"
             default: options = "{}"
             }
             let allFrames = ["youtube-protection", "site-ad-protection"].contains(name)
@@ -62,7 +72,8 @@ enum BrowserPageScripts {
             window.__atmaYouTubeProtection?.setEnabled(blocking);
             window.__atmaMediaPage?.setBackground(background);
             window.__atmaVideoControls?.setAccent(accent);
-            """, arguments: ["blocking": blocking, "background": backgroundEnabled, "accent": videoAccent],
+            window.__atmaVideoControls?.setLabel?.(label);
+            """, arguments: ["blocking": blocking, "background": backgroundEnabled, "accent": videoAccent, "label": videoLabel],
                                  in: nil, in: .page, completionHandler: nil)
     }
 

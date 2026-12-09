@@ -254,7 +254,7 @@ function renderAppearance() {
   root.append(colors);
   const languageRow=document.createElement('label');
   languageRow.className='setting-row';
-  languageRow.innerHTML=`<span>Язык интерфейса</span><select aria-label="Язык интерфейса">${interfaceLanguageOptions}</select>`;
+  languageRow.innerHTML=`<span>Язык интерфейса</span><select id="interface-language" aria-label="Язык интерфейса">${interfaceLanguageOptions}</select>`;
   bindInterfaceLanguage(languageRow.querySelector('select'));
   root.append(languageRow);
   const dockRow=document.createElement('label');
@@ -1569,7 +1569,7 @@ function renderPanel() {
   else if (panel === 'settings') renderSettings();
   else if (panel === 'desktop-menu') renderDesktopMenu();
   else if(panel==='privacy'||panel==='support')renderLegalInfo($('sheet-content'),{
-    kind:panel,language:localization.language,
+    kind:panel,language:localization.language,t:localization.t,
     diagnostics:panel==='support'&&document.body.dataset.runtime==='ios'?api:null,
     onOpen:async url=>{try{await action('tabs/new');await action('open',{url,webApp:false});}catch{reportError('Не удалось открыть страницу');}},
   });

@@ -26,6 +26,7 @@ extension BrowserController {
         let saved = model.preferences.launchTheme
         let theme = saved.flatMap { BrowserAppearancePolicy.themes.contains($0) ? $0 : nil } ?? "auto"
         setNativeTheme(theme)
+        BrowserPageScripts.setVideoLanguage(interfaceLanguage, for: renderers.values)
     }
 
     private func setNativeTheme(_ theme: String) {

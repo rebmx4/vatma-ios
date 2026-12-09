@@ -1,6 +1,7 @@
-function installAtmaVideoControls({accent,shineCSS=''}={}) {
+function installAtmaVideoControls({accent,shineCSS='',label}={}) {
   if (window.__atmaVideoControls?.version===4) {
     window.__atmaVideoControls.setAccent(accent);
+    window.__atmaVideoControls.setLabel?.(label);
     window.__atmaVideoControls.refresh();
     return;
   }
@@ -8,7 +9,6 @@ function installAtmaVideoControls({accent,shineCSS=''}={}) {
   const host=document.createElement('div'),root=host.attachShadow({mode:'open'});
   host.id='atma-video-controls';
   const style=document.createElement('style'),button=document.createElement('button');
-  const russian=/^ru\b/i.test(document.documentElement?.lang||navigator.language||'');
   style.textContent=`${shineCSS}
     :host{all:initial!important;position:fixed!important;inset:0!important;pointer-events:none!important;z-index:2147483647!important;display:block!important}
     button{all:unset;box-sizing:border-box;position:fixed;width:44px;height:44px;display:flex;align-items:center;justify-content:center;border-radius:10px;--atma-pip-accent:#68b7ff;background:#0008;background:color-mix(in srgb,var(--atma-pip-accent) 30%,#000b);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--atma-pip-accent) 78%,white);color:white;cursor:pointer;pointer-events:auto;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
@@ -18,8 +18,12 @@ function installAtmaVideoControls({accent,shineCSS=''}={}) {
     svg{width:34px;height:34px;fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round;pointer-events:none;filter:drop-shadow(0 1px 2px #0009)}
   `;
   button.type='button';button.id='atma-pip-button';button.className='pip-shine';button.hidden=true;
-  button.setAttribute('aria-label',russian?'Маленькое окно — картинка в картинке':'Floating window — Picture in Picture');
-  button.title=button.getAttribute('aria-label');
+  function setLabel(value){
+    if(typeof value!=='string'||!value)return;
+    button.setAttribute('aria-label',value);button.title=value;
+  }
+  const russian=/^ru\b/i.test(document.documentElement?.lang||navigator.language||'');
+  setLabel(label||(russian?'Картинка в картинке':'Picture in Picture'));
   const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
   svg.setAttribute('viewBox','0 0 28 28');svg.setAttribute('aria-hidden','true');
   for(const attributes of [{x:3,y:5,width:22,height:18,rx:2.5},{x:13,y:13,width:9,height:7,rx:1,fill:'currentColor',stroke:'none'}]){
@@ -114,6 +118,6 @@ function installAtmaVideoControls({accent,shineCSS=''}={}) {
   listen(window,'pageshow',interact);
   listen(window,'resize',reposition);
   const timer=setInterval(render,500);
-  window.__atmaVideoControls={version:4,refresh:render,setAccent,dispose(){stopped=true;clearInterval(timer);cancelAnimationFrame(frame);pressAnimation?.cancel();for(const remove of listeners)remove();host.remove();delete window.__atmaVideoControls;}};
+  window.__atmaVideoControls={version:4,refresh:render,setAccent,setLabel,dispose(){stopped=true;clearInterval(timer);cancelAnimationFrame(frame);pressAnimation?.cancel();for(const remove of listeners)remove();host.remove();delete window.__atmaVideoControls;}};
   render();
 }

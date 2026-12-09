@@ -30,7 +30,7 @@ function fixture({supported=true,fullscreen=true,trustedTypes=false,accent,reduc
  const api={pictureInPictureTarget:()=>supported&&video.webkitPresentationMode==='inline'?video:null,async command(body,target){assert.equal(target,video);calls.push(body);video.webkitPresentationMode='picture-in-picture';}};
  const context={document,navigator:{language:'ru'},innerWidth:390,innerHeight:844,Event,console,Date,getComputedStyle:e=>({visibility:'visible',display:'block',opacity:'1',...e.computed}),MutationObserver:class{observe(){}disconnect(){}},setInterval:callback=>{timers.set(++counter,callback);return counter;},clearInterval:id=>timers.delete(id),setTimeout:callback=>{timers.set(++counter,callback);return counter;},clearTimeout:id=>timers.delete(id),requestAnimationFrame:callback=>{callback();return 1;},cancelAnimationFrame(){}};
  context.window=context;context.location={hostname};context.matchMedia=()=>({matches:reducedMotion});context.addEventListener=()=>{};context.removeEventListener=()=>{};context.__atmaMediaPage=api;
- vm.createContext(context);const run=(nextAccent=accent)=>{if(fs.existsSync(source))vm.runInContext(`(${fs.readFileSync(source,'utf8')})(${JSON.stringify({accent:nextAccent})})`,context);};run();
+ vm.createContext(context);const run=(nextAccent=accent,label)=>{if(fs.existsSync(source))vm.runInContext(`(${fs.readFileSync(source,'utf8')})(${JSON.stringify({accent:nextAccent,label})})`,context);};run();
  return{context,api,video,anchor,nodes,calls,animations,run,layoutReads:()=>layoutReads,tick(){for(const callback of [...timers.values()])callback();},button:()=>nodes.find(n=>n.tagName==='BUTTON'),
   retainHiddenFullscreenButton(){const stale=new Element('button');stale.setAttribute('aria-label','Full screen');stale.parentElement=player;stale.rect=anchor.rect;stale.computed={visibility:'hidden'};anchors.unshift(stale);}};
 }
@@ -73,6 +73,17 @@ test('window button sits immediately left of fullscreen and sends only PiP witho
  button.dispatchEvent(new Event('click',{cancelable:true}));await Promise.resolve();
  assert.deepEqual(JSON.parse(JSON.stringify(f.calls)),[{type:'pip'}]);assert.equal(f.video.paused,true);
  f.tick();assert.equal(button.hidden,true,'Hide the entry button after actual PiP starts');
+});
+
+test('PiP uses the ATMA interface language independently of the website',()=>{
+ const f=fixture(),button=f.button();
+ f.run(undefined,'Bild-in-Bild');
+ assert.equal(f.button(),button);
+ assert.equal(button.getAttribute('aria-label'),'Bild-in-Bild');
+ f.context.__atmaVideoControls.setLabel('画中画');
+ assert.equal(button.title,'画中画');
+ f.run();
+ assert.equal(button.getAttribute('aria-label'),'画中画');
 });
 
 test('hide PiP with site controls and restore it when controls return',()=>{
