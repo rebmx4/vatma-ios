@@ -144,6 +144,8 @@ final class BrowserPreviewCompletionTests: XCTestCase {
         controller.model.resumePage = saved
         controller.model.save()
 
+        // The first controller is still alive in this fixture and holds its local listener.
+        UserDefaults.standard.removeObject(forKey: "atma.ui.loopback.port")
         let relaunched = BrowserController(model: BrowserModel(defaults: preferences))
         window.rootViewController = relaunched
         relaunched.loadViewIfNeeded()

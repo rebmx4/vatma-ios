@@ -237,6 +237,7 @@ extension BrowserController: WKScriptMessageHandlerWithReply {
             else {
                 let all = body["all"] as? Bool == true
                 guard all || body["ids"] is [String] else { throw BrowserFailure.invalid("Supply cookie IDs or all:true.") }
+                if !model.active.isPrivate && !model.active.isPrivateDesktop { continuity.discardWebsiteFrame() }
                 CookieService.delete(store: store, profile: profile, ids: Set(body["ids"] as? [String] ?? []), all: all) { reply($0, nil) }
             }
             return
@@ -249,6 +250,7 @@ extension BrowserController: WKScriptMessageHandlerWithReply {
                 guard all || (body["names"] is [String] && names.count <= 500 && names.allSatisfy({ !$0.isEmpty && $0.count <= 255 })) else {
                     throw BrowserFailure.invalid("Supply website names or all:true.")
                 }
+                if !model.active.isPrivate && !model.active.isPrivateDesktop { continuity.discardWebsiteFrame() }
                 WebsiteDataService.delete(store: store, names: Set(names), all: all) { reply($0, nil) }
             }
             return

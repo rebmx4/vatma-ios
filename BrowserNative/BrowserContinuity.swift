@@ -216,10 +216,14 @@ final class BrowserContinuity {
     }
 
     func discardFrame(for tabIDs: Set<String>) {
-        if let id = browser.model.resumePage?.tabID, tabIDs.contains(id) { captureID = nil }
-        if let id = visibleFrame?.tabID, tabIDs.contains(id) { removeFrame() }
+        discardWebsiteFrame(matching: tabIDs.contains)
+    }
+
+    func discardWebsiteFrame(matching matches: (String) -> Bool = { _ in true }) {
+        if let id = browser.model.resumePage?.tabID, matches(id) { captureID = nil }
+        if let id = visibleFrame?.tabID, matches(id) { removeFrame() }
         if let data = try? Data(contentsOf: frameURL),
-           let id = (try? JSONDecoder().decode(Frame.self, from: data))?.tabID, tabIDs.contains(id) {
+           let id = (try? JSONDecoder().decode(Frame.self, from: data))?.tabID, matches(id) {
             try? FileManager.default.removeItem(at: frameURL)
         }
     }
