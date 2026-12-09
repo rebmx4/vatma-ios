@@ -141,13 +141,14 @@ final class BrowserPreviewCompletionTests: XCTestCase {
         controller.model.tabs[0].url = url.absoluteString
         var saved = BrowserResumePage(tab: controller.model.active)
         saved.verticalOffset = 760
+        saved.documentOffset = 760
         controller.model.resumePage = saved
         controller.model.save()
 
         // The first controller is still alive in this fixture and holds its local listener.
         UserDefaults.standard.removeObject(forKey: "atma.ui.loopback.port")
         let restoredModel = BrowserModel(defaults: preferences)
-        XCTAssertEqual(restoredModel.resumePage?.verticalOffset, 760)
+        XCTAssertEqual(restoredModel.resumePage?.documentOffset, 760)
         let relaunched = BrowserController(model: restoredModel)
         window.rootViewController = relaunched
         relaunched.loadViewIfNeeded()
@@ -161,14 +162,16 @@ final class BrowserPreviewCompletionTests: XCTestCase {
         XCTAssertEqual(relaunched.model.activeTabId, saved.tabID)
         let renderer = try XCTUnwrap(relaunched.currentRenderer)
         let scroll = renderer.scrollView
+        var documentOffset: Double?
         let deadline = Date().addingTimeInterval(25)
         while Date() < deadline {
-            let offsetFromTop = scroll.contentOffset.y + scroll.adjustedContentInset.top
-            if renderer.title == "Saved page", abs(offsetFromTop - 760) < 3,
-               relaunched.uiStartup.isReady { return }
+            if renderer.title == "Saved page", relaunched.uiStartup.isReady {
+                documentOffset = try? await renderer.evaluateJavaScript("window.scrollY", in: nil, contentWorld: .defaultClient) as? Double
+                if let documentOffset, abs(documentOffset - 760) < 3 { return }
+            }
             try await Task.sleep(for: .milliseconds(100))
         }
-        XCTFail("Expected the saved page and position. Title: \(renderer.title ?? "none"), y: \(scroll.contentOffset.y), top inset: \(scroll.adjustedContentInset.top), UI ready: \(relaunched.uiStartup.isReady)")
+        XCTFail("Expected the saved page at 760 CSS px. Document y: \(String(describing: documentOffset)), native y: \(scroll.contentOffset.y), zoom: \(scroll.zoomScale), UI ready: \(relaunched.uiStartup.isReady)")
     }
 
     func testRelaunchKeepsTheDesktopAndExcludesPrivateDestinations() {

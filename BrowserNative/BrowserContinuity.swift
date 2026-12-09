@@ -5,6 +5,7 @@ struct BrowserResumePage: Codable {
     let tabID: String
     let url: String
     var verticalOffset: Double?
+    var documentOffset: Double?
 
     init(tab: BrowserTab) {
         tabID = tab.id
@@ -151,7 +152,9 @@ final class BrowserContinuity {
             finishRestoring(); return
         }
         navigation = finished
-        guard let offset = restoring.verticalOffset, offset.isFinite, offset > 0 else {
+        let scale = max(page.scrollView.zoomScale, 0.01)
+        let offset = restoring.documentOffset ?? ((restoring.verticalOffset ?? 0) / Double(scale))
+        guard offset.isFinite, offset > 0 else {
             completeRestoring(); return
         }
         let script = """
@@ -168,18 +171,13 @@ final class BrowserContinuity {
         }
         return false;
         """
-        let scale = max(page.scrollView.zoomScale, 0.01)
-        page.callAsyncJavaScript(script, arguments: ["url": restoring.url, "offset": offset / Double(scale)],
+        page.callAsyncJavaScript(script, arguments: ["url": restoring.url, "offset": offset],
                                  in: nil, in: .defaultClient) { [weak self, weak page] result in
             guard let self, let page, self.navigation === finished, page === self.browser.currentRenderer,
                   page.url?.absoluteString == restoring.url else { return }
             let scroll = page.scrollView
-            let positionWasOverridden: Bool
-            if case .success(let value) = result { positionWasOverridden = value as? Bool == false }
-            else { positionWasOverridden = false }
-            if !positionWasOverridden, !scroll.isTracking, !scroll.isDecelerating,
+            if case .failure = result, !scroll.isTracking, !scroll.isDecelerating,
                let point = restoring.offset(in: scroll) {
-                // Convert WebKit's document scroll to the saved offset in the laid-out native viewport.
                 scroll.setContentOffset(point, animated: false)
             }
             self.completeRestoring()
@@ -218,7 +216,9 @@ final class BrowserContinuity {
             let scroll = page.scrollView
             let top = -scroll.adjustedContentInset.top
             let bottom = max(top, scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom)
-            saved.verticalOffset = Double(min(bottom, max(top, scroll.contentOffset.y)) - top)
+            let offset = Double(min(bottom, max(top, scroll.contentOffset.y)) - top)
+            if saved.verticalOffset != offset { saved.documentOffset = nil }
+            saved.verticalOffset = offset
             browser.model.resumePage = saved
         }
         browser.model.save()
@@ -235,6 +235,7 @@ final class BrowserContinuity {
               site == nil || (!browser.isPageLoading(surface) && surface.url?.absoluteString == site?.url) else { return }
         let id = UUID()
         captureID = id
+        if let site { saveDocumentPosition(in: surface, for: site) }
         let size = browser.view.bounds.size
         let rect = surface.convert(surface.bounds, to: browser.view)
         let dark = browser.traitCollection.userInterfaceStyle == .dark
@@ -253,6 +254,18 @@ final class BrowserContinuity {
             if let data = try? JSONEncoder().encode(frame) {
                 try? data.write(to: self.frameURL, options: [.atomic, .completeFileProtection])
             }
+        }
+    }
+
+    private func saveDocumentPosition(in surface: WKWebView, for site: BrowserResumePage) {
+        surface.evaluateJavaScript("window.scrollY", in: nil, in: .defaultClient) { [weak self, weak surface] result in
+            guard let self, let surface, surface === self.browser.currentRenderer, self.browser.mode == "browse",
+                  var current = self.browser.model.resumePage, current.matches(self.browser.model.active),
+                  current.tabID == site.tabID, current.url == site.url, current.verticalOffset == site.verticalOffset,
+                  case .success(let value) = result, let pixels = value as? Double, pixels.isFinite, pixels >= 0 else { return }
+            current.documentOffset = pixels
+            self.browser.model.resumePage = current
+            self.browser.model.save()
         }
     }
 
