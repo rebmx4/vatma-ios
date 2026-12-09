@@ -4,7 +4,6 @@ import WebKit
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
     var window: UIWindow?
-    private var updateNotice: BrowserAppUpdateNotice?
 
     func application(_ app: UIApplication, open url: URL, options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
         GoogleAccount.handleCallback(url)
@@ -12,10 +11,12 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         let window = UIWindow(frame: UIScreen.main.bounds)
-        window.rootViewController = BrowserController()
+        let browser = BrowserController()
+        window.rootViewController = browser
         self.window = window
         window.makeKeyAndVisible()
-        updateNotice = BrowserAppUpdateNotice(window: window)
+        browser.refreshNativeBackdrop()
+        browser.updateNotice = BrowserAppUpdateNotice(window: window)
         return true
     }
 }
@@ -35,7 +36,8 @@ final class BrowserController: UIViewController {
     let documentClose = UIVisualEffectView(effect: UIBlurEffect(style: .systemThickMaterial))
     let documentCloseButton = BrowserPressButton(type: .system)
     var activeDownloadDocument: UIDocumentInteractionController?
-    var downloadLanguage = Locale.preferredLanguages.first?.components(separatedBy: "-").first ?? "en"
+    var updateNotice: BrowserAppUpdateNotice?
+    lazy var interfaceLanguage = model.preferences.interfaceLanguage ?? BrowserLocalization.deviceLanguage()
     private var downloadCardBottom: NSLayoutConstraint!
     lazy var pageTranslation = BrowserPageTranslation(browser: self)
     lazy var media = BrowserMediaController(browser: self)

@@ -24,6 +24,7 @@ final class BrowserUIStartup: NSObject {
     private var backgrounded = false
     private var failed = false
     private var startupTime: TimeInterval?
+    private var text: BrowserLocalization { BrowserLocalization(language: browser.interfaceLanguage) }
     var isReady: Bool { browser.server.port != 0 && cover.superview == nil }
 
     init(browser: BrowserController) {
@@ -41,8 +42,6 @@ final class BrowserUIStartup: NSObject {
         restartHint.textAlignment = .center
         restartHint.numberOfLines = 0
         restartHint.textColor = .secondaryLabel
-        restartHint.text = "Если этот экран появится снова, полностью закройте ATMA и откройте её заново."
-        retryButton.setTitle("Попробовать ещё раз", for: .normal)
         retryButton.addAction(UIAction { [weak self] _ in self?.start(.manualRetry) }, for: .touchUpInside)
         diagnosticsButton.addAction(UIAction { [weak self] _ in self?.copyDiagnostics() }, for: .touchUpInside)
         let stack = UIStackView(arrangedSubviews: [message, restartHint, retryButton, diagnosticsButton])
@@ -76,13 +75,15 @@ final class BrowserUIStartup: NSObject {
             cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             browser.view.addSubview(cover)
         }
-        message.text = trigger == .launch ? nil : "Загрузка ATMA…"
+        message.text = trigger == .launch ? nil : text.label("startup.loading")
         if trigger == .launch { browser.continuity.prepareFrame(in: cover) }
         else { browser.continuity.removeFrame() }
         restartHint.isHidden = true
         retryButton.isHidden = true
         diagnosticsButton.isHidden = true
-        diagnosticsButton.setTitle("Скопировать отчёт", for: .normal)
+        restartHint.text = text.label("startup.hint")
+        retryButton.setTitle(text.label("startup.tryAgain"), for: .normal)
+        diagnosticsButton.setTitle(text.label("startup.copyReport"), for: .normal)
         let restartServer = trigger == .manualRetry || trigger == .foregroundAfterFailure
         if restartServer || trigger == .webContentTerminated || trigger == .interfaceUnresponsive { browser.installBrowserUI() }
         browser.ui.accessibilityElementsHidden = true
@@ -191,7 +192,7 @@ final class BrowserUIStartup: NSObject {
         clearNavigation()
         browser.ui.stopLoading()
         browser.continuity.removeFrame()
-        message.text = "Открываем ATMA заново…"
+        message.text = text.label("startup.reopening")
         let delay = retryCount == 1 ? 150 : 500
         scheduledRetry = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(delay))
@@ -217,7 +218,7 @@ final class BrowserUIStartup: NSObject {
         diagnostics.append(reason)
         if let incidentID { saveIncident(incidentID) }
         NSLog("[ATMA UI] Startup failed: %@", diagnostics.joined(separator: " | "))
-        message.text = "ATMA пока не открылась."
+        message.text = text.label("startup.unavailable")
         restartHint.isHidden = false
         retryButton.isHidden = false
         diagnosticsButton.isHidden = false
@@ -226,7 +227,7 @@ final class BrowserUIStartup: NSObject {
     private func copyDiagnostics() {
         UIPasteboard.general.setItems([["public.utf8-plain-text": journal.report() ?? ([versionHeading] + diagnostics).joined(separator: "\n")]],
                                       options: [.localOnly: true])
-        diagnosticsButton.setTitle("Отчёт скопирован", for: .normal)
+        diagnosticsButton.setTitle(text.label("startup.copied"), for: .normal)
     }
 
     func recordPageRecovery(_ event: String) {
@@ -243,7 +244,7 @@ final class BrowserUIStartup: NSObject {
 
     func shareSupportReport() throws {
         guard let report = supportReport(), browser.presentedViewController == nil else {
-            throw BrowserFailure.invalid("Не удалось открыть отчёт")
+            throw BrowserFailure.invalid(text.label("startup.reportUnavailable"))
         }
         let activity = UIActivityViewController(activityItems: [report], applicationActivities: nil)
         if let popover = activity.popoverPresentationController {

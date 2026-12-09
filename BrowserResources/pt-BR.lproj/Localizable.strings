@@ -6,3 +6,17 @@
 "appUpdate.action" = "Atualizar o ATMA";
 "appUpdate.version" = "Versão %@ disponível";
 "appUpdate.dismiss" = "Fechar aviso de atualização";
+"externalLink.title" = "Abrir outro app?";
+"externalLink.message" = "%1$@ quer abrir um link do tipo %2$@.";
+"externalLink.website" = "Este site";
+"externalLink.cancel" = "Cancelar";
+"externalLink.open" = "Abrir";
+"externalLink.unavailable" = "Não há nenhum app para abrir este link.";
+"startup.hint" = "Se esta tela aparecer novamente, feche o ATMA por completo e abra-o de novo.";
+"startup.tryAgain" = "Tentar novamente";
+"startup.loading" = "Carregando o ATMA…";
+"startup.reopening" = "Reabrindo o ATMA…";
+"startup.unavailable" = "Não foi possível abrir o ATMA.";
+"startup.copyReport" = "Copiar relatório";
+"startup.copied" = "Relatório copiado";
+"startup.reportUnavailable" = "Não foi possível abrir o relatório";

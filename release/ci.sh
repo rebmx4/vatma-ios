@@ -96,6 +96,7 @@ case "${1:?Expected gate, prepare, smoke or archive}" in
         test_command+=(
           -only-testing:BrowserNativeTests/BrowserContentBlockerTests/testBundledContentRulesCompile
           -only-testing:BrowserNativeTests/BrowserPreviewCompletionTests
+          -only-testing:BrowserNativeTests/BrowserLocalizationTests
           -only-testing:BrowserNativeTests/BrowserPrivacyTests/testPrivateDesktopHasSeparateTabsAndWebsiteDataInBothModes
         )
       elif [[ "$device" = ipad ]]; then

@@ -138,7 +138,7 @@ extension BrowserController: UIDocumentInteractionControllerDelegate {
     }
 
     var downloadLabels: [String: String] {
-        DownloadCard.translations[downloadLanguage] ?? DownloadCard.translations["en"] ?? [:]
+        DownloadCard.translations[interfaceLanguage] ?? DownloadCard.translations["en"] ?? [:]
     }
 
     private func downloadDestinations(fileID: String, name: String) -> [UIAction] {
@@ -180,7 +180,7 @@ extension BrowserController: UIDocumentInteractionControllerDelegate {
             ?? notice.flatMap { candidate in visible.contains { $0 === candidate } ? candidate : nil }
             ?? (panel == nil ? visible.first { $0.status == "running" } : nil)
         guard let task else { downloadCard.hide(); return }
-        let key = [task.id, task.status, downloadLanguage, String(running.count)].joined(separator: "/")
+        let key = [task.id, task.status, interfaceLanguage, String(running.count)].joined(separator: "/")
         let id = task.id
         if task.status == "confirm" {
             let bytes = ByteCountFormatter.string(fromByteCount: max(0, task.total), countStyle: .file)

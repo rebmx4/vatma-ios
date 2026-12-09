@@ -42,6 +42,7 @@ struct BrowserPreferences: Codable {
     var locale = "ru-RU"
     var timezone = "Europe/Moscow"
     var launchTheme: String?
+    var interfaceLanguage: String?
 }
 
 struct BrowserSession: Codable {

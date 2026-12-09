@@ -29,7 +29,28 @@ final class BrowserLocalizationTests: XCTestCase {
         }
     }
 
-    func testNewInterfaceLanguagesCanBeSelectedAndPersist() async throws {
+    func testNativeLabelsMatchTheSelectedInterfaceLanguage() {
+        let keys = ["appUpdate.action", "appUpdate.version", "appUpdate.dismiss", "externalLink.title",
+                    "externalLink.message", "externalLink.website", "externalLink.cancel", "externalLink.open",
+                    "externalLink.unavailable", "pageRecovery.title", "pageRecovery.message", "pageRecovery.wait",
+                    "pageRecovery.restore", "startup.hint", "startup.loading", "startup.reopening", "startup.tryAgain",
+                    "startup.unavailable", "startup.copyReport", "startup.copied", "startup.reportUnavailable"]
+        for language in BrowserLocalization.languages {
+            let localization = BrowserLocalization(language: language)
+            for key in keys {
+                XCTAssertNotEqual(localization.label(key), key, "\(language): \(key)")
+            }
+            let message = String(format: localization.label("externalLink.message"), "example.com", "mailto")
+            XCTAssertTrue(message.contains("example.com") && message.contains("mailto"), language)
+        }
+        XCTAssertEqual(BrowserLocalization(language: "en").label("appUpdate.action"), "Update ATMA")
+        XCTAssertEqual(BrowserLocalization(language: "ru").label("appUpdate.action"), "Обновить ATMA")
+        XCTAssertEqual(BrowserLocalization.deviceLanguage(preferred: ["zh-Hant", "zh-HK", "pt-PT"]), "pt-BR")
+        XCTAssertEqual(BrowserLocalization.deviceLanguage(preferred: ["zh-Hans-HK", "en-US"]), "zh-Hans")
+        XCTAssertEqual(BrowserLocalization.deviceLanguage(preferred: ["fi-FI"]), "en")
+    }
+
+    func testInterfaceLanguagesCanBeSelectedAndPersist() async throws {
         let fixture = try BrowserControllerFixture()
         defer { fixture.close() }
         _ = try await fixture.start()
@@ -37,7 +58,11 @@ final class BrowserLocalizationTests: XCTestCase {
         _ = try await fixture.rpc("panel", body: ["panel": "settings"])
         try await fixture.wait("!!document.getElementById('interface-language')", in: ui)
 
-        for (locale, home) in [("zh-Hans", "首页"), ("ko", "홈"), ("ja", "ホーム")] {
+        let languages = [
+            ("en", "Home"), ("es", "Inicio"), ("de", "Startseite"), ("fr", "Accueil"), ("pt-BR", "Início"),
+            ("it", "Home"), ("zh-Hans", "首页"), ("ko", "홈"), ("ru", "Рабочий стол"), ("ja", "ホーム"),
+        ]
+        for (locale, home) in languages {
             let selected = try await fixture.script("""
                 const select = document.getElementById('interface-language');
                 select.value = locale;
@@ -48,6 +73,11 @@ final class BrowserLocalizationTests: XCTestCase {
                     localStorage.getItem('atma-interface-language') === locale;
                 """, in: ui, arguments: ["locale": locale, "home": home]) as? Bool
             XCTAssertEqual(selected, true, "ATMA should switch and save \(locale)")
+            for _ in 0..<50 where fixture.controller.interfaceLanguage != locale {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            XCTAssertEqual(fixture.controller.interfaceLanguage, locale)
+            XCTAssertEqual(fixture.controller.model.preferences.interfaceLanguage, locale)
         }
 
         ui.reload()

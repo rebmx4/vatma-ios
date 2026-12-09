@@ -31,18 +31,17 @@ extension BrowserController {
               page === currentRenderer, !page.isHidden, panel == nil,
               UIApplication.shared.applicationState == .active,
               presentedViewController == nil else { return }
-        let russian = Locale.preferredLanguages.first?.hasPrefix("ru") == true
+        let text = BrowserLocalization(language: interfaceLanguage)
         let scheme = url.scheme ?? ""
-        let origin = page.url?.host ?? (russian ? "Сайт" : "This website")
-        let title = russian ? "Открыть другое приложение?" : "Open another app?"
-        let message = russian ? "\(origin) предлагает открыть ссылку «\(scheme)»." : "\(origin) wants to open a \(scheme) link."
-        let dialog = UIAlertController(title: title, message: message, preferredStyle: .alert)
-        dialog.addAction(UIAlertAction(title: russian ? "Отмена" : "Cancel", style: .cancel))
-        dialog.addAction(UIAlertAction(title: russian ? "Открыть" : "Open", style: .default) { [weak self] _ in
+        let origin = page.url?.host ?? text.label("externalLink.website")
+        let message = String(format: text.label("externalLink.message"), origin, scheme)
+        let dialog = UIAlertController(title: text.label("externalLink.title"), message: message, preferredStyle: .alert)
+        dialog.addAction(UIAlertAction(title: text.label("externalLink.cancel"), style: .cancel))
+        dialog.addAction(UIAlertAction(title: text.label("externalLink.open"), style: .default) { [weak self] _ in
             UIApplication.shared.open(url, options: [:]) { success in
                 guard !success else { return }
                 DispatchQueue.main.async {
-                    self?.nativeError = russian ? "На устройстве нет приложения для этой ссылки." : "No app is available for this link."
+                    self?.nativeError = text.label("externalLink.unavailable")
                     self?.publish()
                 }
             }

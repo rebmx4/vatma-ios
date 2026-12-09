@@ -10,3 +10,17 @@
 "pageRecovery.message" = "Можно заново открыть текущую страницу.";
 "pageRecovery.wait" = "Подождать";
 "pageRecovery.restore" = "Восстановить вкладку";
+"externalLink.title" = "Открыть другое приложение?";
+"externalLink.message" = "%1$@ предлагает открыть ссылку «%2$@».";
+"externalLink.website" = "Этот сайт";
+"externalLink.cancel" = "Отмена";
+"externalLink.open" = "Открыть";
+"externalLink.unavailable" = "На устройстве нет приложения для этой ссылки.";
+"startup.hint" = "Если этот экран появится снова, полностью закройте ATMA и откройте её заново.";
+"startup.tryAgain" = "Попробовать ещё раз";
+"startup.loading" = "Загрузка ATMA…";
+"startup.reopening" = "Открываем ATMA заново…";
+"startup.unavailable" = "ATMA пока не открылась.";
+"startup.copyReport" = "Скопировать отчёт";
+"startup.copied" = "Отчёт скопирован";
+"startup.reportUnavailable" = "Не удалось открыть отчёт";

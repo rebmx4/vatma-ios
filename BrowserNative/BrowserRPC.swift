@@ -37,8 +37,8 @@ extension BrowserController: WKScriptMessageHandlerWithReply {
     private func perform(_ action: String, body: [String: Any], reply: @escaping (Any?, String?) -> Void) throws {
         switch action {
         case "vault/biometry/status": reply(VaultBiometrics.status(), nil); return
-        case "vault/biometry/enroll": try VaultBiometrics.enroll(body, reply: reply); return
-        case "vault/biometry/unlock": try VaultBiometrics.unlock(body, reply: reply); return
+        case "vault/biometry/enroll": try VaultBiometrics.enroll(body, language: interfaceLanguage, reply: reply); return
+        case "vault/biometry/unlock": try VaultBiometrics.unlock(body, language: interfaceLanguage, reply: reply); return
         case "appearance": reply(try applyNativeAppearance(body), nil); return
         case "atma-account/open":
             let language = try string("language", body)
@@ -118,9 +118,11 @@ extension BrowserController: WKScriptMessageHandlerWithReply {
             guard BrowserPageTranslation.interfaceLanguages.contains(language) else {
                 throw BrowserFailure.invalid("Unsupported interface language.")
             }
-            pageTranslation.setTarget(language)
-            downloadLanguage = language
-            updateDownloadCard()
+            let preference = body["preference"] as? String
+            guard preference == nil || preference == "auto" || preference == language else {
+                throw BrowserFailure.invalid("Unsupported interface language preference.")
+            }
+            applyInterfaceLanguage(language, preference: preference)
         case "translation/toggle":
             guard BrowserPageTranslation.available, mode == "browse" else {
                 throw BrowserFailure.invalid("Перевод страницы сейчас недоступен.")

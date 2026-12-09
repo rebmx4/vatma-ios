@@ -37,6 +37,7 @@ function bindInterfaceLanguage(select) {
   select.addEventListener('change',()=>{
     localization.set(select.value);
     renderApps();
+    updateAppearanceControls();
     syncPageTranslationLanguage();
   });
 }
@@ -1897,7 +1898,7 @@ function renderSettings() {
   const cookiesButton=settingButton('Куки и данные сайтов','globe',()=>setPanel('cookies'));cookiesButton.id='open-cookies-settings';card.append(cookiesButton);
   const downloadsButton=settingButton('Загрузки','image',()=>setPanel('files'));downloadsButton.id='open-downloads';card.append(downloadsButton);
   if(document.body.dataset.runtime==='ios'&&state?.mode==='browse'&&/^https?:\/\//i.test(state.url??'')){
-    card.append(settingButton(state?.canDownloadPDF?(state.downloadLabels?.downloadPDF||'Скачать PDF'):'Скачать по этому адресу','download',async()=>{
+    card.append(settingButton(state?.canDownloadPDF?'Скачать PDF':'Скачать по этому адресу','download',async()=>{
       try{await api('download-current');if(panel==='settings')await setPanel(null);}
       catch(error){reportError(error.message);}
     }));
@@ -2533,8 +2534,8 @@ window.addEventListener('languagechange',()=>{
 });
 
 function syncPageTranslationLanguage() {
-  if (state?.capabilities?.pageTranslation || state?.downloadLabels) {
-    return api('translation/language', {language:localization.language}).catch(() => {});
+  if (window.webkit?.messageHandlers?.atma) {
+    return api('translation/language', {language:localization.language,preference:localization.preference}).catch(() => {});
   }
 }
 

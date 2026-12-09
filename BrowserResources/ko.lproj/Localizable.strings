@@ -6,3 +6,17 @@
 "appUpdate.action" = "ATMA 업데이트";
 "appUpdate.version" = "버전 %@ 사용 가능";
 "appUpdate.dismiss" = "업데이트 알림 닫기";
+"externalLink.title" = "다른 앱을 열까요?";
+"externalLink.message" = "%1$@에서 %2$@ 링크를 열려고 합니다.";
+"externalLink.website" = "이 웹사이트";
+"externalLink.cancel" = "취소";
+"externalLink.open" = "열기";
+"externalLink.unavailable" = "이 링크를 열 수 있는 앱이 없습니다.";
+"startup.hint" = "이 화면이 다시 나타나면 ATMA를 완전히 종료한 후 다시 여세요.";
+"startup.tryAgain" = "다시 시도";
+"startup.loading" = "ATMA 로드 중…";
+"startup.reopening" = "ATMA를 다시 여는 중…";
+"startup.unavailable" = "ATMA를 열 수 없습니다.";
+"startup.copyReport" = "보고서 복사";
+"startup.copied" = "보고서 복사됨";
+"startup.reportUnavailable" = "보고서를 열 수 없습니다";

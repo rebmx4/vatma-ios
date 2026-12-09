@@ -6,3 +6,17 @@
 "appUpdate.action" = "更新 ATMA";
 "appUpdate.version" = "版本 %@ 已可用";
 "appUpdate.dismiss" = "关闭更新提示";
+"externalLink.title" = "打开其他应用？";
+"externalLink.message" = "%1$@ 想打开一个 %2$@ 链接。";
+"externalLink.website" = "此网站";
+"externalLink.cancel" = "取消";
+"externalLink.open" = "打开";
+"externalLink.unavailable" = "没有可打开此链接的应用。";
+"startup.hint" = "如果再次出现此页面，请完全关闭 ATMA，然后重新打开。";
+"startup.tryAgain" = "重试";
+"startup.loading" = "正在加载 ATMA…";
+"startup.reopening" = "正在重新打开 ATMA…";
+"startup.unavailable" = "无法打开 ATMA。";
+"startup.copyReport" = "复制报告";
+"startup.copied" = "已复制报告";
+"startup.reportUnavailable" = "无法打开报告";

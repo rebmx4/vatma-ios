@@ -1,5 +1,6 @@
 /* Shared controls for the bundled ATMA interface. */
 body {
+  --chrome-input-ink:#fcfcfd;
   --chrome-control-size:54px;
   --chrome-control-gap:5px;
   --chrome-address-max-width:580px;
@@ -12,6 +13,7 @@ body[data-theme=dark] {
   --chrome-base:#000; --chrome-text:#f2f2f2; --chrome-muted:#b8b8b8;
   --chrome-glass:rgba(39,39,39,.84); --chrome-sheet:#292929c9;
   --chrome-rim:inset 0 1px 3px #ffffff30,inset 0 -1px 3px #ffffff12,0 3px 10px #0004;
+  --chrome-progress:var(--appearance-accent,#a5a9e3);
   --chrome-input:var(--chrome-glass); --chrome-input-focus:#333333ed;
   --chrome-accent:var(--appearance-accent); --chrome-active:#ffffff1f;
 }
@@ -19,6 +21,7 @@ body[data-theme=light] {
   --chrome-base:#f4f4f4; --chrome-text:#222; --chrome-muted:#555;
   --chrome-glass:#fafafae0; --chrome-sheet:#f6f6f6d9;
   --chrome-rim:inset 0 1px 3px #fffe,inset 0 -1px 3px #0001,0 3px 10px #0002;
+  --chrome-progress:color-mix(in srgb,var(--app-accent,#68b7ff) 22%,white);
   --chrome-input:#3a3a3ec2; --chrome-input-focus:#343438cc;
   --chrome-accent:var(--appearance-accent); --chrome-active:var(--appearance-select);
 }
@@ -28,7 +31,7 @@ body[data-theme]:not([data-surface=home]) .browser-bar {
   color:var(--chrome-text); background:var(--chrome-base);
 }
 body[data-theme] :is(.address-entry,#incognito-form,.downloads-search) {
-  background:var(--chrome-input); color:#fcfcfd; border:0; border-radius:999px;
+  background:var(--chrome-input); color:var(--chrome-input-ink); border:0; border-radius:999px;
   box-shadow:var(--chrome-rim); -webkit-backdrop-filter:blur(16px) saturate(1.15); backdrop-filter:blur(16px) saturate(1.15);
 }
 body[data-theme] :is(.address-entry,#incognito-form,.downloads-search):focus-within { background:var(--chrome-input-focus) }
@@ -40,13 +43,13 @@ body[data-theme] :is(.address-entry,#incognito-form,.downloads-search):focus-wit
 .page-load-progress[hidden] { display:none }
 .page-load-progress > span {
   position:absolute; left:0; bottom:0; width:var(--page-load-progress,0%); height:3px;
-  background:var(--appearance-accent,#6672ef); border-radius:0 2px 2px 0;
+  background:var(--chrome-progress,#a5a9e3); border-radius:0 2px 2px 0;
   transition:width .18s ease-out;
 }
 @media (prefers-reduced-motion:reduce) { .page-load-progress > span { transition:none } }
 .browser-nav:has(#refresh[data-loading=true]) #lock-private { display:none }
 .browser-nav:has(#refresh[data-loading=true]) #refresh { visibility:visible }
-body[data-theme] :is(.address-form input,#incognito-address,.downloads-search input,.search-symbol) { color:#fcfcfd }
+body[data-theme] :is(.address-form input,#incognito-address,.downloads-search input,.search-symbol) { color:var(--chrome-input-ink) }
 body[data-theme] :is(.address-form input,#incognito-address,.downloads-search input)::placeholder { color:#f2f2f4c9 }
 body[data-theme] #files-refresh {
   border-radius:50%; background:var(--chrome-glass); color:var(--chrome-accent);
@@ -126,6 +129,7 @@ body[data-theme] .overlay[data-panel=history] .sheet {
 body:not([data-surface=home]) .browser-nav #settings,
 body[data-web-app=true] .toolbar-message-badge { display:none }
 body[data-theme] .browser-nav .nav-button { color:var(--chrome-text) }
+body[data-theme][data-web-app=true] .browser-nav #refresh { color:var(--chrome-input-ink) }
 :is(#go-home,.tabs-bottom .tabs-home) {
   --home-accent:var(--app-accent,#444cc5); position:relative; isolation:isolate;
   color:white; border-radius:50%; background:transparent; box-shadow:none;

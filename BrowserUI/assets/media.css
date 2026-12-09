@@ -78,8 +78,7 @@ body[data-theme=dark] .file-symbol{color:var(--file-ink-dark,#c4d1e0)}
   font-size:calc(12px * var(--text-scale,1));font-weight:550;line-height:1.2;
 }
 .saved-action-pill svg{width:14px;height:14px;flex:none}
-.saved-action-delete{color:#a03240}
-body[data-theme=dark] .saved-action-delete{color:#ffb6bb}
+.saved-action-delete{color:var(--appearance-danger)}
 .saved-action:active .saved-action-pill{background:var(--appearance-select)}
 .saved-action:disabled{opacity:.5}
 .transfer-actions button{min-height:44px;padding:0 12px;border:0;border-radius:16px;background:var(--appearance-select);color:var(--appearance-accent);font:inherit}

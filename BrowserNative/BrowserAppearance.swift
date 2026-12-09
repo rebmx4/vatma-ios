@@ -71,6 +71,7 @@ extension BrowserController {
         }
         view.backgroundColor = background
         ui?.applyBackdrop(background, overWebsite: mode == "browse" && panel == nil)
+        view.window?.overrideUserInterfaceStyle = overrideUserInterfaceStyle
         view.window?.backgroundColor = background
         setNeedsStatusBarAppearanceUpdate()
     }

@@ -59,6 +59,7 @@ private final class BrowserUpdateBlurView: UIVisualEffectView {
 final class BrowserAppUpdateNotice: NSObject {
     private weak var window: UIWindow?
     private var banner: UIVisualEffectView?
+    private var labels: (version: String, update: UIButton, close: UIButton)?
     private var checkTask: Task<Void, Never>?
     private var needsCheck = true
     private let session = URLSession(configuration: .ephemeral)
@@ -87,6 +88,7 @@ final class BrowserAppUpdateNotice: NSObject {
         checkTask = nil
         banner?.removeFromSuperview()
         banner = nil
+        labels = nil
     }
 
     private func show(_ version: String) {
@@ -103,9 +105,6 @@ final class BrowserAppUpdateNotice: NSObject {
         card.translatesAutoresizingMaskIntoConstraints = false
 
         var configuration = UIButton.Configuration.plain()
-        configuration.title = NSLocalizedString("appUpdate.action", value: "Update ATMA", comment: "App Store update banner action")
-        let versionFormat = NSLocalizedString("appUpdate.version", value: "Version %@ available", comment: "New App Store version")
-        configuration.subtitle = String(format: versionFormat, version)
         configuration.image = UIImage(systemName: "arrow.down.circle")
         configuration.imagePadding = 10
         configuration.titleAlignment = .leading
@@ -121,7 +120,6 @@ final class BrowserAppUpdateNotice: NSObject {
         let close = BrowserPressButton(type: .system)
         close.tintColor = .secondaryLabel
         close.setImage(UIImage(systemName: "xmark"), for: .normal)
-        close.accessibilityLabel = NSLocalizedString("appUpdate.dismiss", value: "Dismiss update banner", comment: "Dismiss the update banner")
         close.addAction(UIAction { [weak self] _ in self?.dismiss() }, for: .touchUpInside)
         let swipe = UISwipeGestureRecognizer(target: self, action: #selector(dismiss))
         swipe.direction = .up
@@ -133,6 +131,9 @@ final class BrowserAppUpdateNotice: NSObject {
         card.contentView.addSubview(row)
         window.addSubview(card)
         banner = card
+        labels = (version, update, close)
+        let browser = window.rootViewController as? BrowserController
+        refreshLabels(language: browser?.interfaceLanguage ?? BrowserLocalization.deviceLanguage())
         let safe = window.safeAreaLayoutGuide
         let availableWidth = card.widthAnchor.constraint(equalTo: safe.widthAnchor, constant: -24)
         availableWidth.priority = .defaultHigh
@@ -155,9 +156,19 @@ final class BrowserAppUpdateNotice: NSObject {
         }
     }
 
+    func refreshLabels(language: String) {
+        guard let labels, var configuration = labels.update.configuration else { return }
+        let text = BrowserLocalization(language: language)
+        configuration.title = text.label("appUpdate.action")
+        configuration.subtitle = String(format: text.label("appUpdate.version"), labels.version)
+        labels.update.configuration = configuration
+        labels.close.accessibilityLabel = text.label("appUpdate.dismiss")
+    }
+
     @objc private func dismiss() {
         guard let card = banner else { return }
         banner = nil
+        labels = nil
         card.isUserInteractionEnabled = false
         if UIAccessibility.isReduceMotionEnabled { card.removeFromSuperview(); return }
         UIView.animate(withDuration: 0.2, delay: 0, options: [.curveEaseIn, .beginFromCurrentState]) {

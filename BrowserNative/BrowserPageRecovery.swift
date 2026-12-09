@@ -104,13 +104,14 @@ final class BrowserPageRecovery: NSObject, UIGestureRecognizerDelegate {
               browser.presentedViewController == nil, page === browser.currentRenderer,
               (try? AddressResolver.validated(browser.model.active.url)) != nil else { return }
         nextProbe = Date().addingTimeInterval(12)
+        let text = BrowserLocalization(language: browser.interfaceLanguage)
         let alert = UIAlertController(
-            title: NSLocalizedString("pageRecovery.title", value: "Page isn’t responding", comment: "Unresponsive website"),
-            message: NSLocalizedString("pageRecovery.message", value: "You can reopen the current page.", comment: "Website recovery"),
+            title: text.label("pageRecovery.title"),
+            message: text.label("pageRecovery.message"),
             preferredStyle: .alert
         )
-        alert.addAction(UIAlertAction(title: NSLocalizedString("pageRecovery.wait", value: "Wait", comment: "Cancel website recovery"), style: .cancel))
-        alert.addAction(UIAlertAction(title: NSLocalizedString("pageRecovery.restore", value: "Recover tab", comment: "Recover website tab"), style: .default) { [weak self, weak page] _ in
+        alert.addAction(UIAlertAction(title: text.label("pageRecovery.wait"), style: .cancel))
+        alert.addAction(UIAlertAction(title: text.label("pageRecovery.restore"), style: .default) { [weak self, weak page] _ in
             guard let page else { return }
             self?.restoreCurrentPage(page)
         })

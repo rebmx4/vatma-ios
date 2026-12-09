@@ -6,3 +6,17 @@
 "appUpdate.action" = "ATMAをアップデート";
 "appUpdate.version" = "バージョン%@が利用できます";
 "appUpdate.dismiss" = "アップデートのお知らせを閉じる";
+"externalLink.title" = "別のアプリを開きますか？";
+"externalLink.message" = "%1$@が%2$@リンクを開こうとしています。";
+"externalLink.website" = "このWebサイト";
+"externalLink.cancel" = "キャンセル";
+"externalLink.open" = "開く";
+"externalLink.unavailable" = "このリンクを開けるアプリがありません。";
+"startup.hint" = "この画面が再び表示される場合は、ATMAを完全に終了してから開き直してください。";
+"startup.tryAgain" = "再試行";
+"startup.loading" = "ATMAを読み込み中…";
+"startup.reopening" = "ATMAを開き直しています…";
+"startup.unavailable" = "ATMAを開けませんでした。";
+"startup.copyReport" = "レポートをコピー";
+"startup.copied" = "レポートをコピーしました";
+"startup.reportUnavailable" = "レポートを開けませんでした";
