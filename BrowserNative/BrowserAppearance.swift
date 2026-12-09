@@ -70,8 +70,7 @@ extension BrowserController {
             return UIColor(white: 244.0 / 255.0, alpha: 1)
         }
         view.backgroundColor = background
-        ui?.backgroundColor = background
-        ui?.scrollView.backgroundColor = background
+        ui?.applyBackdrop(background, overWebsite: mode == "browse" && panel == nil)
         view.window?.backgroundColor = background
         setNeedsStatusBarAppearanceUpdate()
     }

@@ -193,6 +193,23 @@ final class BrowserPreviewCompletionTests: XCTestCase {
         }
     }
 
+    func testBrowserChromeDoesNotPaintOverFixedWebsiteFooter() {
+        for webApp in [false, true] {
+            controller.model.tabs[0].webApp = webApp
+            controller.changed()
+            controller.view.layoutIfNeeded()
+            let chrome = controller.ui!
+            XCTAssertEqual(chrome.backgroundColor?.cgColor.alpha, 0)
+            XCTAssertEqual(chrome.scrollView.backgroundColor?.cgColor.alpha, 0)
+            XCTAssertEqual(chrome.underPageBackgroundColor?.cgColor.alpha, 0)
+            XCTAssertEqual(chrome.frame.minY + chrome.passthroughTop, page.frame.maxY, accuracy: 0.5)
+        }
+
+        controller.returnHome()
+        controller.view.layoutIfNeeded()
+        XCTAssertEqual(controller.ui.backgroundColor?.cgColor.alpha, 1)
+    }
+
     private func image(_ color: UIColor) -> UIImage {
         UIGraphicsImageRenderer(size: CGSize(width: 20, height: 20)).image { context in
             color.setFill(); context.fill(CGRect(x: 0, y: 0, width: 20, height: 20))

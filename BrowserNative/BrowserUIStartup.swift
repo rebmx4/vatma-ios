@@ -335,7 +335,7 @@ extension BrowserController {
         replacement.accessibilityIdentifier = "atma.ui"
         replacement.navigationDelegate = self
         replacement.isOpaque = false
-        replacement.backgroundColor = .systemBackground
+        replacement.scrollView.isOpaque = false
         replacement.scrollView.isScrollEnabled = false
         replacement.scrollView.contentInsetAdjustmentBehavior = .never
         let previous = ui
@@ -350,6 +350,7 @@ extension BrowserController {
         } else {
             browserViewport.addSubview(replacement)
         }
+        refreshNativeBackdrop()
         view.setNeedsLayout()
     }
 }

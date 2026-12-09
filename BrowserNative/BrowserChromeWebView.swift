@@ -9,6 +9,14 @@ final class BrowserChromeWebView: WKWebView {
         point.y >= passthroughTop && super.point(inside: point, with: event)
     }
 
+    func applyBackdrop(_ color: UIColor, overWebsite: Bool) {
+        // The top animation overhang shares space with the website below it.
+        let backdrop = overWebsite ? UIColor.clear : color
+        backgroundColor = backdrop
+        scrollView.backgroundColor = backdrop
+        underPageBackgroundColor = overWebsite ? .clear : nil
+    }
+
     func layout(in frame: CGRect, browsing: Bool, editing: Bool, footerHeight: CGFloat) {
         let overhang = UIAccessibility.isReduceMotionEnabled ? 0 : Self.animationOverhang
         let height = min(frame.height, editing ? max(264, footerHeight) : footerHeight + overhang)
