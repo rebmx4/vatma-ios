@@ -24,6 +24,16 @@ function event(type, props) {
   return Object.assign(new Event(type, {cancelable: true}), props);
 }
 
+const frames = new Map();
+let frameID = 0;
+globalThis.requestAnimationFrame = callback => { frames.set(++frameID, callback); return frameID; };
+globalThis.cancelAnimationFrame = id => frames.delete(id);
+function paint() {
+  const jobs = [...frames.values()];
+  frames.clear();
+  for (const job of jobs) job();
+}
+
 function setup(value) {
   const input = new AddressInput(value);
   const clear = new EventTarget();
@@ -37,18 +47,12 @@ function pointer(input, type, x, at) {
   input.dispatchEvent(touch);
 }
 
-function click(input, x, at) {
-  const tap = event('click', {detail: 1, clientX: x, clientY: 0});
-  Object.defineProperty(tap, 'timeStamp', {value: at});
-  input.dispatchEvent(tap);
-}
-
 function tap(input, x, at, selection = [x, x]) {
   pointer(input, 'pointerdown', x, at);
   input.focus();
   input.selection = selection;
   pointer(input, 'pointerup', x, at + 40);
-  click(input, x, at + 50);
+  paint();
 }
 
 test('a first short tap selects once and later taps leave native caret and word selection alone', () => {
@@ -71,9 +75,31 @@ test('a long press, drag, context menu, or cancelled pointer leaves native selec
     else if (gesture !== 'long press') pointer(input, gesture, 4, 20);
     const release = gesture === 'long press' ? 600 : 60;
     pointer(input, 'pointerup', 4, release);
-    click(input, 4, release + 10);
+    paint();
     assert.equal(input.selectCount, 0, gesture);
   }
+});
+
+test('a first touch still selects after focus moves the field before click', () => {
+  const {input} = setup('https://example.com/upload');
+  pointer(input, 'pointerdown', 4, 20);
+  pointer(input, 'pointerup', 4, 60);
+  input.focus();
+  input.selection = [4, 4];
+  paint();
+  assert.deepEqual(input.selection, [0, input.value.length]);
+});
+
+test('a second gesture cancels the selection scheduled by the first tap', () => {
+  const {input} = setup('https://example.com/upload');
+  pointer(input, 'pointerdown', 4, 20);
+  input.focus();
+  pointer(input, 'pointerup', 4, 60);
+  pointer(input, 'pointerdown', 8, 80);
+  input.selection = [8, 12];
+  paint();
+  assert.deepEqual(input.selection, [8, 12]);
+  assert.equal(input.selectCount, 0);
 });
 
 test('an empty field and keyboard focus do not call select', () => {

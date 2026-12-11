@@ -1,6 +1,24 @@
 export function selectAddressOnFirstTap(input, clearButton) {
-  let firstTap;
-  const resetTap = () => { firstTap = undefined; };
+  let firstTap, selectionFrame;
+  const resetTap = () => {
+    firstTap = undefined;
+    if (selectionFrame !== undefined) cancelAnimationFrame(selectionFrame);
+    selectionFrame = undefined;
+  };
+  function selectAfterTap(event) {
+    if (firstTap?.released === undefined || event.timeStamp - firstTap.released > 300 ||
+        input.ownerDocument.activeElement !== input) return;
+    resetTap();
+    const value = input.value;
+    if (!value) return;
+    // Focusing can move the toolbar before the browser dispatches click.
+    // Wait for caret placement once, cancelling on any new editing gesture.
+    selectionFrame = requestAnimationFrame(() => {
+      selectionFrame = undefined;
+      if (input.ownerDocument.activeElement === input && input.value === value &&
+          input.selectionStart === input.selectionEnd) input.select();
+    });
+  }
 
   input.addEventListener('pointerdown', event => {
     resetTap();
@@ -16,16 +34,12 @@ export function selectAddressOnFirstTap(input, clearButton) {
   input.addEventListener('pointerup', event => {
     if (firstTap?.id !== event.pointerId) return;
     if (event.timeStamp - firstTap.at > 250 || !withinTapDistance(event)) resetTap();
-    else firstTap.released = event.timeStamp;
+    else {
+      firstTap.released = event.timeStamp;
+      selectAfterTap(event);
+    }
   });
-  input.addEventListener('click', event => {
-    const tap = firstTap;
-    resetTap();
-    // Leave selection handles, the edit menu and keyboard input to WebKit.
-    if (event.detail > 0 && tap?.released !== undefined && event.timeStamp - tap.released <= 300 &&
-        input.value && input.ownerDocument.activeElement === input &&
-        input.selectionStart === input.selectionEnd) input.select();
-  });
+  input.addEventListener('focus', selectAfterTap);
   for (const type of ['blur', 'input', 'pointercancel', 'keydown', 'contextmenu']) {
     input.addEventListener(type, resetTap);
   }
