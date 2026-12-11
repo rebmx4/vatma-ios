@@ -38,6 +38,8 @@ export function installPressFeedback({menuDelay, editDelay}) {
     const linked=target.closest?.('label')?.control;
     const control=target.closest?.(controlSelector)||(linked?.matches(controlSelector)?linked:null);
     const field=!control&&target.closest?.('[data-press-input]');
+    // A transformed text field moves the native selection and edit-menu anchor.
+    if(field&&target.matches('input,textarea,[contenteditable]'))return;
     const button=control||field||target.closest?.('.app-item')?.querySelector('.app-tile');
     if(!button?.animate||button.matches(':disabled,[aria-disabled="true"],.scrim,.desktop-search-dismiss'))return;
     release(true);

@@ -282,6 +282,38 @@ test('fullscreen to PiP preserves the video through an intermediate inline event
  assert.equal(f.video.currentTime,20);
 });
 
+test('an inline pause delivered before fullscreen exit allows the same player to resume into PiP',async()=>{
+ const f=setup({hostname:'m.youtube.com'}),events=[];
+ f.context.webkit={messageHandlers:{atmaMedia:{postMessage:message=>events.push(message.mediaEvent)}}};
+ await f.api.command({type:'play'});
+ f.video.webkitPresentationMode='fullscreen';
+ f.video.dispatchEvent(new Event('webkitbeginfullscreen'));
+ f.video.webkitPresentationMode='inline';
+ f.nativePause();
+ assert.equal(f.api.state().fullscreenHandoff,true);
+ await f.video.play();
+ f.video.dispatchEvent(new Event('webkitendfullscreen'));
+ f.video.webkitPresentationMode='picture-in-picture';
+ f.video.dispatchEvent(new Event('webkitpresentationmodechanged'));
+ f.video.dispatchEvent(new Event('webkitendfullscreen'));
+ f.drainTimers();
+ assert.equal(f.api.state().pip,true);
+ assert.equal(f.api.state().paused,false);
+ assert.equal(f.video.currentTime,20);
+ assert.deepEqual(events.filter(Boolean),['presentation-fullscreen','presentation-inline','presentation-pip']);
+});
+
+test('a manual fullscreen pause does not give the website permission to resume',async()=>{
+ const f=setup();
+ await f.api.command({type:'play'});
+ f.video.webkitPresentationMode='fullscreen';
+ f.video.dispatchEvent(new Event('webkitbeginfullscreen'));
+ f.nativePause();
+ f.video.webkitPresentationMode='inline';
+ f.video.dispatchEvent(new Event('webkitendfullscreen'));
+ await assert.rejects(()=>f.video.play(),{name:'NotAllowedError'});
+});
+
 test('ordinary fullscreen exit still pauses when the hidden page does not enter PiP',async()=>{
  const f=setup(),clock={time:10000};
  f.context.Date={now:()=>clock.time};
@@ -340,6 +372,50 @@ test('PiP reports actual presentation and invalid commands/values reject',async(
  await assert.rejects(()=>f.api.command({type:'seek',seconds:NaN}));
  f.video.webkitSupportsPresentationMode=()=>false;f.video.webkitSetPresentationMode=undefined;
  await assert.rejects(()=>f.api.command({type:'pip'}));
+});
+
+test('a declined PiP request times out and the same button can open and close PiP ten times',async()=>{
+ const f=setup(),events=[];
+ f.context.webkit={messageHandlers:{atmaMedia:{postMessage:message=>events.push(message.mediaEvent)}}};
+ let calls=0;
+ f.video.webkitSetPresentationMode=mode=>{assert.equal(mode,'picture-in-picture');calls++;};
+ const failed=f.api.command({type:'pip'});
+ const repeated=f.api.command({type:'pip'});
+ assert.equal(calls,1);
+ assert.equal(f.api.pictureInPictureTarget(),f.video);
+ const rejection=assert.rejects(failed,/did not open/);
+ const repeatedRejection=assert.rejects(repeated,/did not open/);
+ f.drainTimers();
+ await Promise.all([rejection,repeatedRejection]);
+ assert.ok(events.includes('pip-request-timeout'));
+ await assert.rejects(()=>f.video.play(),{name:'NotAllowedError'});
+ for(let cycle=0;cycle<10;cycle++){
+  const opened=f.api.command({type:'pip'},f.api.pictureInPictureTarget());
+  f.video.webkitPresentationMode='picture-in-picture';
+  f.video.dispatchEvent(new Event('webkitpresentationmodechanged'));
+  assert.equal((await opened).pip,true);
+  assert.equal(f.api.pictureInPictureTarget(),null);
+  f.video.webkitPresentationMode='inline';
+  f.video.dispatchEvent(new Event('webkitpresentationmodechanged'));
+  assert.equal(f.api.pictureInPictureTarget(),f.video);
+ }
+});
+
+test('a hidden old PiP element does not block the visible player or reclaim its presentation',async()=>{
+ const f=setup(),Media=f.context.HTMLMediaElement;
+ await f.api.command({type:'pip'});
+ f.video.getBoundingClientRect=()=>({width:640,height:360,top:-800,bottom:-440});
+ const replacement=Object.assign(new Media(),{
+  tagName:'VIDEO',readyState:4,paused:true,duration:200,
+  webkitPresentationMode:'inline',webkitSupportsPresentationMode:()=>true,
+  webkitSetPresentationMode(mode){this.webkitPresentationMode=mode;},
+  getBoundingClientRect:()=>({width:640,height:360}),
+ });
+ f.document.querySelectorAll=()=>[f.video,replacement];
+ assert.equal(f.api.pictureInPictureTarget(),replacement);
+ assert.equal((await f.api.command({type:'pip'},replacement)).pip,true);
+ f.video.dispatchEvent(new Event('webkitpresentationmodechanged'));
+ assert.equal(f.api.element(),replacement);
 });
 
 test('the PiP overlay targets the displayed video when another media element is playing offscreen',()=>{

@@ -80,7 +80,7 @@ body[data-web-app=true][data-controls-collapsed=true] .shortcut-domain{
  opacity:1;visibility:visible;transform:translateX(-50%) scale(1);pointer-events:auto;
 }
 
-#address,#incognito-address{touch-action:manipulation;user-select:text;-webkit-user-select:text}
+#address,#incognito-address{touch-action:auto;user-select:text;-webkit-user-select:text;-webkit-touch-callout:default}
 .address-clear,#incognito-form .address-clear{display:none;place-items:center;flex:0 0 32px;width:32px;height:36px;padding:0;background:transparent;color:inherit;font-size:23px;line-height:1}
 .address-form:focus-within #address:not(:placeholder-shown)+.address-clear,#incognito-form:focus-within #incognito-address:not(:placeholder-shown)+.address-clear{display:grid}
 .page-translation-button{position:relative;flex:0 0 21px;height:34px;padding:0;background:transparent;color:inherit}

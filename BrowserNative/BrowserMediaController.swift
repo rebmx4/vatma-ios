@@ -39,9 +39,11 @@ final class BrowserMediaController: NSObject, WKScriptMessageHandler {
     var didChange: (() -> Void)?
     var isActive: ((WKWebView) -> Bool)?
     var didTrace: ((WKWebView, UUID, [String]) -> Void)?
+    var checkPageAfterPresentation: ((WKWebView) -> Void)?
     private static let pageTraceEvents: Set<String> = [
         "presentation-fullscreen", "presentation-pip", "presentation-inline",
         "pip-seek-web", "pip-seek-site", "pip-seeked",
+        "pip-request-timeout", "pip-request-rejected", "pip-element-detached", "fullscreen-handoff-expired",
     ]
     private var observers: [NSObjectProtocol] = []
     var state: [String: Any] {
@@ -63,6 +65,10 @@ final class BrowserMediaController: NSObject, WKScriptMessageHandler {
         self.init()
         isActive = { [weak browser] in browser?.currentRenderer === $0 }
         didChange = { [weak browser] in browser?.publish() }
+        checkPageAfterPresentation = { [weak browser] view in
+            guard let browser, browser.currentRenderer === view else { return }
+            browser.pageRecovery.checkVisiblePage()
+        }
         didTrace = { [weak browser] view, id, events in
             guard let browser, !browser.isPrivateRenderer(view) else { return }
             browser.uiStartup.recordMediaDiagnostics(id: id, events: events)
@@ -99,10 +105,20 @@ final class BrowserMediaController: NSObject, WKScriptMessageHandler {
                                          host: message.frameInfo.securityOrigin.host, port: message.frameInfo.securityOrigin.port),
               let body = message.body as? [String: Any], body["version"] as? Int == 1,
               let value = try? BrowserMediaPolicy.snapshot(body) else { return }
+        let isCurrentPage = isActive?(view) == true
+        guard owner === view || isCurrentPage else { return }
+        if let event = body["mediaEvent"] as? String, Self.pageTraceEvents.contains(event) {
+            recordTrace(event, from: view)
+            switch event {
+            case "presentation-inline", "pip-request-timeout", "pip-element-detached", "fullscreen-handoff-expired":
+                checkPageAfterPresentation?(view)
+            default: break
+            }
+        }
         let systemPresentation = value["pip"] as? Bool == true || value["fullscreen"] as? Bool == true
-        guard owner === view || (isActive?(view) == true && value["available"] as? Bool == true
-                                  && (value["paused"] as? Bool == false || systemPresentation)) else { return }
-        if let event = body["mediaEvent"] as? String, Self.pageTraceEvents.contains(event) { recordTrace(event, from: view) }
+            || value["fullscreenHandoff"] as? Bool == true
+        guard owner === view || (value["available"] as? Bool == true
+                                 && (value["paused"] as? Bool == false || systemPresentation)) else { return }
         accept(value, from: view)
     }
 
