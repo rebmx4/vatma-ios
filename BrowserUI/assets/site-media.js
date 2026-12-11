@@ -4,7 +4,7 @@ function installAtmaMediaPage(options = {}) {
   let pageVisible = options.visible !== false, screenLocked = options.screenLocked === true;
   let pipVideo = null, fullscreenVideo = null, pipHandoff = null, pipCloseTimer;
   let fullscreenExit = null;
-  let interruptedPlayback = null, recentYouTubeStart = null;
+  let interruptedPlayback = null, recentYouTubeStart = null, playlistHandoff = null;
   const mediaSession=navigator.mediaSession;
   let siteHandlesSeek=false, handlesPiPSeek=false, setSeekHandler;
   let gesture = 0, gestureUntil = 0, playWrapped = false;
@@ -184,6 +184,41 @@ function installAtmaMediaPage(options = {}) {
     recentYouTubeStart.retried=true;
     startPlayback(video).catch(()=>{}).finally(()=>report(true));
   }
+  function youtubePlaylist() {
+    if(!youtube||!background||!pageVisible||(!screenLocked&&!realHidden())||!location.href)return null;
+    const url=new URL(location.href);
+    const list=url.searchParams.get('list'), item=url.searchParams.get('v');
+    return url.pathname==='/watch'&&list&&item?{list,item}:null;
+  }
+  function playlistPlayer(video) {
+    return video.closest?.('ytm-player,#player-container-id')||
+      video.closest?.('#movie_player,.html5-video-player,.player-container');
+  }
+  function rememberPlaylistEnd(video) {
+    if(video.tagName!=='VIDEO'||!video.ended||!approved.has(video)||interruptedPlayback)return;
+    const playlist=youtubePlaylist();
+    if(playlist){
+      // A native pause event can arrive before ended. Record the grant before revoking the old video.
+      playlistHandoff={...playlist,video,player:playlistPlayer(video),source:video.currentSrc,duration:video.duration,deadline:Date.now()+15000};
+    }
+  }
+  function takePlaylistHandoff(video) {
+    if(!playlistHandoff||video.tagName!=='VIDEO'||video.ended||video.error)return false;
+    const handoff=playlistHandoff, playlist=youtubePlaylist();
+    if(Date.now()>handoff.deadline||playlist?.list!==handoff.list){
+      playlistHandoff=null;
+      return false;
+    }
+    if(video===handoff.video){
+      // YouTube can reuse its video and MSE URL before updating the watch URL.
+      const restarted=Number.isFinite(handoff.duration)&&video.currentTime<Math.min(2,handoff.duration/2);
+      if(playlist.item===handoff.item&&video.currentSrc===handoff.source&&!restarted)return false;
+    }else if(playlist.item===handoff.item||!handoff.player||playlistPlayer(video)!==handoff.player){
+      return false;
+    }
+    playlistHandoff=null;
+    return true;
+  }
   function keepPiPAudio(video) {
     const leavingPiP=pipHandoff===video||(pipVideo===video&&!inPiP(video));
     return leavingPiP&&approved.has(video)&&!video.paused&&!video.ended;
@@ -212,6 +247,7 @@ function installAtmaMediaPage(options = {}) {
     // revoke a newer explicit Play; real system/site pauses still revoke it.
     const systemPause=interruptedPlayback?.video===video&&interruptedPlayback.gesture===gesture;
     if(!systemPause&&(!guarded||video.paused||intent===playIntents.get(video))){
+      if(!guarded)rememberPlaylistEnd(video);
       // The pause may be delivered before the lock or visibility notification.
       const keepRecentStart=!guarded&&video.paused&&youTubeStartVideo()===video&&!recentYouTubeStart.retried;
       revoke(video,keepRecentStart);
@@ -223,11 +259,13 @@ function installAtmaMediaPage(options = {}) {
     report(true);
   }
   function stop(video) {
+    playlistHandoff=null;
     if(fullscreenExit?.video===video){fullscreenExit=null;updateSiteVisibility();}
     revoke(video);
     pauseFromGuard(video);
   }
   function allowPlay(video) {
+    if(!approved.has(video)&&takePlaylistHandoff(video))approve(video);
     const freshGesture=Date.now()<=gestureUntil && (!blockedAt.has(video)||gesture>blockedAt.get(video));
     // WKWebView's native JS evaluation forces transient activation even for
     // state reads. Only actual trusted page input grants first-play intent.
@@ -307,6 +345,7 @@ function installAtmaMediaPage(options = {}) {
     if(!pageVisible){
       gesturePlayer=null;
       recentYouTubeStart=null;
+      playlistHandoff=null;
       for(const video of document.querySelectorAll('video,audio')){
         const lockedHandoff=screenLocked&&pipHandoff===video;
         const interruptedInBackground=interruptedPlayback?.video===video&&realHidden();
@@ -345,7 +384,11 @@ function installAtmaMediaPage(options = {}) {
     if(inPiP(video)||inFullscreen(video))presentationChanged(video);
     video.addEventListener('play',event=>{enforcePlay(video,event);report(true);});
     video.addEventListener('pause',()=>didPause(video));
-    video.addEventListener('ended',()=>{revoke(video);report(true);});
+    video.addEventListener('ended',()=>{
+      // An earlier handler can already have loaded the next playlist video.
+      if(video.ended){rememberPlaylistEnd(video);revoke(video);}
+      report(true);
+    });
     for (const event of ['loadedmetadata','durationchange','seeked','ratechange']) video.addEventListener(event,()=>{
       if(video===pipVideo)updatePiPSeekHandler();
       report(true,event==='seeked'&&inPiP(video)?'pip-seeked':undefined);
@@ -362,6 +405,7 @@ function installAtmaMediaPage(options = {}) {
     });
   }
   function scan() {
+    if(playlistHandoff&&Date.now()>playlistHandoff.deadline)playlistHandoff=null;
     for(const video of document.querySelectorAll('video,audio'))watchMedia(video);
     if(fullscreenVideo?.isConnected===false)fullscreenVideo=null;
     if(pipHandoff?.isConnected===false)clearPiPHandoff(pipHandoff);
@@ -374,7 +418,7 @@ function installAtmaMediaPage(options = {}) {
   }
   function setBackground(value) {
     background = value === true;
-    if(!background)recentYouTubeStart=null;
+    if(!background){recentYouTubeStart=null;playlistHandoff=null;}
     updateSiteVisibility();
     report(true);
   }

@@ -53,6 +53,92 @@ test('YouTube keeps the first requested video when locking before metadata and w
  }
 });
 
+function lockedPlaylist() {
+ const f=setup({hostname:'m.youtube.com'});
+ const url=new URL('https://m.youtube.com/watch?v=first&list=RDfirst');
+ f.context.location.href=url.href;
+ return {...f, selectItem(id,list='RDfirst'){
+  url.searchParams.set('v',id);url.searchParams.set('list',list);
+  f.context.location.href=url.href;
+ }, finish({pauseFirst=true}={}){
+  f.video.ended=true;f.video.currentTime=f.video.duration;
+  if(pauseFirst)f.nativePause();
+  f.video.dispatchEvent(new Event('ended'));
+ }};
+}
+
+test('a YouTube playlist continues on the lock screen after the previous requested video ends',async()=>{
+ for(const pauseFirst of [true,false]){
+  const f=lockedPlaylist();
+  await f.api.command({type:'play'});
+  f.api.setScreenLocked(true);f.setHidden(true);
+  f.finish({pauseFirst});
+  f.selectItem('second');
+  Object.assign(f.video,{ended:false,paused:true,currentTime:0,currentSrc:'blob:https://m.youtube.com/second'});
+  await f.video.play();
+  assert.equal(f.video.paused,false);
+  f.finish();
+  f.selectItem('third');
+  Object.assign(f.video,{ended:false,paused:true,currentTime:0,currentSrc:'blob:https://m.youtube.com/third'});
+  await f.video.play();
+  assert.equal(f.video.paused,false);
+ }
+});
+
+test('a reused video tolerates the late end event and a watch URL update after playback',async()=>{
+ const f=lockedPlaylist();
+ await f.api.command({type:'play'});
+ f.api.setScreenLocked(true);
+ f.video.ended=true;f.video.currentTime=f.video.duration;
+ f.nativePause();
+ Object.assign(f.video,{ended:false,currentTime:0});
+ await f.video.play();
+ f.video.dispatchEvent(new Event('ended'));
+ await f.video.play();
+ assert.equal(f.video.paused,false);
+ f.selectItem('second');
+});
+
+test('a locked playlist can continue in a replacement video within the same YouTube player',async()=>{
+ const f=lockedPlaylist(),player={};
+ f.video.closest=()=>player;
+ await f.api.command({type:'play'});
+ f.api.setScreenLocked(true);
+ f.finish();f.selectItem('second');
+ const next=Object.assign(new f.context.HTMLMediaElement(),{
+  tagName:'VIDEO',readyState:0,paused:true,ended:false,currentTime:0,closest:()=>player,
+  getBoundingClientRect:()=>({width:640,height:360}),
+ });
+ f.document.querySelectorAll=()=>[next];
+ await next.play();
+ assert.equal(next.paused,false);
+});
+
+test('a finished playlist does not approve unrequested or unrelated playback on the lock screen',async()=>{
+ for(const reason of ['manual pause','pause during transition','disabled','tab hidden','different playlist','different player','expired','no playlist']){
+  const f=lockedPlaylist();
+  let now=1000;f.context.Date={now:()=>now};
+  const player={};f.video.closest=()=>player;
+  if(reason==='no playlist')f.context.location.href='https://m.youtube.com/watch?v=first';
+  await f.api.command({type:'play'});
+  f.api.setScreenLocked(true);f.setHidden(true);
+  if(reason==='manual pause')await f.api.command({type:'pause'});
+  if(reason==='disabled')f.api.setBackground(false);
+  if(reason==='tab hidden')f.api.setPageVisible(false);
+  f.finish();
+  if(reason==='pause during transition')await f.api.command({type:'pause'});
+  if(reason==='expired')now+=16000;
+  if(reason!=='no playlist')f.selectItem('second',reason==='different playlist'?'RDother':'RDfirst');
+  const next=Object.assign(new f.context.HTMLMediaElement(),{
+   tagName:'VIDEO',readyState:4,paused:true,ended:false,currentTime:0,closest:()=>reason==='different player'?{}:player,
+   getBoundingClientRect:()=>({width:640,height:360}),
+  });
+  f.document.querySelectorAll=()=>[next];
+  await assert.rejects(()=>next.play(),{name:'NotAllowedError'},reason);
+  assert.equal(next.paused,true,reason);
+ }
+});
+
 test('the real visibility transition can recover YouTube before iOS delivers the lock notification',async()=>{
  const f=setup({hostname:'m.youtube.com'});
  await f.api.command({type:'play'});
