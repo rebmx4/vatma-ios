@@ -1,146 +1,32 @@
 {
-  "name": "ATMA 2 - signed IPA and TestFlight upload",
-  "run-name": "ATMA signed build - ${{ inputs.revision }}",
+  "name": "Check ATMA 1.0.5 build 31 for App Store",
+  "run-name": "Check ATMA 1.0.5 build 31 for App Store",
   "on": {
     "workflow_dispatch": {
-      "inputs": {
-        "revision": {
-          "description": "Exact source SHA from successful native check artifact",
-          "required": true,
-          "type": "string"
-        },
-        "verified_run_id": {
-          "description": "Successful ATMA 1 GitHub Actions run ID",
-          "required": true,
-          "type": "string"
-        },
-        "upload_to_testflight": {
-          "description": "Upload binary to App Store Connect (separate owner authorization)",
-          "required": true,
-          "type": "boolean",
-          "default": false
-        }
-      }
+      "inputs": {}
     }
   },
-  "permissions": {
-    "contents": "read",
-    "actions": "read"
-  },
-  "concurrency": {
-    "group": "atma-signing",
-    "cancel-in-progress": false
-  },
-  "defaults": {
-    "run": {
-      "shell": "bash"
-    }
-  },
+  "permissions": {},
   "jobs": {
-    "ios": {
-      "name": "Verify provenance, sign and optionally upload",
-      "runs-on": "macos-26",
-      "timeout-minutes": 30,
-      "env": {
-        "DEVELOPER_DIR": "/Applications/Xcode_26.4.app/Contents/Developer",
-        "CM_BUILD_DIR": "${{ github.workspace }}",
-        "HOMEBREW_NO_AUTO_UPDATE": "1",
-        "PYTHONDONTWRITEBYTECODE": "1",
-        "SOURCE_REVISION": "${{ inputs.revision }}",
-        "VERIFIED_RUN_ID": "${{ inputs.verified_run_id }}"
-      },
+    "store": {
+      "runs-on": "ubuntu-latest",
+      "timeout-minutes": 13,
       "steps": [
         {
-          "name": "Checkout requested source",
-          "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-          "with": {
-            "ref": "${{ inputs.revision }}",
-            "persist-credentials": false
-          }
-        },
-        {
-          "name": "Use Python 3.12",
-          "uses": "actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1",
-          "with": {
-            "python-version": "3.12"
-          }
-        },
-        {
-          "name": "Fetch successful native run metadata",
+          "name": "Verify the binary, storefronts, automatic release and review status",
           "env": {
-            "GH_TOKEN": "${{ github.token }}"
-          },
-          "run": "[[ \"$SOURCE_REVISION\" =~ ^[a-f0-9]{40}$ ]]\n[[ \"$VERIFIED_RUN_ID\" =~ ^[1-9][0-9]*$ ]]\ntest \"$SOURCE_REVISION\" = \"$(git rev-parse HEAD)\"\nmkdir -p out\ncurl --fail --silent --show-error -H \"Authorization: Bearer $GH_TOKEN\" -H \"Accept: application/vnd.github+json\" \"https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs/$VERIFIED_RUN_ID\" -o out/native-run.json"
-        },
-        {
-          "name": "Download native verification evidence",
-          "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
-          "with": {
-            "name": "atma-native-${{ inputs.verified_run_id }}",
-            "run-id": "${{ inputs.verified_run_id }}",
-            "github-token": "${{ github.token }}",
-            "path": "out/verified-native"
-          }
-        },
-        {
-          "name": "Require successful native run and exact source SHA",
-          "run": "verified=\"$(python3 -B release/github_ci.py gate --run out/native-run.json --verified out/verified-native/verified-commit.txt --repository \"$GITHUB_REPOSITORY\" --run-id \"$VERIFIED_RUN_ID\" --revision \"$(git rev-parse HEAD)\")\"\nprintf \"ATMA_VERIFIED_COMMIT=%s\\n\" \"$verified\" >> \"$GITHUB_ENV\""
-        },
-        {
-          "name": "Require Apple signing secrets",
-          "env": {
-            "APP_STORE_CONNECT_ISSUER_ID": "${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}",
             "APP_STORE_CONNECT_KEY_IDENTIFIER": "${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}",
-            "APP_STORE_CONNECT_PRIVATE_KEY": "${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}",
-            "CERT_KEY_B64": "${{ secrets.CERT_KEY_B64 }}"
-          },
-          "run": "python3 - <<'PY'\nimport os\nnames = (\"APP_STORE_CONNECT_ISSUER_ID\", \"APP_STORE_CONNECT_KEY_IDENTIFIER\", \"APP_STORE_CONNECT_PRIVATE_KEY\", \"CERT_KEY_B64\")\nmissing = [name for name in names if not os.environ.get(name)]\nif missing:\n    raise SystemExit(\"Missing GitHub secrets: \" + \", \".join(missing))\nPY"
-        },
-        {
-          "name": "Apply existing revision gate",
-          "run": "bash release/ci.sh gate"
-        },
-        {
-          "name": "Validate sources and generate Xcode project",
-          "run": "bash release/ci.sh prepare"
-        },
-        {
-          "name": "Install pinned Apple signing tools in workspace",
-          "run": "python3 -m venv .cache/release-tools\n.cache/release-tools/bin/python -m pip install --disable-pip-version-check codemagic-cli-tools==0.70.0\nprintf \"%s\\n\" \"$GITHUB_WORKSPACE/.cache/release-tools/bin\" >> \"$GITHUB_PATH\""
-        },
-        {
-          "name": "Sign, archive, export and validate IPA",
-          "env": {
             "APP_STORE_CONNECT_ISSUER_ID": "${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}",
-            "APP_STORE_CONNECT_KEY_IDENTIFIER": "${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}",
-            "APP_STORE_CONNECT_PRIVATE_KEY": "${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}",
-            "CERT_KEY_B64": "${{ secrets.CERT_KEY_B64 }}"
-          },
-          "run": "bash release/ci.sh archive"
-        },
-        {
-          "name": "Upload validated binary to App Store Connect",
-          "if": "${{ inputs.upload_to_testflight }}",
-          "env": {
-            "APP_STORE_CONNECT_ISSUER_ID": "${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}",
-            "APP_STORE_CONNECT_KEY_IDENTIFIER": "${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}",
             "APP_STORE_CONNECT_PRIVATE_KEY": "${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}"
           },
-          "run": "app-store-connect publish --path \"out/ipa/ATMA.ipa\" --enable-package-validation"
-        },
-        {
-          "name": "Save signed IPA and validation logs",
-          "if": "${{ always() }}",
-          "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
-          "with": {
-            "name": "atma-signed-${{ github.run_id }}",
-            "path": "out/ipa/*.ipa\nout/*.json\nout/*.log\nout/build-number.txt",
-            "retention-days": 1,
-            "if-no-files-found": "warn",
-            "overwrite": true
-          }
+          "run": "node - <<'NODE'\nconst {createPrivateKey,sign}=require('node:crypto');\nconst e=process.env;\nconst enc=x=>Buffer.from(JSON.stringify(x)).toString('base64url');\nconst h=enc({alg:'ES256',kid:e.APP_STORE_CONNECT_KEY_IDENTIFIER,typ:'JWT'})+'.'+enc({iss:e.APP_STORE_CONNECT_ISSUER_ID,iat:Math.floor(Date.now()/1000)-5,exp:Math.floor(Date.now()/1000)+600,aud:'appstoreconnect-v1'});\nconst key=createPrivateKey(e.APP_STORE_CONNECT_PRIVATE_KEY.replace(/\\\\n/g,'\\n'));\nconst jwt=h+'.'+sign('sha256',Buffer.from(h),{key,dsaEncoding:'ieee-p1363'}).toString('base64url');\nconst app='6826668990';\nasync function req(path,method='GET',data){\n const r=await fetch('https://api.appstoreconnect.apple.com/v1'+path,{method,redirect:'error',signal:AbortSignal.timeout(30000),headers:{Authorization:'Bearer '+jwt,'Content-Type':'application/json'},body:data?JSON.stringify({data}):undefined});\n if(r.status===204)return null;\n const j=await r.json();\n if(!r.ok)throw Error(method+' '+path.split('?')[0]+' '+r.status+' '+(j.errors||[]).map(x=>[x.code,x.source?.pointer]).join(','));\n return j.data;\n}\n\n\n\n\n\n\n\nconst desired='1f8ad428-b11a-4e04-9366-e3d1ead8a1a8';\nconst state=r=>r.attributes.appVersionState||r.attributes.appStoreState;\nasync function optional(path){try{return await req(path);}catch(e){if(e.message.includes(' 404 '))return null;throw e;}}\nasync function main(){\n const [a,b,p,o,beta,versions,reviews]=await Promise.all([\n req('/apps/'+app),req('/builds/'+desired),req('/builds/'+desired+'/preReleaseVersion'),req('/builds/'+desired+'/app'),\n req('/builds/'+desired+'/buildBetaDetail'),req('/apps/'+app+'/appStoreVersions?filter[platform]=IOS&limit=50'),\n req('/apps/'+app+'/reviewSubmissions?filter[platform]=IOS&include=appStoreVersionForReview&limit=50')]);\n if(a.attributes.bundleId!=='ru.atma.browser'||o.id!==app||p.attributes.platform!=='IOS'||p.attributes.version!=='1.0.5'||b.attributes.version!=='31'||b.attributes.processingState!=='VALID'||b.attributes.expired||b.attributes.buildAudienceType!=='APP_STORE_ELIGIBLE') throw Error('Wrong or unavailable ATMA 1.0.5 binary');\n console.log('ATMA_BINARY '+JSON.stringify({app,version:p.attributes.version,number:b.attributes.version,eligible:b.attributes.buildAudienceType,processing:b.attributes.processingState,beta:beta.attributes.externalBuildState}));\n for(const v of versions.filter(x=>['1.0.4','1.0.5'].includes(x.attributes.versionString))){\n  const path='/appStoreVersions/'+v.id;\n  const [selected,locales]=await Promise.all([optional(path+'/build'),req(path+'/appStoreVersionLocalizations?limit=50')]);\n  console.log('ATMA_STORE '+JSON.stringify({id:v.id,version:v.attributes.versionString,state:state(v),release:v.attributes.releaseType,number:selected?.attributes.version,exact:selected?.id===desired,locales:locales.map(x=>x.attributes.locale).sort(),whatsNew:locales.filter(x=>x.attributes.whatsNew?.trim()).length}));\n  if(v.attributes.versionString==='1.0.5'&&selected&&selected.id!==desired)throw Error('Different iOS binary is selected');\n }\n for(const r of reviews.filter(x=>!['COMPLETE','CANCELED'].includes(x.attributes.state))){\n  const items=await req('/reviewSubmissions/'+r.id+'/items?include=appStoreVersion&limit=50');\n  console.log('ATMA_REVIEW '+JSON.stringify({id:r.id,state:r.attributes.state,submitted:r.attributes.submittedDate,versions:items.map(x=>x.relationships?.appStoreVersion?.data?.id),itemCount:items.length}));\n }\n}\nmain().catch(e=>{console.error('ATMA_CHECK_ERROR',e.message);process.exitCode=1;});\nNODE"
         }
-      ]
+      ],
+      "permissions": {}
     }
+  },
+  "concurrency": {
+    "group": "atma-app-store-production",
+    "cancel-in-progress": false
   }
 }
