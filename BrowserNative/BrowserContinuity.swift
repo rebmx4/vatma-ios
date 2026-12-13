@@ -76,7 +76,10 @@ final class BrowserContinuity {
             finishRestoring()
         }
         if let frame = visibleFrame, privateScreen || browser.panel != nil
-            || (frame.tabID == nil && browser.mode != "home") { removeFrame() }
+            || (frame.tabID == nil && browser.mode != "home")
+            || (frame.tabID != nil && (browser.mode != "browse" || frame.tabID != tab.id || frame.url != tab.url)) {
+            removeFrame()
+        }
     }
 
     func prepareFrame(in container: UIView) {
@@ -95,21 +98,38 @@ final class BrowserContinuity {
         guard let frame = visibleFrame else { return }
         let dark = browser.traitCollection.userInterfaceStyle == .dark
         let size = browser.view.bounds.size
-        imageView.frame = frame.rect
+        if let container = imageView.superview {
+            imageView.frame = browser.view.convert(frame.rect, to: container)
+        }
         imageView.isHidden = abs(frame.screenSize.width - size.width) > 1
             || abs(frame.screenSize.height - size.height) > 1 || frame.dark != dark
-        if frame.tabID != nil, imageView.superview === browser.view, let webView = browser.currentRenderer {
-            let pageRect = webView.convert(webView.bounds, to: browser.view)
+        if frame.tabID != nil, imageView.superview === browser.browserViewport {
+            guard let page = browser.currentRenderer, page.superview === browser.browserViewport,
+                  frame.tabID == browser.model.activeTabId, frame.url == browser.model.active.url else {
+                removeFrame()
+                return
+            }
+            let pageRect = page.convert(page.bounds, to: browser.view)
             imageView.isHidden = imageView.isHidden || !pageRect.insetBy(dx: -1, dy: -1).contains(frame.rect)
         }
     }
 
     func interfaceReady() {
-        guard visibleFrame != nil, !imageView.isHidden else {
+        guard let frame = visibleFrame, !imageView.isHidden else {
             removeFrame()
             return
         }
-        browser.view.addSubview(imageView)
+        if frame.tabID == nil {
+            browser.view.addSubview(imageView)
+        } else {
+            guard let page = browser.currentRenderer, page.superview === browser.browserViewport,
+                  frame.tabID == browser.model.activeTabId, frame.url == browser.model.active.url else {
+                removeFrame()
+                return
+            }
+            // The website snapshot must stay beneath the live address bar and glass.
+            browser.browserViewport.insertSubview(imageView, aboveSubview: page)
+        }
         layoutFrame()
         if restoring == nil { fadeFrame(); return }
         frameTimeout?.cancel()

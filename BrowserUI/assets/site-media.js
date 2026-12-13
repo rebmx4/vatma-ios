@@ -42,6 +42,9 @@ function installAtmaMediaPage(options = {}) {
     return()=>document.hidden===true;
   })();
   const youtube = ['youtube.com','www.youtube.com','m.youtube.com','music.youtube.com'].includes(location.hostname);
+  const vkClipsHost = /^(?:(?:m|www)\.)?(?:vk\.com|vk\.ru|vkvideo\.ru)$/.test(location.hostname);
+  const vkClipStarts = new WeakMap();
+  let playingVKClip;
   let fullscreenPiPGuard=false, fullscreenOrigin=null;
   const modeEvent='webkitpresentationmodechanged';
   const processedModes=new WeakSet();
@@ -368,6 +371,32 @@ function installAtmaMediaPage(options = {}) {
   function inlineVisible(video) {
     return pageVisible && !realHidden() && (video.tagName==='AUDIO' || elementOnScreen(video));
   }
+  function allowVKClipStart(video, freshGesture) {
+    if (!vkClipsHost || !/^\/(?:clip-?\d+_\d+|clips(?:\/[^/]+)?)\/?$/.test(location.pathname)) return false;
+    if (video.tagName !== 'VIDEO' || video.isConnected === false || video.ended || video.error ||
+        !pageVisible || realHidden() || screenLocked || interruptedPlayback) return false;
+    const player = video.closest('[data-testid="clips-player"][data-clip-id]');
+    if (player?.getAttribute('data-active') !== 'true' || !elementOnScreen(player)) return false;
+    // VK hides the video under its poster until playback starts.
+    const frame = player.getBoundingClientRect();
+    const centerX = window.innerWidth / 2, centerY = window.innerHeight / 2;
+    if (!(frame.width >= 100 && frame.height >= 100 &&
+          frame.left <= centerX && frame.right > centerX && frame.top <= centerY && frame.bottom > centerY)) return false;
+    const source = video.currentSrc || video.src;
+    if (!source) return false;
+    const clipID = player.getAttribute('data-clip-id');
+    const previous = vkClipStarts.get(video);
+    // A user pause on this clip survives a replay request without a new gesture.
+    if (blockedAt.has(video) && !freshGesture &&
+        (!previous || (previous.clipID === clipID && previous.source === source))) return false;
+    if (playingVKClip && playingVKClip !== video && !playingVKClip.paused) {
+      if (inPiP(playingVKClip) || inFullscreen(playingVKClip) || enteringPiP(playingVKClip)) return false;
+      stop(playingVKClip);
+    }
+    vkClipStarts.set(video, {clipID, source});
+    playingVKClip = video;
+    return true;
+  }
   function approve(video) { approved.add(video);requested.add(video);blockedAt.delete(video);playIntents.set(video,{}); }
   function rememberYouTubeStart(video) {
     if(youtube&&background&&video.tagName==='VIDEO'&&!inPiP(video)&&pageVisible&&!screenLocked&&!realHidden()){
@@ -549,6 +578,7 @@ function installAtmaMediaPage(options = {}) {
     }
     if(!approved.has(video)&&takePlaylistHandoff(video))approve(video);
     const freshGesture=Date.now()<=gestureUntil && (!blockedAt.has(video)||gesture>blockedAt.get(video));
+    if (fromSite && !approved.has(video) && allowVKClipStart(video, freshGesture)) approve(video);
     // WKWebView's native JS evaluation forces transient activation even for
     // state reads. Only actual trusted page input grants first-play intent.
     const stream=video.srcObject,localCapture=stream && capturedStreams.has(stream) && stream.getTracks().some(track=>track.readyState==='live');

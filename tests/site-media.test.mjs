@@ -42,6 +42,59 @@ function setup({queuedMediaEvents=false,mediaDevices,mediaSession,hostname='exam
  return{context,document,video,drainTimers,api:context.__atmaMediaPage,setHidden(value){hidden=value;document.dispatchEvent(new Event('visibilitychange'));},mutate(...addedNodes){observer([{addedNodes}]);},trustedInput(target,type='pointerup'){for(const callback of inputs.get(type)||[])callback({isTrusted:true,target});},nativePlay(){video.paused=false;const fire=()=>{for(const callback of listeners.get('play')||[])callback({isTrusted:true});};if(queuedMediaEvents)pendingMediaEvents.push(fire);else fire();},nativePause(){video.paused=true;emit(video,'pause');},flushNextMediaEvent(){pendingMediaEvents.shift()?.();},flushMediaEvents(){let count=0;while(pendingMediaEvents.length){if(++count>30)throw Error('Media event loop did not settle');pendingMediaEvents.shift()();}} };
 }
 
+test('VK Clips starts the current clip under its poster and keeps adjacent clips paused', async () => {
+ const {api,context,document,video}=setup({hostname:'m.vk.ru'});
+ Object.assign(context,{innerWidth:390,innerHeight:660});
+ context.location.pathname='/clip-12_34';
+ const rect = top => ({width:390,height:660,top,left:0,right:390,bottom:top+660});
+ const root = (id, active, top) => ({
+  parentElement:null, active, id, top,
+  getAttribute(name){return name==='data-active' ? String(this.active) : this.id;},
+  getBoundingClientRect(){return rect(this.top);}
+ });
+ const first=root('-12_34',true,0), next=root('-12_35',false,660);
+ const nextVideo=new context.HTMLMediaElement();
+ for (const [element, player] of [[video,first],[nextVideo,next]]) {
+  Object.assign(element,{tagName:'VIDEO',paused:true,currentSrc:'blob:'+player.id,parentElement:player,
+   closest:()=>player,getBoundingClientRect:()=>player.getBoundingClientRect()});
+ }
+ // The poster exposes the player container, but the video has opacity 0.
+ context.getComputedStyle=e=>({opacity:e===video||e===nextVideo?'0':'1',visibility:'visible',display:'block'});
+ document.querySelectorAll=()=>[video,nextVideo];
+ await assert.rejects(nextVideo.play(),{name:'NotAllowedError'});
+ await video.play();
+ assert.equal(video.paused,false);
+ video.pause();
+ await assert.rejects(video.play(),{name:'NotAllowedError'});
+ await api.command({type:'play'});
+ context.location.pathname='/clip-12_35';
+ Object.assign(first,{active:false,top:-660});
+ Object.assign(next,{active:true,top:0});
+ await nextVideo.play();
+ assert.equal(nextVideo.paused,false);
+ assert.equal(video.paused,true);
+ api.setPageVisible(false);
+ await assert.rejects(nextVideo.play(),{name:'NotAllowedError'});
+});
+
+test('VK Clips playback requires the confirmed host, route and active player', async () => {
+ for (const [hostname,pathname,active,locked] of [
+  ['vk.ru.example.org','/clips',true,false],
+  ['m.vk.ru','/video-12_34',true,false],
+  ['m.vk.ru','/clips',false,false],
+  ['m.vk.ru','/clips',true,true]
+ ]) {
+  const {api, context,video}=setup({hostname});
+  Object.assign(context,{innerWidth:390,innerHeight:660});
+  context.location.pathname=pathname;
+  const player={getBoundingClientRect:()=>({width:390,height:660,left:0,right:390,top:0,bottom:660}),
+   getAttribute:name=>name==='data-active'?String(active):'-12_34'};
+  Object.assign(video,{currentSrc:'blob:-12_34',closest:()=>player});
+  api.setScreenLocked(locked);
+  await assert.rejects(video.play(),{name:'NotAllowedError'},hostname+pathname);
+ }
+});
+
 function fullscreenFixture(options={}) {
  const f=setup({hostname:'m.youtube.com',fullscreenPiPGuard:true,...options});
  const messages=[];
