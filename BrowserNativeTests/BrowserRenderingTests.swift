@@ -313,7 +313,7 @@ final class BrowserRenderingTests: XCTestCase {
             try await waitFor("document.body.dataset.nativeIsland === 'true'", in: controller.ui)
         }
         XCTAssertEqual(page.frame.maxY, controller.browserViewport.bounds.height, accuracy: 1)
-        try await verifyCompactIsland(over: page)
+        try await verifyOrdinaryToolbar(over: page)
         try await verifyAppMenu(over: page)
         _ = try await rpc("home")
         try await waitFor("!document.body.dataset.nativeIsland", in: controller.ui)
@@ -381,7 +381,7 @@ final class BrowserRenderingTests: XCTestCase {
         let details = try? await script("""
             const rect = element => element ? element.getBoundingClientRect().toJSON() : null;
             const v = document.querySelector('video'), desktop = document.getElementById('apps');
-            return JSON.stringify({url:location.href,ready:document.readyState,mediaBridge:!!window.__atmaMediaPage,mediaVisible:window.__fixturePageVisible,mediaEvents:window.__fixtureMediaEvents,
+            return JSON.stringify({url:location.href,ready:document.readyState,nav:rect(document.querySelector('nav')),scale:visualViewport.scale,height:visualViewport.height,mediaBridge:!!window.__atmaMediaPage,mediaVisible:window.__fixturePageVisible,mediaEvents:window.__fixtureMediaEvents,
               video:v?{ready:v.readyState,network:v.networkState,paused:v.paused,time:v.currentTime,error:v.error?.code}:null,
               viewport:{width:innerWidth,height:innerHeight},mode:document.body.dataset.mode,surface:document.body.dataset.surface,
               desktop:{rect:rect(desktop),scrollLeft:desktop?.scrollLeft,pages:desktop?.children.length},

@@ -8,7 +8,7 @@ export function observeSiteIsland(api) {
   let revision=0,frame=0,last='',retries=0;
   function measure(){
     frame=0;
-    const webApp=body.dataset.webApp==='true', collapsed=body.dataset.controlsCollapsed==='true';
+    const webApp=body.dataset.webApp==='true', collapsed=webApp&&body.dataset.controlsCollapsed==='true';
     const show=body.dataset.surface==='site'&&overlay.hidden&&document.activeElement!==document.getElementById('address');
     const target=collapsed?pill:island;
     // Press feedback briefly scales the button. A state poll during that
@@ -25,8 +25,7 @@ export function observeSiteIsland(api) {
     if(last)retries=0;
     last=key;
     const request=++revision;
-    // Keep the previous native plate during a morph. Drawing the fallback on
-    // top for just one frame makes the pill flash as the two rows shrink.
+    // Keep the native plate while its geometry is being adjusted.
     const useGlass=visible&&!opaque.matches&&(!webApp||collapsed);
     if(!useGlass)delete body.dataset.nativeIsland;
     api('appearance/island',geometry).then(active=>{

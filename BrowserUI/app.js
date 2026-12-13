@@ -544,13 +544,14 @@ function consume(next) {
   if(Array.isArray(next.profiles))profiles=next.profiles;
   if(previousMode===undefined&&next.mode==='home')chooseDesktopSurface(next.activeTabId);
   document.body.dataset.mode = next.mode;
-  document.body.dataset.webApp=String(Boolean(next.webApp));
+  const shortcut=next.mode==='browse'&&next.webApp===true;
+  document.body.dataset.webApp=String(shortcut);
   document.body.dataset.privateBrowsing=String(next.privateBrowsing===true);
   $('search-symbol').innerHTML=icon(next.privateBrowsing===true?'incognito':'search');
   const privateDevice=profiles.find(profile=>profile.id===next.profileId);
   $('incognito-device').innerHTML=`${icon(privateDevice?.family==='Компьютер'?'computer':privateDevice?.family==='iPad'?'tablet':'phone')}<span>${escape(privateDevice?.name||next.deviceName)}</span>${icon('down')}`;
-  // Keep both rows anchored while the native glass moves between their bounds and the pill.
-  const collapsed=next.mode==='browse'&&next.controlsCollapsed===true&&!next.loading&&!next.panel&&document.activeElement!==$('address');
+  // A regular tab always keeps both rows, even after a collapsed shortcut.
+  const collapsed=shortcut&&next.controlsCollapsed===true&&!next.loading&&!next.panel&&document.activeElement!==$('address');
   document.body.dataset.controlsCollapsed=String(collapsed);
   $('address-form').inert=$('browser-nav').inert=collapsed;
   if(Number.isFinite(barHeight))document.documentElement.style.setProperty('--bar-height',`min(100vh, ${barHeight}px)`);
@@ -569,9 +570,9 @@ function consume(next) {
   const domainButton=$('shortcut-domain');
   domainButton.inert=!collapsed;
   domainButton.setAttribute('aria-expanded',String(!collapsed));
-  const search=next.mode==='browse'&&typeof next.searchQuery==='string'?next.searchQuery.trim():'';
+  const search=shortcut&&typeof next.searchQuery==='string'?next.searchQuery.trim():'';
   let caption=search;
-  if(next.mode==='browse'&&!caption){
+  if(shortcut&&!caption){
     caption=next.siteName||'ATMA';
     try{caption=new URL(next.url).hostname||caption;}catch{}
   }

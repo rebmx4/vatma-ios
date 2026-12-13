@@ -8,7 +8,7 @@ extension BrowserController {
     }
 
     var controlsCollapsed: Bool {
-        mode == "browse" && panel == nil && addressEditingTabID == nil &&
+        webApp && panel == nil && addressEditingTabID == nil &&
             shortcutToolbar.collapsed && !currentPageIsLoading
     }
 
@@ -25,7 +25,7 @@ extension BrowserController {
     func layoutWebsite(_ page: WKWebView, in bounds: CGRect) {
         guard bounds.height > 0, bounds.width > 0 else { return }
         let maximum = min(expandedFooterHeight, max(0, bounds.height - 1))
-        let minimum = min(compactFooterHeight, maximum)
+        let minimum = webApp ? min(compactFooterHeight, maximum) : maximum
         let bottom = controlsCollapsed ? minimum : maximum
         var frame = bounds
         var scrollMargin = bottom
@@ -33,7 +33,7 @@ extension BrowserController {
             let large = UIEdgeInsets(top: 0, left: 0, bottom: maximum, right: 0)
             let small = UIEdgeInsets(top: 0, left: 0, bottom: minimum, right: 0)
             if page.frame != frame { page.frame = frame }
-            if minimum < maximum && (page.minimumViewportInset != small || page.maximumViewportInset != large) {
+            if page.minimumViewportInset != small || page.maximumViewportInset != large {
                 page.setMinimumViewportInset(small, maximumViewportInset: large)
             }
             let inset = controlsCollapsed ? small : large
