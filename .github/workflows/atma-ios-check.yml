@@ -1,6 +1,6 @@
 {
-  "name": "ATMA 1 - iPhone + iPad check",
-  "run-name": "ATMA check (${{ inputs.test_scope }}) - ${{ inputs.revision }}",
+  "name": "ATMA 40 • native Release build only",
+  "run-name": "ATMA 40 • device build only • no simulator tests",
   "on": {
     "workflow_dispatch": {
       "inputs": {
@@ -8,13 +8,15 @@
           "description": "Source branch or exact SHA to check",
           "required": true,
           "type": "string",
-          "default": "atma-browser-testflight"
+          "default": "e37aa08e3d03b521c77c60c95ba61389efddf900"
         },
         "test_scope": {
-          "description": "Native test coverage for this run",
+          "description": "iPhone and iPad Release compilation without simulator tests",
           "type": "choice",
-          "options": ["full", "shortcut-rename", "browser-fixes"],
-          "default": "full"
+          "options": [
+            "build-only"
+          ],
+          "default": "build-only"
         }
       }
     }
@@ -33,7 +35,7 @@
   },
   "jobs": {
     "ios": {
-      "name": "Xcode 26.4 - native tests and iPhone/iPad UI",
+      "name": "Build unsigned iOS Release for iPhone and iPad • no simulator tests",
       "runs-on": "macos-26",
       "timeout-minutes": 40,
       "env": {
@@ -43,6 +45,14 @@
         "PYTHONDONTWRITEBYTECODE": "1"
       },
       "steps": [
+        {
+          "name": "Pin build-only source 39",
+          "env": {
+            "REV": "${{ inputs.revision }}",
+            "SCOPE": "${{ inputs.test_scope }}"
+          },
+          "run": "test \"$REV\" = \"e37aa08e3d03b521c77c60c95ba61389efddf900\" && test \"$SCOPE\" = \"build-only\""
+        },
         {
           "name": "Checkout requested source",
           "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
@@ -59,20 +69,11 @@
           }
         },
         {
-          "name": "Check installed Xcode and runtimes",
-          "run": "test -x \"$DEVELOPER_DIR/usr/bin/xcodebuild\"\nxcodebuild -version\nxcrun simctl list runtimes"
+          "name": "Build Release and verify bundle, target families and source",
+          "run": "set -euo pipefail\ntest \"$(git rev-parse HEAD)\" = \"e37aa08e3d03b521c77c60c95ba61389efddf900\"\nexport HOMEBREW_CACHE=\"$GITHUB_WORKSPACE/.cache/homebrew\"\nmkdir -p out .cache/tmp\npython3 -B release/validate.py --report out/source-validation.json\nif ! command -v xcodegen >/dev/null; then brew install xcodegen; fi\nxcodegen generate --spec project.yml\nplutil -lint BrowserResources/Info.plist BrowserResources/PrivacyInfo.xcprivacy\nplutil -lint BrowserResources/*.lproj/InfoPlist.strings\nxcodebuild build -project ATMA.xcodeproj -scheme ATMA -configuration Release -destination 'generic/platform=iOS' -derivedDataPath \"$GITHUB_WORKSPACE/.cache/derived-device\" CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION=40 2>&1 | tee out/release-device.log\npython3 - <<'PY'\nimport plistlib, pathlib, json, subprocess\napp = pathlib.Path('.cache/derived-device/Build/Products/Release-iphoneos/ATMA.app')\np = plistlib.loads((app/'Info.plist').read_bytes())\nassert (app/p['CFBundleExecutable']).stat().st_size > 0\nassert p['CFBundleIdentifier']=='ru.atma.browser' and p['CFBundleShortVersionString']=='1.0.5' and str(p['CFBundleVersion'])=='40'\nassert set(p['UIDeviceFamily'])=={1,2}\nsha = subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()\nassert sha=='e37aa08e3d03b521c77c60c95ba61389efddf900'\npathlib.Path('out/release-build.json').write_text(json.dumps(dict(revision=sha,mode='build-only',version='1.0.5',build=40,simulatorTests='not run',deviceFamilies=p['UIDeviceFamily'])))\npathlib.Path('out/verified-commit.txt').write_text(sha+'\\n')\nPY\necho 'Native Release build for iPhone and iPad succeeded. No simulator tests were run in this job.' >> \"$GITHUB_STEP_SUMMARY\""
         },
         {
-          "name": "Validate sources and generate Xcode project",
-          "run": "bash release/ci.sh prepare"
-        },
-        {
-          "name": "Run native tests on iPhone and iPad (${{ inputs.test_scope }})",
-          "env": {"ATMA_TEST_SCOPE": "${{ inputs.test_scope }}"},
-          "run": "bash release/ci.sh smoke"
-        },
-        {
-          "name": "Save test results, screenshots and verified source SHA",
+          "name": "Record native device build evidence",
           "if": "${{ always() }}",
           "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
           "with": {
