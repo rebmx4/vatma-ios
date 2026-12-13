@@ -209,7 +209,7 @@ final class BrowserPreviewCompletionTests: XCTestCase {
         }
     }
 
-    func testBrowserChromeDoesNotPaintOverFixedWebsiteFooter() {
+    func testBrowserChromeReservesWebsiteMenuSpaceWhileKeepingThePageBehindGlass() {
         for webApp in [false, true] {
             controller.model.tabs[0].webApp = webApp
             controller.changed()
@@ -218,12 +218,38 @@ final class BrowserPreviewCompletionTests: XCTestCase {
             XCTAssertEqual(chrome.backgroundColor?.cgColor.alpha, 0)
             XCTAssertEqual(chrome.scrollView.backgroundColor?.cgColor.alpha, 0)
             XCTAssertEqual(chrome.underPageBackgroundColor?.cgColor.alpha, 0)
-            XCTAssertEqual(chrome.frame.minY + chrome.passthroughTop, page.frame.maxY, accuracy: 0.5)
+            let bottom = controller.browserViewport.bounds.height
+            XCTAssertEqual(chrome.frame.maxY, bottom, accuracy: 0.5)
+            if #available(iOS 26.0, *) {
+                XCTAssertEqual(page.frame.maxY, bottom, accuracy: 0.5)
+                XCTAssertEqual(page.obscuredContentInsets.bottom, controller.expandedFooterHeight, accuracy: 0.5)
+                XCTAssertEqual(page.minimumViewportInset.bottom, controller.compactFooterHeight, accuracy: 0.5)
+                XCTAssertEqual(page.maximumViewportInset.bottom, controller.expandedFooterHeight, accuracy: 0.5)
+            }
+            let original = page.frame
+            controller.trackToolbar(from: 0, to: 45, top: 0, bottom: 512)
+            controller.view.layoutIfNeeded()
+            XCTAssertTrue(controller.controlsCollapsed)
+            if #available(iOS 26.0, *) {
+                XCTAssertEqual(page.frame, original)
+                XCTAssertEqual(page.obscuredContentInsets.bottom, controller.compactFooterHeight, accuracy: 0.5)
+                XCTAssertEqual(page.scrollView.contentInset.bottom, controller.compactFooterHeight, accuracy: 0.5)
+            }
+            controller.trackToolbar(from: 45, to: 16, top: 0, bottom: 512)
+            controller.view.layoutIfNeeded()
+            XCTAssertFalse(controller.controlsCollapsed)
         }
 
         controller.returnHome()
         controller.view.layoutIfNeeded()
         XCTAssertEqual(controller.ui.backgroundColor?.cgColor.alpha, 1)
+    }
+
+    func testMediaVisibilityIsIndependentOfTheTemporaryAVKitViewState() {
+        page.isHidden = true
+        XCTAssertTrue(controller.isMediaPageVisible(page))
+        controller.mode = "home"
+        XCTAssertFalse(controller.isMediaPageVisible(page))
     }
 
     private func image(_ color: UIColor) -> UIImage {

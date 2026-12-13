@@ -167,6 +167,68 @@ test('native video controls get a nearby window button and reinstall does not du
  f.run();assert.equal(f.nodes.filter(n=>n.tagName==='BUTTON').length,1);
 });
 
+test('a stale fullscreen video element never becomes the parent of the inline PiP button',()=>{
+ const f=fixture({hostname:'m.youtube.com'}),host=f.nodes.find(node=>node.id==='atma-video-controls');
+ f.context.document.fullscreenElement=f.video;
+ f.tick();
+ assert.equal(host.parentElement,f.context.document.documentElement);
+ const player=f.video.parentElement;
+ player.contains=element=>element===f.video;
+ f.context.document.fullscreenElement=player;
+ f.tick();
+ assert.equal(host.parentElement,player);
+ f.context.document.fullscreenElement=null;
+ f.tick();
+ assert.equal(host.parentElement,f.context.document.documentElement);
+});
+
+test('30 mobile YouTube system PiP and rapid-tap cycles keep one usable overlay and user playback intent',async()=>{
+ const f=fixture({hostname:'m.youtube.com'}),{context,video}=f;
+ const {document}=context,button=f.button(),host=f.nodes.find(node=>node.id==='atma-video-controls');
+ let now=5000,plays=0,pauses=0;
+ context.Date={now:()=>now};
+ delete context.__atmaMediaPage;
+ Object.assign(video,{duration:800,currentTime:10,webkitSupportsPresentationMode:()=>true,
+    play(){plays++;this.paused=false;return Promise.resolve();},pause(){pauses++;this.paused=true;},
+    webkitSetPresentationMode(mode){f.calls.push(mode);this.webkitPresentationMode=mode;}});
+ const media=new URL('../BrowserUI/assets/site-media.js',import.meta.url);
+ vm.runInContext('('+fs.readFileSync(media,'utf8')+')()',context);
+ const api=context.__atmaMediaPage;
+ const fire=type=>{video.dispatchEvent(new Event(type));document.dispatchEvent(new Event(type));};
+ const tap=()=>button.dispatchEvent(new Event('click',{cancelable:true}));
+ for(let cycle=0;cycle<30;cycle++){
+   now+=2000;
+   if(video.paused)await api.command({type:'play'});
+   const paused=cycle%3===0;
+   video.currentTime=cycle*10+12;
+   video.webkitPresentationMode='fullscreen';fire('webkitbeginfullscreen');
+   if(paused)await api.command({type:'pause'});
+   const before=[plays,pauses];
+   video.webkitPresentationMode='inline';fire('webkitendfullscreen');
+   tap();tap();
+   assert.equal(f.calls.length,cycle,'fullscreen exit must not race system PiP');
+   video.webkitPresentationMode='picture-in-picture';document.pictureInPictureElement=video;
+   fire('enterpictureinpicture');fire('webkitpresentationmodechanged');
+   assert.equal(button.hidden,true);
+   now+=700;
+   if(cycle%2===0)document.pictureInPictureElement=null;
+   video.webkitPresentationMode='inline';fire('leavepictureinpicture');
+   now+=180;f.tick();
+   assert.equal(button.hidden,false);
+   assert.equal(host.parentElement,document.documentElement);
+   assert.equal(f.nodes.filter(n=>n.tagName==='BUTTON').length,1);
+   tap();tap();tap();
+   assert.equal(f.calls.length,cycle+1);
+   video.webkitPresentationMode='inline';document.pictureInPictureElement=null;
+   fire('leavepictureinpicture');
+   for(let i=0;i<4;i++){now+=48;tap();}
+   assert.equal(f.calls.length,cycle+1,'ignore a burst of taps during the same launch');
+   assert.equal(video.paused,paused);
+   assert.equal(video.currentTime,cycle*10+12);
+   assert.deepEqual([plays,pauses],before);
+ }
+});
+
 test('the native fallback hides when idle and returns on input',()=>{
  const f=fixture({fullscreen:false});
  f.video.paused=false;

@@ -78,7 +78,7 @@
       <div class="page-load-progress" id="page-load-progress" role="progressbar" aria-label="Загрузка страницы" hidden><span></span></div></div>
       <div class="address-suggestions" id="address-suggestions" hidden></div>
     </form>
-    <nav class="browser-nav" aria-label="Браузер">
+    <nav class="browser-nav" id="browser-nav" aria-label="Браузер">
       <div class="browser-history-controls">
         <button class="nav-button" id="go-back" aria-label="Назад"></button>
         <button class="nav-button" id="go-forward" aria-label="Вперёд" hidden></button>
@@ -91,7 +91,7 @@
       <button class="nav-button" id="new-tab-button" aria-label="Новая вкладка"></button>
       <button class="nav-button" id="settings" aria-label="Меню браузера"></button>
     </nav>
-    <button id="shortcut-domain" class="shortcut-domain" type="button" aria-controls="address-form" aria-expanded="false"></button>
+    <button id="shortcut-domain" class="shortcut-domain" type="button" aria-controls="address-form browser-nav" aria-expanded="false" data-no-translate><span dir="auto"></span></button>
     <div class="home-indicator" aria-hidden="true"></div>
   </footer>
   <div class="overlay" id="overlay" hidden>

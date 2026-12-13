@@ -68,12 +68,7 @@ final class BrowserController: UIViewController {
     static let footerHeight: CGFloat = 128
     var webApp: Bool { mode == "browse" && model.active.webApp == true }
     var shortcutToolbar = ShortcutToolbarScroll()
-    var controlsCollapsed: Bool { webApp && panel == nil && addressEditingTabID == nil && shortcutToolbar.collapsed && !currentPageIsLoading }
-    var currentFooterHeight: CGFloat {
-        if isPrivateStart { return 64 + view.safeAreaInsets.bottom }
-        if webApp { return (controlsCollapsed ? 40 : 52) + max(6, view.safeAreaInsets.bottom) }
-        return Self.footerHeight
-    }
+    var chromeBottomInset: CGFloat { windowBottomConstraint?.isActive == true ? view.safeAreaInsets.bottom : 0 }
 
     init(model: BrowserModel? = nil, server: LocalUIServer = LocalUIServer()) {
         self.model = model ?? BrowserModel()
@@ -159,13 +154,15 @@ final class BrowserController: UIViewController {
         super.viewDidLayoutSubviews()
         let frame = browserViewport.bounds
         let browsing = mode == "browse" && panel == nil
-        ui.layout(in: frame, browsing: browsing, editing: addressEditingTabID == model.activeTabId, footerHeight: currentFooterHeight)
+        ui.layout(in: frame, browsing: browsing, editing: addressEditingTabID == model.activeTabId, footerHeight: expandedFooterHeight)
         ui.siteIsland.layout(in: self)
+        browserViewport.backgroundColor = .clear
         for (id, renderer) in renderers {
-            renderer.isHidden = !browsing || id != model.activeTabId
-            media.setPageVisible(renderer, visible: !renderer.isHidden || (panel == "media" && id == model.activeTabId))
-            renderer.frame = CGRect(x: frame.minX, y: frame.minY, width: frame.width,
-                                    height: max(0, frame.height - currentFooterHeight))
+            let visible = browsing && id == model.activeTabId
+            let hidden = !visible
+            if renderer.isHidden != hidden { renderer.isHidden = hidden }
+            media.setPageVisible(renderer, visible: isMediaPageVisible(renderer))
+            if visible { layoutWebsite(renderer, in: frame) }
         }
         let cardOffset = browsing ? currentFooterHeight + 6 : max(12, view.safeAreaInsets.bottom + 8)
         if downloadCardBottom.constant != -cardOffset { downloadCardBottom.constant = -cardOffset }
@@ -335,7 +332,8 @@ final class BrowserController: UIViewController {
                 "mode": mode, "panel": panel as Any? ?? NSNull(), "url": tab.url, "title": tab.title,
                 "siteName": tab.siteName, "iconUrl": tab.iconUrl,
                 "width": frame.width, "height": frame.height, "footerHeight": currentFooterHeight,
-                "safeAreaBottom": windowBottomConstraint?.isActive == true ? view.safeAreaInsets.bottom : 0,
+                "safeAreaBottom": chromeBottomInset, "expandedFooterHeight": expandedFooterHeight,
+                "searchQuery": URL(string: tab.url).flatMap(AddressResolver.searchQuery) ?? "",
                 "webApp": webApp, "controlsCollapsed": controlsCollapsed, "privateBrowsing": tab.isPrivate,
                 "privateDesktop": tab.isPrivateDesktop,
                 "canGoBack": mode == "browse" && currentRenderer?.canGoBack == true,

@@ -83,6 +83,7 @@ const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
 $('lock-private').innerHTML=icon('lock');
 $('go-start').innerHTML=icon('tab-start');
 $('show-original').innerHTML=icon('translate');
+$('shortcut-domain').insertAdjacentHTML('afterbegin',icon('search'));
 $('incognito-mark').innerHTML=icon('incognito');
 $('go-home').innerHTML=`<span class="home-glyph">${icon('home')}</span>`;
 for (const [id, name] of Object.entries({ 'edit-apps': 'edit', 'search-symbol': 'search', 'address-go': 'arrow', 'go-back': 'left', 'go-forward': 'right', 'refresh': 'refresh', 'tabs-button': 'plus', 'new-tab-button': 'plus', 'settings': 'dots', 'sheet-close': 'close' })) $(id).innerHTML = icon(name);
@@ -534,7 +535,8 @@ function consume(next) {
   const downloadsChanged=state?.downloadsVersion!==next.downloadsVersion;
   const previousTranslation=state?.translationStatus;
   const translationChanged=previousMode!==next.mode||previousTranslation!==next.translationStatus||state?.translationOffered!==next.translationOffered;
-  const geometryChanged=state?.width!==next.width||state?.height!==next.height||state?.footerHeight!==next.footerHeight;
+  const barHeight=next.expandedFooterHeight??next.footerHeight;
+  const geometryChanged=state?.width!==next.width||state?.height!==next.height||(state?.expandedFooterHeight??state?.footerHeight)!==barHeight;
   state = next;
   if(typeof next.searchEngine==='string')searchEngine=next.searchEngine;
   const languageChanged=Array.isArray(next.preferredLanguages)&&localization.updateSystem(next.preferredLanguages);
@@ -547,8 +549,11 @@ function consume(next) {
   $('search-symbol').innerHTML=icon(next.privateBrowsing===true?'incognito':'search');
   const privateDevice=profiles.find(profile=>profile.id===next.profileId);
   $('incognito-device').innerHTML=`${icon(privateDevice?.family==='Компьютер'?'computer':privateDevice?.family==='iPad'?'tablet':'phone')}<span>${escape(privateDevice?.name||next.deviceName)}</span>${icon('down')}`;
-  document.body.dataset.controlsCollapsed=String(Boolean(next.controlsCollapsed));
-  if(Number.isFinite(next.footerHeight))document.documentElement.style.setProperty('--bar-height',`min(100vh, ${next.footerHeight}px)`);
+  // Keep both rows anchored while the native glass moves between their bounds and the pill.
+  const collapsed=next.mode==='browse'&&next.controlsCollapsed===true&&!next.loading&&!next.panel&&document.activeElement!==$('address');
+  document.body.dataset.controlsCollapsed=String(collapsed);
+  $('address-form').inert=$('browser-nav').inert=collapsed;
+  if(Number.isFinite(barHeight))document.documentElement.style.setProperty('--bar-height',`min(100vh, ${barHeight}px)`);
   const safeBottom=Number.isFinite(next.safeAreaBottom)?Math.max(0,next.safeAreaBottom):0;
   document.documentElement.style.setProperty('--native-safe-area-bottom',`${safeBottom}px`);
   updateTabSurface();
@@ -561,12 +566,18 @@ function consume(next) {
   $('go-start').hidden = !showStart;
   $('go-start').setAttribute('aria-hidden', String(!showStart));
   $('go-start').disabled = next.mode !== 'browse' || !(next.canGoToTabStart ?? next.url);
-  if(next.webApp){
-    const domainButton=$('shortcut-domain');
-    let domain=next.siteName||'ATMA';
-    try{domain=new URL(next.url).hostname||domain;}catch{}
-    if(domainButton.textContent!==domain)domainButton.textContent=domain;
+  const domainButton=$('shortcut-domain');
+  domainButton.inert=!collapsed;
+  domainButton.setAttribute('aria-expanded',String(!collapsed));
+  const search=next.mode==='browse'&&typeof next.searchQuery==='string'?next.searchQuery.trim():'';
+  let caption=search;
+  if(next.mode==='browse'&&!caption){
+    caption=next.siteName||'ATMA';
+    try{caption=new URL(next.url).hostname||caption;}catch{}
   }
+  domainButton.dataset.search=String(Boolean(search));
+  const label=domainButton.lastElementChild??domainButton;
+  if(label.textContent!==caption)label.textContent=caption;
   const refresh=$('refresh'),loading=next.mode==='browse'&&next.loading===true;
   refresh.disabled=next.mode!=='browse';
   if(refresh.dataset.loading!==String(loading)){

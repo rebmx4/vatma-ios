@@ -3,6 +3,22 @@ import WebKit
 @testable import ATMA
 
 final class BrowserMediaTests: XCTestCase {
+    func testFullscreenAndPiPRequestsShareThePlaybackHandoff() throws {
+        for flag in ["pipPending", "fullscreenHandoff", "pip", "fullscreen"] {
+            let state = try BrowserMediaPolicy.snapshot(["available": true, "paused": true, "currentTime": 53.0, flag: true])
+            XCTAssertTrue(BrowserMediaPolicy.usesSystemPlayer(state))
+            XCTAssertEqual(BrowserMediaPolicy.enteringPiP(state), flag == "pipPending" || flag == "fullscreenHandoff")
+            XCTAssertEqual(state["currentTime"] as? Double, 53)
+        }
+        XCTAssertFalse(BrowserMediaPolicy.usesSystemPlayer(["available": false]))
+    }
+
+    func testCompactSearchLabelPreservesLiteralPlusAndChecksTheProvider() throws {
+        let url = try XCTUnwrap(URL(string: "https://google.com/search?q=C%2B%2B+examples"))
+        XCTAssertEqual(AddressResolver.searchQuery(url), "C++ examples")
+        XCTAssertNil(AddressResolver.searchQuery(try XCTUnwrap(URL(string: "https://example.org/search?q=test"))))
+    }
+
     @MainActor
     func testMediaScriptsAreRestoredWhenTheControllerWasCleared() {
         let page = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
