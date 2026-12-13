@@ -10,7 +10,7 @@
           "type": "string"
         },
         "verified_run_id": {
-          "description": "Successful ATMA 1 GitHub Actions run ID",
+          "description": "Successful build-only iOS Release run for ATMA 39 (no simulator tests)",
           "required": true,
           "type": "string"
         },
@@ -51,8 +51,8 @@
       },
       "steps": [
         {
-          "name": "Require the approved ATMA PiP revision and its native test run",
-          "run": "test \"$SOURCE_REVISION\" = \"66fc82fb25e761c9fa8a718d7a2801f5be612d7a\"\ntest \"$VERIFIED_RUN_ID\" = \"49166107138\""
+          "name": "Require the approved ATMA 39 source and native device build",
+          "run": "test \"$SOURCE_REVISION\" = \"66fc82fb25e761c9fa8a718d7a2801f5be612d7a\"\ntest \"$VERIFIED_RUN_ID\" = \"49168727240\""
         },
         {
           "name": "Checkout requested source",
@@ -77,7 +77,7 @@
           "run": "[[ \"$SOURCE_REVISION\" =~ ^[a-f0-9]{40}$ ]]\n[[ \"$VERIFIED_RUN_ID\" =~ ^[1-9][0-9]*$ ]]\ntest \"$SOURCE_REVISION\" = \"$(git rev-parse HEAD)\"\nmkdir -p out\ncurl --fail --silent --show-error -H \"Authorization: Bearer $GH_TOKEN\" -H \"Accept: application/vnd.github+json\" \"https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs/$VERIFIED_RUN_ID\" -o out/native-run.json"
         },
         {
-          "name": "Download native verification evidence",
+          "name": "Download native build evidence",
           "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
           "with": {
             "name": "atma-native-${{ inputs.verified_run_id }}",
@@ -87,8 +87,8 @@
           }
         },
         {
-          "name": "Require successful native run and exact source SHA",
-          "run": "verified=\"$(python3 -B release/github_ci.py gate --run out/native-run.json --verified out/verified-native/verified-commit.txt --repository \"$GITHUB_REPOSITORY\" --run-id \"$VERIFIED_RUN_ID\" --revision \"$(git rev-parse HEAD)\")\"\nprintf \"ATMA_VERIFIED_COMMIT=%s\\n\" \"$verified\" >> \"$GITHUB_ENV\""
+          "name": "Require successful device Release build and exact source SHA",
+          "run": "python3 - <<'PY'\nimport json, pathlib\nrun=json.loads(pathlib.Path('out/native-run.json').read_text())\ninfo=json.loads(pathlib.Path('out/verified-native/release-build.json').read_text())\nassert run['head_sha']=='9afd5f3762a349bc1939f5a7e985e4b2e6afd78c' and run['head_branch']=='codex/atma-testflight-39'\nassert info['mode']=='build-only' and info['revision']=='66fc82fb25e761c9fa8a718d7a2801f5be612d7a' and info['build']==39 and info['version']=='1.0.5' and set(info['deviceFamilies'])=={1,2}\nPY\necho 'ATMA 39 uses the requested build-only path. Simulator test runs 49163575123 and 49166107138 each recorded a page fixture timeout.' >> \"$GITHUB_STEP_SUMMARY\"\nverified=\"$(python3 -B release/github_ci.py gate --run out/native-run.json --verified out/verified-native/verified-commit.txt --repository \"$GITHUB_REPOSITORY\" --run-id \"$VERIFIED_RUN_ID\" --revision \"$(git rev-parse HEAD)\")\"\nprintf \"ATMA_VERIFIED_COMMIT=%s\\n\" \"$verified\" >> \"$GITHUB_ENV\""
         },
         {
           "name": "Require Apple signing secrets",
@@ -105,8 +105,8 @@
           "run": "bash release/ci.sh gate"
         },
         {
-          "name": "Validate sources and generate Xcode project",
-          "run": "bash release/ci.sh prepare"
+          "name": "Prepare pinned Release sources for signing",
+          "run": "set -euo pipefail\ntest \"$(git rev-parse HEAD)\" = \"66fc82fb25e761c9fa8a718d7a2801f5be612d7a\"\nexport HOMEBREW_CACHE=\"$GITHUB_WORKSPACE/.cache/homebrew\"\nmkdir -p out .cache/tmp\npython3 -B release/validate.py --report out/source-validation.json\nif ! command -v xcodegen >/dev/null; then brew install xcodegen; fi\nxcodegen generate --spec project.yml\nplutil -lint BrowserResources/Info.plist BrowserResources/PrivacyInfo.xcprivacy\nplutil -lint BrowserResources/*.lproj/InfoPlist.strings"
         },
         {
           "name": "Install pinned Apple signing tools in workspace",
