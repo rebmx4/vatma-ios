@@ -97,6 +97,11 @@ case "${1:?Expected gate, prepare, smoke or archive}" in
           -only-testing:BrowserNativeTests/BrowserContentBlockerTests/testBundledContentRulesCompile
           -only-testing:BrowserNativeTests/BrowserPreviewCompletionTests
           -only-testing:BrowserNativeTests/BrowserLocalizationTests
+          -only-testing:BrowserNativeTests/BrowserMediaTests
+          -only-testing:BrowserNativeTests/BrowserRenderingTests/testPlaybackContinuesAcrossPeriodicNativeMediaStateReports
+          -only-testing:BrowserNativeTests/BrowserRenderingTests/testPiPTraceDoesNotReplacePlaybackStateOrAcceptArbitraryPageData
+          -only-testing:BrowserNativeTests/BrowserRenderingTests/testPassiveInterruptionNoticeDoesNotManufactureAJavaScriptPause
+          -only-testing:BrowserNativeTests/BrowserRenderingTests/testLeavingAnInlineVideoStopsItAndRejectsAnAutomaticRestart
           -only-testing:BrowserNativeTests/BrowserPrivacyTests/testPrivateDesktopHasSeparateTabsAndWebsiteDataInBothModes
         )
       elif [[ "$device" = ipad ]]; then
@@ -108,7 +113,8 @@ case "${1:?Expected gate, prepare, smoke or archive}" in
           grep -Eq "Test Case .*${name}.* passed" "$task_root/out/test-$device.log" || { echo "Missing passing test: $name" >&2; exit 1; }
         done
       elif [[ "$scope" = browser-fixes ]]; then
-        for name in testBundledContentRulesCompile testPrivateDesktopPreviewsStayInMemoryAndAreHiddenOnExit testIncognitoPreviewsNeverUseDiskInEitherWorkspace testPrivateDesktopHasSeparateTabsAndWebsiteDataInBothModes; do
+        for name in testBundledContentRulesCompile testPrivateDesktopPreviewsStayInMemoryAndAreHiddenOnExit testIncognitoPreviewsNeverUseDiskInEitherWorkspace testPrivateDesktopHasSeparateTabsAndWebsiteDataInBothModes \
+          testPlaybackContinuesAcrossPeriodicNativeMediaStateReports testPiPTraceDoesNotReplacePlaybackStateOrAcceptArbitraryPageData testPassiveInterruptionNoticeDoesNotManufactureAJavaScriptPause testLeavingAnInlineVideoStopsItAndRejectsAnAutomaticRestart; do
           grep -Eq "Test Case .*${name}.* passed" "$task_root/out/test-$device.log" || { echo "Missing passing test: $name" >&2; exit 1; }
         done
       fi
