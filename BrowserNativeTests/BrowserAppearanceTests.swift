@@ -1,7 +1,16 @@
 import XCTest
+import UIKit
 @testable import ATMA
 
 final class BrowserAppearanceTests: XCTestCase {
+    func testGlassPreservesTheExistingSystemAndExplicitThemeChoices() {
+        XCTAssertEqual(BrowserAppearancePolicy.themes, ["auto", "light", "dark", "glass"])
+        XCTAssertEqual(BrowserAppearancePolicy.style(for: "glass"), .dark)
+        XCTAssertEqual(BrowserAppearancePolicy.style(for: "dark"), .dark)
+        XCTAssertEqual(BrowserAppearancePolicy.style(for: "light"), .light)
+        XCTAssertEqual(BrowserAppearancePolicy.style(for: "auto"), .unspecified)
+    }
+
     func testPrimaryIconUsesTheSystemDefault() throws {
         XCTAssertNil(try BrowserAppearancePolicy.assetName(for: "default"))
     }

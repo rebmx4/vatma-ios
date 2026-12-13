@@ -1,0 +1,250 @@
+/* Tab overview keeps the existing positioning, responsive column counts
+   and safe areas. A shared set of materials is used for controls and menus. */
+body[data-theme] .overlay.tabs-overlay .sheet {
+  --tabs-backdrop: var(--glass-tab-base);
+  --tabs-text: var(--chrome-text);
+  --tabs-muted: var(--chrome-muted);
+  --tabs-danger: var(--appearance-danger);
+  --tabs-edge: var(--appearance-line);
+  --tabs-switch: var(--glass-pill);
+  --tabs-panel-scrim: var(--glass-veil);
+  --tabs-control: var(--glass-face);
+  --tabs-control-focus: var(--glass-panel);
+  --tabs-control-shadow: var(--chrome-rim);
+  --tabs-glass: var(--glass-panel);
+  --tabs-glass-shadow: var(--chrome-rim);
+  --tabs-add: var(--glass-face);
+  --tabs-groups: var(--glass-face);
+  --tabs-search: var(--glass-face);
+  --tabs-search-focus: var(--glass-panel);
+  --tabs-search-muted: var(--glass-placeholder);
+  --tabs-search-shadow: var(--chrome-rim);
+  --tabs-search-filters: var(--glass-blur);
+  --tabs-tile: color-mix(in srgb, var(--glass-opaque) 86%, white);
+  --tabs-section: var(--glass-opaque);
+  --tabs-active: color-mix(in srgb, var(--glass-opaque) 78%, var(--tabs-accent));
+}
+body[data-theme=dark] .overlay.tabs-overlay .sheet {
+  --tabs-tile: #292a31;
+  --tabs-section: #1f2027;
+}
+body[data-theme][data-glass=true] .tabs-overlay .sheet {
+  --tabs-tile: #303033;
+  --tabs-section: #242426;
+  --tabs-active: #434346;
+}
+.tabs-overview .tabs-search { color: var(--tabs-text) }
+.tabs-overview .tabs-groups button[aria-selected=true] { box-shadow: var(--glass-inner) }
+.tabs-overview :is(.tabs-control:not(.tabs-home, .tabs-search-clear),.tabs-groups,.tabs-menu) {
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+}
+body[data-theme] #sheet .tabs-bottom .tabs-home::before {
+  background: linear-gradient(145deg, color-mix(in srgb, var(--home-accent) 79%, white), var(--home-accent));
+  box-shadow: var(--chrome-rim);
+}
+body[data-theme] #sheet .tabs-bottom .tabs-home { color: var(--app-on-accent, #fff) }
+body[data-theme][data-glass=true] #sheet .tabs-bottom .tabs-home { color: #171717 }
+body[data-theme][data-glass=true] #sheet .tabs-bottom .tabs-home::before {
+  background: linear-gradient(145deg, #eeedf1, #c8c8d1);
+}
+body[data-theme][data-glass=true] :is(.tab-favicon,.history-art,.file-symbol) { filter: grayscale(1) }
+.tabs-overview .tab-card {
+  box-shadow: var(--glass-inner), 0 4px 12px var(--glass-shade);
+}
+.tabs-overview .tab-card.selected {
+  box-shadow: inset 0 0 0 1px var(--glass-edge), 0 4px 12px var(--glass-shade);
+}
+.tabs-overview .tab-fallback {
+  background: radial-gradient(ellipse at 30% 0%, var(--appearance-control), transparent 80%);
+}
+.tabs-overview .tab-favicon { box-shadow: var(--glass-inner) }
+.tabs-overview .tab-close { color: var(--tabs-muted) }
+.tabs-overview .tab-close:active { color: var(--tabs-text) }
+.tabs-overview .tabs-menu button:active { background: var(--chrome-active) }
+
+/* Sheets are a single translucent layer. Rows inside are washes of colour,
+   not nested background filters, so list scrolling stays inexpensive. */
+body[data-theme] #overlay:not(.pin-overlay, .folder-overlay, .tabs-overlay) .scrim,
+body[data-theme] .settings-picker::backdrop {
+  background: var(--glass-veil);
+  -webkit-backdrop-filter: blur(9px);
+  backdrop-filter: blur(9px);
+}
+body[data-theme] #overlay:not(.pin-overlay, .folder-overlay, .tabs-overlay) #sheet,
+body[data-theme] :is(.settings-picker, .shortcut-popup-card) {
+  color: var(--chrome-text);
+  background: var(--glass-panel);
+  border-radius: 30px;
+  box-shadow: var(--chrome-rim);
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
+}
+body[data-theme] #overlay[data-panel=history] #sheet { border-radius: 30px 30px 0 0 }
+body[data-theme] #overlay[data-panel=desktop-menu] #sheet,
+body[data-theme] .shortcut-popup-card { border-radius: 25px }
+body[data-theme] .sheet-handle { background: var(--chrome-muted); opacity: .58 }
+body[data-theme] .overlay .sheet-header .sheet-close {
+  color: var(--chrome-text);
+  background: var(--glass-pill);
+  box-shadow: var(--glass-inner);
+}
+body[data-theme] :is(.sheet-error, .media-error, .site-data-remove, .shortcut-popup-card button:last-child) {
+  color: var(--appearance-danger);
+}
+body[data-theme] :is(.sheet, .settings-picker) :is(.setting-card, .model-list, .file-list, .file-text,
+    .cookie-card, .site-data-card, .cookies-folder, .support-diagnostics, .icon-option, .text-size-card,
+    .accent-settings, .message-choice, .media-background, .dock-appearance-switch, #download-transfers) {
+  border-radius: 19px;
+  box-shadow: var(--glass-inner);
+}
+body[data-theme] .sheet :is(.setting-card .setting-row, .setting-row select,
+    .file-list .file-row, .file-list .saved-actions, .model-list .model-row:not(.selected)) {
+  background: transparent;
+}
+body[data-theme] .sheet :is(.setting-row svg,.file-row>svg,.model-symbol,.file-preview,.message-choice small) {
+  color: var(--chrome-muted);
+}
+body[data-theme] .sheet :is(.message-choice, .field input, .model-search, .model-current) {
+  color: var(--chrome-text);
+  background: var(--appearance-card);
+}
+body[data-theme] .sheet :is(.field input,.model-search,#private-device-filter) {
+  border-color: transparent;
+  border-radius: 18px;
+  box-shadow: var(--glass-inner);
+}
+body[data-theme] .sheet .model-search.downloads-search { border-radius: 999px }
+body[data-theme] .sheet .setting-row:has(> #interface-language) {
+  border-radius: 19px;
+  border-color: transparent;
+  box-shadow: var(--glass-inner);
+}
+body[data-theme] .sheet .setting-row #interface-language {
+  color: var(--chrome-text);
+  background: transparent;
+}
+body[data-theme] .sheet :is(.field input,.model-search input,#private-device-filter)::placeholder {
+  color: var(--glass-placeholder);
+  opacity: 1;
+}
+body[data-theme] :is(.message-choice, .vault-biometry-optin) input { accent-color: var(--appearance-accent) }
+body[data-theme] .sheet :is(.primary-button, .secondary-button, .vault-choices button, .media-pip,
+    .shortcut-photo-select, .site-data-remove, .cookie-actions button, .transfer-actions button) {
+  border-radius: 999px;
+  box-shadow: var(--glass-inner);
+}
+body[data-theme] .sheet :is(.primary-button, .media-play) {
+  background: linear-gradient(155deg,#ffffff1b,transparent 58%), var(--appearance-accent);
+  color: var(--appearance-accent-ink);
+  box-shadow: var(--glass-inner), 0 3px 8px var(--glass-shade);
+}
+body[data-theme] .sheet :is(.secondary-button,.shortcut-photo-select) {
+  background: var(--appearance-control);
+  color: var(--chrome-text);
+}
+body[data-theme] .sheet :is(.wallpaper-choice, .shortcut-icon-option) { border-radius: 18px }
+body[data-theme] .wallpaper-choice.selected { border-color: var(--appearance-accent) }
+body[data-theme] .sheet :is(.site-data-tabs, .site-data-tabs button) { border-radius: 999px }
+body[data-theme] .sheet :is(.site-data-tabs button[aria-selected=true], .shortcut-icon-option:has(input:checked)) {
+  background: var(--glass-pill);
+  box-shadow: var(--glass-inner);
+}
+body[data-theme] :is(.shortcut-popup-card, .settings-picker) button svg { color: inherit }
+body[data-theme] :is(.shortcut-popup-card, .sheet, .settings-picker) :is(.setting-row, .history-entry,
+    .file-row, .picker-options button, .model-row, .sheet-close, .cookie-card summary):active {
+  background: var(--chrome-active);
+}
+
+/* History, files, downloads and media. Actual document and video contents
+   are supplied by the user or website and keep their original colours. */
+body[data-theme] .history-art, body[data-theme] .file-symbol { box-shadow: var(--glass-inner) }
+body[data-theme] .sheet .history-search { background: var(--appearance-control); box-shadow: var(--glass-inner) }
+body[data-theme] .sheet .history-search:focus-within { background: var(--glass-pill) }
+body[data-theme] .sheet #download-transfers {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background: var(--appearance-card);
+}
+body[data-theme] .sheet #download-transfers progress { accent-color: var(--appearance-accent) }
+body[data-theme] .sheet :is(.file-media, .file-image, .file-pdf) { border-radius: 17px }
+body[data-theme] .media-art {
+  color: var(--chrome-accent);
+  background: radial-gradient(ellipse at 30% 5%, var(--appearance-select), transparent 70%),
+    var(--glass-reflection), var(--appearance-card);
+  box-shadow: var(--glass-inner);
+}
+body[data-theme] .media-transport button:not(.media-play) {
+  background: var(--glass-pill);
+  box-shadow: var(--glass-inner);
+}
+body[data-theme] .media-player .media-pip[aria-pressed=true] {
+  background: var(--appearance-select);
+  color: var(--chrome-text);
+}
+body[data-theme] .media-player button:disabled { opacity: .52 }
+body[data-theme] .media-player .media-times { font-variant-numeric: tabular-nums }
+
+/* Private surfaces use an opaque backdrop even when Glass is selected.
+   Never reveal the previous desktop through a locked screen. */
+body[data-theme] .pin-overlay .scrim {
+  background: radial-gradient(ellipse at 50% 20%, var(--appearance-control), transparent 72%),
+    var(--appearance-surface);
+  opacity: 1;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+body[data-theme] .sheet :is(.vault-choices button, .pin-keypad button:not(.pin-small)),
+body[data-theme] .private-cover button {
+  color: var(--chrome-text);
+  background: var(--glass-face);
+  box-shadow: var(--chrome-rim);
+}
+body[data-theme] .sheet :is(.vault-choices button, .pin-keypad button:not(.pin-small)):active {
+  background: var(--chrome-active);
+}
+body[data-theme] .private-cover {
+  color: var(--chrome-text);
+  background: var(--glass-panel);
+  box-shadow: var(--chrome-rim);
+  border-radius: 30px;
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
+}
+body[data-theme][data-surface=incognito] .incognito-start {
+  background: radial-gradient(ellipse at 50% 0%, var(--appearance-control), transparent 60%),
+    var(--chrome-base);
+}
+body[data-theme] .incognito-card .incognito-mark { color: var(--chrome-text) }
+body[data-theme] #incognito-suggestions:not([hidden]) {
+  color: var(--chrome-text);
+  background: var(--glass-panel);
+}
+body[data-theme] #overlay[data-panel=private-device] #private-device-filter {
+  background: var(--appearance-control);
+  border-radius: 999px;
+}
+body[data-theme] #overlay[data-panel=private-device] .model-list { box-shadow: none }
+body[data-theme] #overlay[data-panel=private-device] .model-row.selected {
+  color: var(--chrome-text);
+  background: var(--glass-pill);
+  box-shadow: var(--glass-inner);
+}
+body[data-theme][data-glass=true] :is(.incognito-mark, .pin-lock, .media-art > svg) { filter: grayscale(1) }
+
+/* Keep text clear even on renderers that accept backdrop-filter but do
+   not paint it, such as a software-composited WebKit. */
+body:has(.overlay:not([hidden], .tabs-overlay, .pin-overlay, .folder-overlay)) > :is(.home, .incognito-start, .browser-bar) {
+  filter: blur(8px);
+}
+@media (prefers-reduced-transparency: reduce) {
+  body[data-theme] #overlay:not(.pin-overlay) .scrim,
+  body[data-theme] .settings-picker::backdrop {
+    background: var(--glass-veil);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  body[data-theme] #overlay.folder-overlay .scrim { background: #151518e0 }
+  body[data-theme]:has(.overlay:not([hidden], .tabs-overlay, .pin-overlay, .folder-overlay)) > :is(.home, .incognito-start, .browser-bar) { filter: none }
+  body[data-theme] .tabs-overview .tabs-search { color: var(--chrome-text); background: var(--glass-opaque) }
+}

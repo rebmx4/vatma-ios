@@ -160,6 +160,7 @@ final class BrowserController: UIViewController {
         let frame = browserViewport.bounds
         let browsing = mode == "browse" && panel == nil
         ui.layout(in: frame, browsing: browsing, editing: addressEditingTabID == model.activeTabId, footerHeight: currentFooterHeight)
+        ui.siteIsland.layout(in: self)
         for (id, renderer) in renderers {
             renderer.isHidden = !browsing || id != model.activeTabId
             media.setPageVisible(renderer, visible: !renderer.isHidden || (panel == "media" && id == model.activeTabId))

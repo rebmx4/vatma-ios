@@ -3,6 +3,12 @@ export const ICON_CHOICES=Object.freeze([
   ...Array.from({length:10},(_,index)=>({id:`a1-${String(index+1).padStart(2,'0')}`,label:String(index+1),x:12+(index%5)*304,y:164+Math.floor(index/5)*316,size:304})),
 ]);
 export const APPEARANCE_KEY='atma-preview-appearance';
+export const THEMES=Object.freeze({
+  auto:['Авто','Автоматическая тема'],
+  light:['Светлая','Светлая тема'],
+  dark:['Тёмная','Тёмная тема'],
+  glass:['Glass','Стеклянная тема'],
+});
 export const ACCENT_CHOICES=[
   ['Голубой','#68b7ff'],['Индиго','#444cc5'],['Сиреневый','#bba2cc'],['Розовый','#cc9ead'],
   ['Терракотовый','#cc9988'],['Персиковый','#c9aa86'],['Шалфейный','#9eaf95'],['Бирюзовый','#85b4ac'],
@@ -39,7 +45,7 @@ export function normalizeAppearance(value) {
   return {
     showDock:source.showDock!==false,
     accent:typeof source.accent==='string'&&/^#[0-9a-f]{6}$/i.test(source.accent)?source.accent.toLowerCase():'auto',
-    theme:['auto','light','dark'].includes(source.theme)?source.theme:'auto',
+    theme:typeof source.theme==='string'&&Object.hasOwn(THEMES,source.theme)?source.theme:'auto',
     textSize:Number.isFinite(number)?Math.min(130,Math.max(85,Math.round(number/5)*5)):100,
     icon:ICON_CHOICES.some(icon=>icon.id===source.icon)?source.icon:'default',
   };
@@ -48,7 +54,7 @@ export function parseAppearance(value) {
   try{return normalizeAppearance(JSON.parse(value));}catch{return normalizeAppearance();}
 }
 export function resolveTheme(mode,systemDark) {
-  return mode==='light'?'light':mode==='dark'?'dark':systemDark?'dark':'light';
+  return mode==='light'?'light':mode==='dark'||mode==='glass'?'dark':systemDark?'dark':'light';
 }
 export function appIconArtwork(id,baseLogo) {
   const choice=ICON_CHOICES.find(icon=>icon.id===id)||ICON_CHOICES[0];

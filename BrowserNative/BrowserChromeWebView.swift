@@ -4,6 +4,7 @@ import WebKit
 final class BrowserChromeWebView: WKWebView {
     static let animationOverhang: CGFloat = 12
     var passthroughTop: CGFloat = 0
+    let siteIsland = BrowserSiteIsland()
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         point.y >= passthroughTop && super.point(inside: point, with: event)

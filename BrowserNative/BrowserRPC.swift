@@ -40,6 +40,9 @@ extension BrowserController: WKScriptMessageHandlerWithReply {
         case "vault/biometry/enroll": try VaultBiometrics.enroll(body, language: interfaceLanguage, reply: reply); return
         case "vault/biometry/unlock": try VaultBiometrics.unlock(body, language: interfaceLanguage, reply: reply); return
         case "appearance": reply(try applyNativeAppearance(body), nil); return
+        case "appearance/island":
+            reply(ui.siteIsland.install(body, in: self), nil)
+            return
         case "atma-account/open":
             let language = try string("language", body)
             guard BrowserPageTranslation.interfaceLanguages.contains(language) else {

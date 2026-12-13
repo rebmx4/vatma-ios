@@ -2,7 +2,15 @@ import UIKit
 
 enum BrowserAppearancePolicy {
     static let alternateIDs = (1...10).map { String(format: "a1-%02d", $0) }
-    static let themes = ["auto", "light", "dark"]
+    static let themes = ["auto", "light", "dark", "glass"]
+
+    static func style(for theme: String) -> UIUserInterfaceStyle {
+        switch theme {
+        case "dark", "glass": return .dark
+        case "light": return .light
+        default: return .unspecified
+        }
+    }
 
     static func color(_ value: Any?) -> UIColor? {
         guard let hex = value as? String, hex.first == "#", hex.utf8.count == 7,
@@ -31,12 +39,22 @@ extension BrowserController {
 
     private func setNativeTheme(_ theme: String) {
         nativeTheme = theme
-        overrideUserInterfaceStyle = theme == "dark" ? .dark : theme == "light" ? .light : .unspecified
+        overrideUserInterfaceStyle = BrowserAppearancePolicy.style(for: theme)
+        if #available(iOS 26.0, *) {
+            for card in [downloadCard as UIVisualEffectView, documentDownload, documentClose] {
+                let effect = UIGlassEffect(style: .regular)
+                if theme == "glass" { effect.tintColor = UIColor.white.withAlphaComponent(0.09) }
+                card.effect = effect
+                let radius: Double = card === downloadCard ? 24 : 25
+                card.cornerConfiguration = .uniformCorners(radius: .fixed(radius))
+                card.layer.borderWidth = 0
+            }
+        }
     }
 
     var nativeStatusBarStyle: UIStatusBarStyle {
         switch nativeTheme {
-        case "dark": return .lightContent
+        case "dark", "glass": return .lightContent
         case "light": return .darkContent
         default: return .default
         }
@@ -44,7 +62,7 @@ extension BrowserController {
 
     func applyNativeAppearance(_ body: [String: Any]) throws -> [String: String] {
         guard let theme = body["theme"] as? String, BrowserAppearancePolicy.themes.contains(theme) else {
-            throw BrowserFailure.invalid("Theme must be auto, light or dark.")
+            throw BrowserFailure.invalid("Unsupported interface theme.")
         }
         setNativeTheme(theme)
         if model.preferences.launchTheme != theme {

@@ -342,6 +342,7 @@ extension BrowserController {
         let previous = ui
         ui = replacement
         if let previous {
+            previous.siteIsland.remove()
             previous.configuration.userContentController.removeScriptMessageHandler(forName: "atma", contentWorld: .page)
             previous.navigationDelegate = nil
             previous.stopLoading()
