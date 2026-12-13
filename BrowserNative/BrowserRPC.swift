@@ -52,6 +52,9 @@ extension BrowserController: WKScriptMessageHandlerWithReply {
             return
         case "app-icon": try setApplicationIcon(body, reply: reply); return
         case "state": reply(state(), nil); return
+        case "support/pip-test":
+            openPiPComparison(body, reply: reply)
+            return
         case "support/diagnostics", "support/diagnostics/share":
             guard panel == "support" else { throw BrowserFailure.invalid("Open Support first.") }
             if action == "support/diagnostics/share" {

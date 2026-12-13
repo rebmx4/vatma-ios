@@ -58,6 +58,7 @@ enum SiteTrust {
 @MainActor
 final class SiteBlocker {
     private var ruleList: WKContentRuleList?
+    private var comparisonRequests: [(WKContentRuleList?) -> Void] = []
     private var views: [ObjectIdentifier: WeakView] = [:]
     private var installed: Set<ObjectIdentifier> = []
     private var pendingLoads: [ObjectIdentifier: URLRequest] = [:]
@@ -96,7 +97,17 @@ final class SiteBlocker {
         for (id, request) in pending {
             if let view = views[id]?.view { view.load(request) }
         }
+        let comparisons = comparisonRequests
+        comparisonRequests.removeAll()
+        for reply in comparisons { reply(ruleList) }
         didChange?()
+    }
+
+    // Reuse the compiled list without registering a comparison view as a
+    // browser renderer or applying the user's ordinary page scripts to it.
+    func rulesForComparison(_ reply: @escaping (WKContentRuleList?) -> Void) {
+        if ruleList != nil || error != nil { reply(ruleList) }
+        else { comparisonRequests.append(reply) }
     }
 
     var available: Bool { ruleList != nil }

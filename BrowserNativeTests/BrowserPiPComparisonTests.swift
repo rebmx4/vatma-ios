@@ -1,0 +1,168 @@
+import XCTest
+import UIKit
+import WebKit
+@testable import ATMA
+
+final class BrowserPiPComparisonTests: XCTestCase {
+    func testYouTubeNavigationScope() throws {
+        for address in ["https://m.youtube.com/", "https://www.youtube.com:443/watch?v=abc", "https://youtube.com/results"] {
+            XCTAssertTrue(BrowserPiPComparisonPolicy.allows(URL(string: address)), address)
+        }
+        XCTAssertFalse(BrowserPiPComparisonPolicy.allows(nil))
+        for address in ["http://m.youtube.com/", "https://www.youtube.com.evil.invalid/", "https://example.org/",
+                        "https://m.youtube.com:444/", "https://user:pass@www.youtube.com/",
+                        "https://www.youtube.com@evil.invalid/", "https://127.0.0.1/", "file:///media.mp4",
+                        "youtube://watch?v=demo", "data:text/html,example", "javascript:alert(1)"] {
+            XCTAssertFalse(BrowserPiPComparisonPolicy.allows(URL(string: address)), address)
+        }
+    }
+
+    func testWatchURLDropsUnrelatedData() {
+        let watch = "https://m.youtube.com/watch?v=aB_09-Zxy12"
+        for address in [watch, "https://www.youtube.com/watch?list=private&v=aB_09-Zxy12&t=9#comment",
+                        "https://youtube.com/watch?v=aB_09-Zxy12&si=example"] {
+            XCTAssertEqual(BrowserPiPComparisonPolicy.startURL(from: URL(string: address)).absoluteString, watch)
+        }
+        XCTAssertEqual(BrowserPiPComparisonPolicy.startURL(from: nil).absoluteString, "https://m.youtube.com/")
+        for address in [watch + "&v=aB_09-Zxy12", watch + "a", "https://m.youtube.com/watch?v=short",
+                        "https://m.youtube.com/watch?v=abcdefghi%2F1", "https://example.org/watch?v=aB_09-Zxy12",
+                        "https://www.youtube.com/results?search_query=personal", "https://youtu.be/aB_09-Zxy12"] {
+            XCTAssertEqual(BrowserPiPComparisonPolicy.startURL(from: URL(string: address)).absoluteString,
+                           "https://m.youtube.com/", address)
+        }
+    }
+}
+
+extension BrowserRenderingTests {
+    func testPiPComparisonModesRunIsolatedPlayers() async throws {
+        controller.panel = "support"
+        let pending: WKContentRuleList? = await withCheckedContinuation { continuation in
+            controller.blocker.rulesForComparison { continuation.resume(returning: $0) }
+        }
+        let rules = try XCTUnwrap(pending)
+        let bundle = Bundle(for: BrowserRenderingTests.self)
+        let file = try XCTUnwrap(bundle.url(forResource: "playback", withExtension: "mp4"))
+        let bytes = try Data(contentsOf: file).base64EncodedString()
+        let html = """
+            <!doctype html><meta name="viewport" content="width=device-width">
+            <body><video controls playsinline width="320" height="180" preload="auto"
+              src="data:video/mp4;base64,\(bytes)"></video></body>
+            """
+        let store = controller.model.store(for: controller.model.active)
+        let background = BrowserPageScripts.backgroundEnabled
+        XCTAssertEqual(BrowserPiPComparisonMode.allCases.map(\.rawValue), ["webkit", "player", "blocker", "background"])
+        XCTAssertNil(BrowserPiPComparison(browser: controller, mode: .blocker, ruleList: nil))
+        XCTAssertNil(BrowserPiPComparison(browser: controller, mode: .webkit, ruleList: rules))
+        for mode in BrowserPiPComparisonMode.allCases {
+            let prepared: BrowserPiPComparison? = await withCheckedContinuation { continuation in
+                controller.preparePiPComparison(["mode": mode.rawValue]) { continuation.resume(returning: $0) }
+            }
+            let test = try XCTUnwrap(prepared)
+            let page = test.page
+            test.view.frame = controller.view.bounds
+            controller.view.addSubview(test.view)
+            test.view.layoutIfNeeded()
+            defer { test.stop(); test.view.removeFromSuperview() }
+            let config = page.configuration
+            XCTAssertTrue(config.websiteDataStore === store)
+            XCTAssertTrue(config.allowsInlineMediaPlayback)
+            XCTAssertTrue(config.allowsPictureInPictureMediaPlayback)
+            XCTAssertEqual(config.mediaTypesRequiringUserActionForPlayback, mode == .webkit ? .all : [])
+            let scripts = config.userContentController.userScripts.map(\.source)
+            XCTAssertEqual(scripts.count, mode == .webkit ? 0 : mode == .player ? 2 : 4)
+            XCTAssertEqual(scripts.contains { $0.contains("diagnosePiP:true") }, mode.hasPlayer)
+            XCTAssertEqual(scripts.contains { $0.contains("function installAtmaYouTubeProtection") }, mode.hasBlocker)
+            XCTAssertEqual(scripts.contains { $0.contains("function installAtmaSiteAdProtection") }, mode.hasBlocker)
+            // Substitute an in-memory document and bundled MP4. No external
+            // navigation, login, YouTube request or system PiP window is needed.
+            page.navigationDelegate = nil
+            page.loadHTMLString(html, baseURL: URL(string: "https://m.youtube.com/"))
+            try await waitFor("!!document.querySelector('video') && document.readyState !== 'loading'", in: page)
+            page.navigationDelegate = test
+            let actual = try await script("""
+                const handlers=window.webkit?.messageHandlers;
+                return {player:!!window.__atmaMediaPage, controls:!!window.__atmaVideoControls,
+                        background:window.__atmaMediaPage?.state().backgroundEnabled===true,
+                        blocking:window.__atmaYouTubeProtection?.state().enabled===true,
+                        trace:!!handlers?.atmaMedia, ui:!!handlers?.atma, paused:document.querySelector('video').paused};
+                """, in: page)
+            let flags = try XCTUnwrap(actual as? [String: Bool])
+            XCTAssertEqual(flags, ["player": mode.hasPlayer, "controls": mode.hasPlayer,
+                                   "background": mode == .background, "blocking": mode.hasBlocker,
+                                   "trace": mode.hasPlayer, "ui": false, "paused": true], mode.rawValue)
+            let started = try await script("""
+                const v=document.querySelector('video');
+                if(window.__atmaMediaPage)await window.__atmaMediaPage.command({type:'play'});
+                else try { await v.play(); } catch(e) { if(e.name==='NotAllowedError')return false;throw e; }
+                return true;
+                """, in: page)
+            if started as? Bool == true {
+                try await waitFor("document.querySelector('video').currentTime>0.05", in: page)
+                _ = try await script("document.querySelector('video').pause();return true;", in: page)
+            } else {
+                XCTAssertEqual(mode, .webkit, "Only unmodified WebKit can require a real tap in the test host")
+            }
+            XCTAssertTrue(controller.renderers.isEmpty)
+            XCTAssertEqual(BrowserPageScripts.backgroundEnabled, background)
+        }
+    }
+
+    func testPiPComparisonRejectsPrivateAndMalformedRequests() async throws {
+        try await waitFor("!!document.getElementById('go-home') && !!document.body.dataset.mode", in: controller.ui)
+        func assertRejected(_ body: [String: Any]) async throws {
+            let result = try await script("""
+                try { await window.webkit.messageHandlers.atma.postMessage({action:'support/pip-test',body}); }
+                catch { return true; }
+                return false;
+                """, in: controller.ui, arguments: ["body": body])
+            XCTAssertEqual(result as? Bool, true)
+            XCTAssertNil(controller.presentedViewController)
+        }
+        try await assertRejected(["mode": "webkit"])
+        controller.panel = "support"
+        for body: [String: Any] in [[:], ["mode": 1], ["mode": "other"], ["mode": "player", "url": "https://example.org"]] {
+            try await assertRejected(body)
+        }
+        let index = controller.model.activeIndex
+        controller.model.tabs[index].privateBrowsing = true
+        try await assertRejected(["mode": "player"])
+        XCTAssertNil(BrowserPiPComparison(browser: controller, mode: .player, ruleList: nil))
+        controller.model.tabs[index].privateBrowsing = false
+        controller.model.tabs[index].privateDesktopBrowsing = true
+        try await assertRejected(["mode": "webkit"])
+        XCTAssertNil(BrowserPiPComparison(browser: controller, mode: .webkit, ruleList: nil))
+    }
+
+    func testPiPComparisonClosesWithoutChangingTheActiveTab() async throws {
+        controller.panel = "support"
+        let tab = controller.model.active
+        let original = controller.renderer(for: tab)
+        let scripts = original.configuration.userContentController.userScripts.map(\.source)
+        let history = controller.model.history.entries(isPrivateDesktop: false).map(\.id)
+        let test = try XCTUnwrap(BrowserPiPComparison(browser: controller, mode: .player, ruleList: nil))
+        let page = test.page
+        XCTAssertFalse(page === original)
+        XCTAssertFalse(page.configuration.userContentController === original.configuration.userContentController)
+        XCTAssertTrue(page.configuration.websiteDataStore === original.configuration.websiteDataStore)
+        let host = UINavigationController(rootViewController: test)
+        host.modalPresentationStyle = .fullScreen
+        controller.present(host, animated: false)
+        XCTAssertNotNil(test.navigationItem.rightBarButtonItem)
+        XCTAssertTrue(page.navigationDelegate === test)
+        test.close()
+        for _ in 0..<100 where controller.presentedViewController != nil {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertNil(controller.presentedViewController)
+        XCTAssertNil(page.superview)
+        XCTAssertNil(page.navigationDelegate)
+        XCTAssertTrue(page.configuration.userContentController.userScripts.isEmpty)
+        XCTAssertTrue(controller.currentRenderer === original)
+        XCTAssertEqual(controller.panel, "support")
+        XCTAssertEqual(controller.model.activeTabId, tab.id)
+        XCTAssertEqual(controller.model.active.url, tab.url)
+        XCTAssertEqual(controller.model.history.entries(isPrivateDesktop: false).map(\.id), history)
+        XCTAssertEqual(original.configuration.userContentController.userScripts.map(\.source), scripts)
+        XCTAssertTrue(controller.uiStartup.supportReport()?.contains("PiP player +") == true)
+    }
+}

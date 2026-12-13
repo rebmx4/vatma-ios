@@ -18,7 +18,7 @@ test('download offers a direct media file and skips live, protected or manifest 
  video.querySelectorAll=()=>[];video.mediaKeys={};
  assert.equal(api.downloadURL(),null);
 });
-function setup({queuedMediaEvents=false,mediaDevices,mediaSession,hostname='example.invalid'}={}){
+function setup({queuedMediaEvents=false,mediaDevices,mediaSession,hostname='example.invalid',diagnosePiP=false,exitPiP}={}){
  const listeners=new Map(),pendingMediaEvents=[],timers=new Map();
  let nextTimer=0, observer;
  const drainTimers=(maxDelay=Infinity)=>{for(const [id,{callback,delay}] of [...timers]){
@@ -32,9 +32,35 @@ function setup({queuedMediaEvents=false,mediaDevices,mediaSession,hostname='exam
  let hidden=false;
  if(hostname==='m.youtube.com')Object.defineProperty(document,'hidden',{configurable:true,get:()=>hidden});
  const context={document,HTMLMediaElement:Media,DOMException,navigator:{userActivation:{isActive:false},mediaDevices,mediaSession},location:{hostname},MutationObserver:class{constructor(callback){observer=callback;}observe(){}disconnect(){}},setInterval:()=>1,clearInterval(){},setTimeout(callback,delay=0){timers.set(++nextTimer,{callback,delay});return nextTimer;},clearTimeout(id){timers.delete(id);},Event,URL,console};context.window=context;context.addEventListener=()=>{};context.removeEventListener=()=>{};
- vm.createContext(context);if(fs.existsSync(path))vm.runInContext(`(${fs.readFileSync(path,'utf8')})({background:true})`,context);
+ if(exitPiP)document.exitPictureInPicture=exitPiP;
+ if(diagnosePiP){
+   context.HTMLVideoElement=Media;
+   Media.prototype.webkitSetPresentationMode=video.webkitSetPresentationMode;
+   delete video.webkitSetPresentationMode;
+ }
+ vm.createContext(context);if(fs.existsSync(path))vm.runInContext(`(${fs.readFileSync(path,'utf8')})({background:true,diagnosePiP:${diagnosePiP}})`,context);
  return{context,document,video,drainTimers,api:context.__atmaMediaPage,setHidden(value){hidden=value;document.dispatchEvent(new Event('visibilitychange'));},mutate(...addedNodes){observer([{addedNodes}]);},trustedInput(target,type='pointerup'){for(const callback of inputs.get(type)||[])callback({isTrusted:true,target});},nativePlay(){video.paused=false;const fire=()=>{for(const callback of listeners.get('play')||[])callback({isTrusted:true});};if(queuedMediaEvents)pendingMediaEvents.push(fire);else fire();},nativePause(){video.paused=true;emit(video,'pause');},flushNextMediaEvent(){pendingMediaEvents.shift()?.();},flushMediaEvents(){let count=0;while(pendingMediaEvents.length){if(++count>30)throw Error('Media event loop did not settle');pendingMediaEvents.shift()();}} };
 }
+
+test('only the optional YouTube comparison reports script-requested exits without changing native calls',async()=>{
+ for(const diagnosePiP of [true,false]){
+  const traces=[],result=Promise.resolve();
+  let calls=0;
+  function exitPiP(){assert.equal(this,document);calls++;return result;}
+  const {context,document,api,video}=setup({hostname:'m.youtube.com',diagnosePiP,exitPiP});
+  context.webkit={messageHandlers:{atmaMedia:{postMessage:m=>{if(m.pipTrace)traces.push(m.pipTrace);}}}};
+  if(!diagnosePiP)assert.equal(document.exitPictureInPicture,exitPiP);
+  document.pictureInPictureElement=video;
+  video.webkitSetPresentationMode('picture-in-picture');
+  video.dispatchEvent(new Event('enterpictureinpicture'));
+  video.webkitSetPresentationMode('inline');
+  assert.equal(video.webkitPresentationMode,'inline');
+  assert.equal(document.exitPictureInPicture('ignored'),result);
+  await api.release();
+  assert.equal(calls,2);
+  assert.deepEqual(traces.filter(t=>t.startsWith('pip-script-')),diagnosePiP?['pip-script-inline','pip-script-exit']:[]);
+ }
+});
 
 test('YouTube keeps the first requested video when locking before metadata and with reordered pause events',async()=>{
  for(const queuedMediaEvents of [false,true]){
@@ -596,7 +622,7 @@ test('ordinary inline reports never override a live standard PiP owner without a
  assert.equal(api.state().pip,true);
 });
 
-test('a confirmed WebKit PiP to inline change releases the stale standard owner without a leave event',async()=>{
+test('legacy inline without leave offers a retry and preserves standard PiP until a new system event',async()=>{
  const f=setup({hostname:'m.youtube.com'}),{video,document,api}=f;
  const fire=type=>video.dispatchEvent(new Event(type)),traces=[];
  f.context.webkit={messageHandlers:{atmaMedia:{postMessage:m=>{if(m.pipTrace)traces.push(m.pipTrace);}}}};
@@ -605,13 +631,61 @@ test('a confirmed WebKit PiP to inline change releases the stale standard owner 
  document.pictureInPictureElement=video;video.webkitPresentationMode='picture-in-picture';fire('enterpictureinpicture');
  video.webkitPresentationMode='inline';fire('webkitpresentationmodechanged');
  for(let i=0;i<4;i++)f.drainTimers();
- assert.equal(api.state().pip,false);
+ assert.equal(api.state().pip,true);
+ assert.equal(api.state().pipRetry,true);
  assert.equal(api.pictureInPictureTarget(),video);
- assert.equal(traces.filter(t=>t==='pip-inline-return').length,1);
+ assert.equal(traces.filter(t=>t==='pip-standard-held').length,1);
  assert.equal(video.paused,false);
  fire('enterpictureinpicture');
  assert.equal(api.state().pip,true);
+ assert.equal(api.state().pipRetry,false);
  assert.equal(api.pictureInPictureTarget(),null);
+});
+
+test('fullscreen PiP keeps seek and never exits or retries by itself during conflicting WebKit reports',async()=>{
+ for(const outcome of ['leave','retry','switch','background']){
+  const handlers=new Map(),messages=[];
+  const f=setup({hostname:'m.youtube.com',mediaSession:{setActionHandler:(key,fn)=>handlers.set(key,fn)}});
+  const {video,document,api}=f;
+  f.context.webkit={messageHandlers:{atmaMedia:{postMessage:m=>messages.push(m.pipTrace||m.mediaEvent)}}};
+  let exits=0,requests=0;
+  document.exitPictureInPicture=()=>exits++;
+  video.webkitSetPresentationMode=mode=>{requests++;video.webkitPresentationMode=mode;};
+  const fire=type=>video.dispatchEvent(new Event(type));
+  await api.command({type:'play'});
+  video.webkitPresentationMode='fullscreen';fire('webkitbeginfullscreen');
+  document.pictureInPictureElement=video;video.webkitPresentationMode='picture-in-picture';
+  fire('webkitpresentationmodechanged');fire('enterpictureinpicture');
+  video.webkitPresentationMode='inline';fire('webkitpresentationmodechanged');
+  f.drainTimers(100);f.drainTimers(250);
+  assert.equal(api.pictureInPictureTarget(),null);
+  f.drainTimers(550);f.drainTimers();
+  assert.equal(api.pictureInPictureTarget(),video);
+  assert.equal(typeof handlers.get('seekto'),'function');
+  assert.equal(messages.includes('presentation-inline'),false);
+  assert.equal(video.paused,false);
+  assert.equal(video.currentTime,20);
+  assert.equal(requests,0);
+  if(outcome==='leave'){
+   document.pictureInPictureElement=null;fire('leavepictureinpicture');
+   assert.equal(api.state().pip,false);
+   assert.equal(handlers.get('seekto'),null);
+   assert.equal(api.pictureInPictureTarget(),video);
+  }else if(outcome==='retry'){
+   await api.command({type:'pip'});
+   assert.equal(requests,1);
+   assert.equal(api.state().pip,true);
+   assert.equal(api.state().pipRetry,false);
+   assert.equal(messages.filter(m=>m==='pip-explicit-retry').length,1);
+  }else if(outcome==='switch'){
+   api.setPageVisible(false);
+   assert.equal(video.paused,true);
+  }else{
+   f.setHidden(true);api.setScreenLocked(true);api.setPageVisible(false);
+   assert.equal(video.paused,false);
+  }
+  assert.equal(exits,0);
+ }
 });
 
 test('a temporary inline mode, a new enter or a changed owner cannot dismiss a live PiP',()=>{

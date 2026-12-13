@@ -22,15 +22,18 @@ extension BrowserRenderingTests {
             v.webkitPresentationMode='inline';
             send('webkitpresentationmodechanged');
             await new Promise(resolve=>setTimeout(resolve,1500));
-            const ready=!player.state().pip && player.pictureInPictureTarget()===v;
+            const ready=player.state().pip && player.state().pipRetry && player.pictureInPictureTarget()===v;
             const playing=!v.paused && v.currentTime>start;
+            document.pictureInPictureElement=null;
+            send('leavepictureinpicture');
+            const left=!player.state().pip && !player.state().pipRetry && player.pictureInPictureTarget()===v;
             delete document.pictureInPictureElement;
             delete v.webkitPresentationMode;
             delete v.webkitSupportsPresentationMode;
-            return {entered,ready,playing};
+            return {entered,ready,playing,left};
             """, in: page)
         let flags = try XCTUnwrap(result as? [String: Bool])
-        for flag in ["entered", "ready", "playing"] {
+        for flag in ["entered", "ready", "playing", "left"] {
             XCTAssertEqual(flags[flag], true, flag)
         }
     }
@@ -96,7 +99,7 @@ extension BrowserRenderingTests {
             bridge.postMessage({version:1,pipTrace:'native-pause-command'});
             bridge.postMessage({version:1,pipTrace:'pip-entry-event'});
             for(const pipTrace of ['pip-pause-event','pip-transfer-wait','pip-native-play',
-                'pip-transfer-settled','pip-inline-return','pip-fullscreen-stale']){
+                'pip-transfer-settled','pip-standard-held','pip-explicit-retry','pip-fullscreen-stale']){
                 bridge.postMessage({version:1,pipTrace});
             }
             bridge.postMessage({version:1,pipTrace:'pip-transition-pause'});
@@ -109,7 +112,7 @@ extension BrowserRenderingTests {
         XCTAssertTrue(recorded.contains { $0.hasSuffix("pip-transition-pause") })
         XCTAssertTrue(recorded.contains { $0.hasSuffix("pip-play-blocked") })
         for event in ["pip-pause-event", "pip-transfer-wait", "pip-native-play",
-                      "pip-transfer-settled", "pip-inline-return", "pip-fullscreen-stale"] {
+                      "pip-transfer-settled", "pip-standard-held", "pip-explicit-retry", "pip-fullscreen-stale"] {
             XCTAssertTrue(recorded.contains { $0.hasSuffix(event) }, event)
         }
         XCTAssertFalse(recorded.contains { $0.contains("sensitive") || $0.contains("pip-target-blocked") || $0.contains("native-pause-command") })

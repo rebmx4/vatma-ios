@@ -59,7 +59,28 @@ enum BrowserPageScripts {
         guard page.signature != signature || controller.userScripts.isEmpty else { return }
         // This standalone renderer owns only the site adapters, never the UI RPC.
         controller.removeAllUserScripts()
+        install(in: controller, identity: identity, blocking: blocking, background: backgroundEnabled, comparison: false)
+        page.signature = signature
+        view.callAsyncJavaScript("""
+            window.__atmaYouTubeProtection?.setEnabled(blocking);
+            window.__atmaMediaPage?.setBackground(background);
+            window.__atmaVideoControls?.setAccent(accent);
+            window.__atmaVideoControls?.setLabel?.(label);
+            """, arguments: ["blocking": blocking, "background": backgroundEnabled, "accent": videoAccent, "label": videoLabel],
+                                 in: nil, in: .page, completionHandler: nil)
+    }
+
+    static func installComparison(in controller: WKUserContentController, mode: BrowserPiPComparisonMode) {
+        guard mode.hasPlayer else { return }
+        install(in: controller, identity: nil, blocking: mode.hasBlocker,
+                background: mode == .background, comparison: true)
+    }
+
+    private static func install(in controller: WKUserContentController, identity: [String: Any]?,
+                                blocking: Bool, background: Bool, comparison: Bool) {
         for (name, source) in resources {
+            let protection = name == "youtube-protection" || name == "site-ad-protection"
+            if comparison && protection && !blocking { continue }
             if name == "device-identity" {
                 guard let identity, let data = try? JSONSerialization.data(withJSONObject: identity),
                       let json = String(data: data, encoding: .utf8) else { continue }
@@ -69,24 +90,17 @@ enum BrowserPageScripts {
             }
             let options: String
             switch name {
-            case "site-media": options = "{background:\(backgroundEnabled),screenLocked:\(!UIApplication.shared.isProtectedDataAvailable)}"
+            case "site-media":
+                let diagnostic = comparison ? ",diagnosePiP:true" : ""
+                options = "{background:\(background),screenLocked:\(!UIApplication.shared.isProtectedDataAvailable)\(diagnostic)}"
             case "youtube-protection", "site-ad-protection": options = "{enabled:\(blocking)}"
             case "site-video-controls":
                 let label = (try? JSONEncoder().encode(videoLabel)).map { String(decoding: $0, as: UTF8.self) } ?? "null"
                 options = "{accent:'\(videoAccent)',shineCSS:\(metalShineCSS),label:\(label)}"
             default: options = "{}"
             }
-            let allFrames = ["youtube-protection", "site-ad-protection"].contains(name)
-            controller.addUserScript(WKUserScript(source: "(\(source))(\(options));", injectionTime: .atDocumentStart, forMainFrameOnly: !allFrames, in: .page))
+            controller.addUserScript(WKUserScript(source: "(\(source))(\(options));", injectionTime: .atDocumentStart, forMainFrameOnly: !protection, in: .page))
         }
-        page.signature = signature
-        view.callAsyncJavaScript("""
-            window.__atmaYouTubeProtection?.setEnabled(blocking);
-            window.__atmaMediaPage?.setBackground(background);
-            window.__atmaVideoControls?.setAccent(accent);
-            window.__atmaVideoControls?.setLabel?.(label);
-            """, arguments: ["blocking": blocking, "background": backgroundEnabled, "accent": videoAccent, "label": videoLabel],
-                                 in: nil, in: .page, completionHandler: nil)
     }
 
     static func forget(_ view: WKWebView) {

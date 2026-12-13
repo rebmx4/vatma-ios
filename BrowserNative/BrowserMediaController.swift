@@ -29,20 +29,6 @@ final class BrowserMediaController: NSObject, WKScriptMessageHandler {
     var isActive: ((WKWebView) -> Bool)?
     var didTrace: ((WKWebView, UUID, [String]) -> Void)?
     var checkPageAfterPresentation: ((WKWebView) -> Void)?
-    private static let pageTraceEvents: Set<String> = [
-        "presentation-fullscreen", "presentation-pip", "presentation-inline",
-        "pip-seek-web", "pip-seek-site", "pip-seeked",
-        "pip-request-timeout", "pip-request-rejected", "pip-element-detached", "fullscreen-handoff-expired",
-    ]
-    private static let pipTraceEvents: Set<String> = [
-        "pip-entry-event", "pip-leave-event", "pip-mode-pending", "pip-stale-reference",
-        "pip-source-changed", "pip-guard-pause", "pip-target-available", "pip-target-blocked",
-        "pip-target-hidden", "pip-target-active", "pip-target-unsupported",
-        "pip-mode-conflict", "pip-mode-reconciled", "pip-request-coalesced",
-        "pip-transition-pause", "pip-play-blocked",
-        "pip-inline-return", "pip-fullscreen-stale", "pip-transfer-settled",
-        "pip-transfer-wait", "pip-pause-event", "pip-native-play",
-    ]
     private var observers: [NSObjectProtocol] = []
     var state: [String: Any] {
         var value = snapshot
@@ -105,13 +91,12 @@ final class BrowserMediaController: NSObject, WKScriptMessageHandler {
         guard owner === view || isCurrentPage else { return }
         // Diagnostic-only messages must never claim a player, replace its snapshot or trigger recovery.
         if body["pipTrace"] != nil {
-            guard body.count == 2, let event = body["pipTrace"] as? String,
-                  Self.pipTraceEvents.contains(event) else { return }
+            guard let event = Self.allowedDiagnosticEvent(body) else { return }
             recordTrace(event, from: view)
             return
         }
         guard let value = try? BrowserMediaPolicy.snapshot(body) else { return }
-        if let event = body["mediaEvent"] as? String, Self.pageTraceEvents.contains(event) {
+        if let event = Self.allowedDiagnosticEvent(body) {
             recordTrace(event, from: view)
         }
         bindings[ObjectIdentifier(view)]?.observe(value, event: body["mediaEvent"] as? String) { [weak self, weak view] in
@@ -233,7 +218,9 @@ final class BrowserMediaController: NSObject, WKScriptMessageHandler {
                   self.bindings[ObjectIdentifier(view)] === binding else { return }
             if self.owner === view {
                 let leaving = UIApplication.shared.applicationState != .active || !UIApplication.shared.isProtectedDataAvailable
-                if self.snapshot["pip"] as? Bool == true || (leaving && self.snapshot["pipHandoff"] as? Bool == true) ||
+                let activePiP = self.snapshot["pip"] as? Bool == true &&
+                    (self.snapshot["pipRetry"] as? Bool != true || leaving)
+                if activePiP || (leaving && self.snapshot["pipHandoff"] as? Bool == true) ||
                     (self.isActive?(view) == true && self.snapshot["fullscreen"] as? Bool == true) { return }
                 if !binding.trace.isEmpty { self.recordTrace("native-hidden-pause", from: view) }
             }

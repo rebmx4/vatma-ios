@@ -98,6 +98,10 @@ case "${1:?Expected gate, prepare, smoke or archive}" in
           -only-testing:BrowserNativeTests/BrowserPreviewCompletionTests
           -only-testing:BrowserNativeTests/BrowserLocalizationTests
           -only-testing:BrowserNativeTests/BrowserMediaTests
+          -only-testing:BrowserNativeTests/BrowserPiPComparisonTests
+          -only-testing:BrowserNativeTests/BrowserRenderingTests/testPiPComparisonModesRunIsolatedPlayers
+          -only-testing:BrowserNativeTests/BrowserRenderingTests/testPiPComparisonRejectsPrivateAndMalformedRequests
+          -only-testing:BrowserNativeTests/BrowserRenderingTests/testPiPComparisonClosesWithoutChangingTheActiveTab
           -only-testing:BrowserNativeTests/BrowserPrivateNavigationTests/testShortcutToolbarNeedsSustainedScrollAndIgnoresOverscroll
           -only-testing:BrowserNativeTests/BrowserAppearanceTests
           -only-testing:BrowserNativeTests/BrowserRenderingTests/testWebsiteScrollsUnderIslandAndCanExpandAgain
@@ -122,6 +126,8 @@ case "${1:?Expected gate, prepare, smoke or archive}" in
           testGlassPreservesTheExistingSystemAndExplicitThemeChoices testWebsiteScrollsUnderIslandAndCanExpandAgain testShortcutToolbarNeedsSustainedScrollAndIgnoresOverscroll \
           testBrowserChromeReservesWebsiteMenuSpaceWhileKeepingThePageBehindGlass testFullscreenAndPiPRequestsShareThePlaybackHandoff \
           testDelayedPiPDismissalDoesNotKeepThePlayingVideoReserved testPiPReturnsToInlineWithoutLeaveWhenWebKitKeepsTheOldOwner \
+          testYouTubeNavigationScope testWatchURLDropsUnrelatedData testPiPComparisonModesRunIsolatedPlayers \
+          testPiPComparisonRejectsPrivateAndMalformedRequests testPiPComparisonClosesWithoutChangingTheActiveTab \
           testPlaybackContinuesAcrossPeriodicNativeMediaStateReports testPiPTraceDoesNotReplacePlaybackStateOrAcceptArbitraryPageData testPassiveInterruptionNoticeDoesNotManufactureAJavaScriptPause testLeavingAnInlineVideoStopsItAndRejectsAnAutomaticRestart; do
           # Concurrent simulator output can split a line. Check XCTest's result
           # bundle for the exact test and its status if the text match fails.

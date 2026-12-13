@@ -532,6 +532,7 @@ function consume(next) {
   const previousMode=state?.mode,previousLoading=state?.loading,changedTab=state?.activeTabId!==next.activeTabId;
   if(previousMode===undefined&&next.privateDesktop===true&&!vaultKey&&document.body.dataset.runtime==='ios')return;
   const changedWorkspace=Boolean(state?.privateDesktop)!==Boolean(next.privateDesktop);
+  const privacyChanged=state?.privateBrowsing!==next.privateBrowsing||state?.privateDesktop!==next.privateDesktop;
   const downloadsChanged=state?.downloadsVersion!==next.downloadsVersion;
   const previousTranslation=state?.translationStatus;
   const translationChanged=previousMode!==next.mode||previousTranslation!==next.translationStatus||state?.translationOffered!==next.translationOffered;
@@ -611,7 +612,8 @@ function consume(next) {
   if (!pendingPanelRequest && panel !== next.panel) {
     panel = next.panel;
     renderPanel();
-  } else if(panel==='files'&&downloadsChanged&&$('file-list'))renderFiles(true);
+  } else if(panel==='support'&&(privacyChanged||languageChanged))renderPanel();
+  else if(panel==='files'&&downloadsChanged&&$('file-list'))renderFiles(true);
   if(panel==='files'&&$('download-transfers'))paintDownloadTransfers();
   if(previousMode!==next.mode||changedWorkspace||geometryChanged||languageChanged)renderApps();
   const count=workspaceTabs(next).filter(tab=>(tab.privateBrowsing===true)===(next.privateBrowsing===true)).length;
@@ -1602,6 +1604,7 @@ function renderPanel() {
   else if(panel==='privacy'||panel==='support')renderLegalInfo($('sheet-content'),{
     kind:panel,language:localization.language,t:localization.t,
     diagnostics:panel==='support'&&document.body.dataset.runtime==='ios'?api:null,
+    canTestPiP:()=>panel==='support'&&state?.privateBrowsing===false&&state?.privateDesktop===false,
     onOpen:async url=>{try{await action('tabs/new');await action('open',{url,webApp:false});}catch{reportError('Не удалось открыть страницу');}},
   });
   else if(panel==='media')disposeMediaPanel=renderMediaPlayer($('sheet-content'),{api,t:localization.t,

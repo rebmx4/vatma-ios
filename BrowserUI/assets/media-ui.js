@@ -43,8 +43,9 @@ export function renderMediaPlayer(root,{api,openTab,openDownloads,t=value=>value
   }
   $('#media-duration').textContent=hasDuration?clock(value.duration):t('Прямой эфир');
   $('#media-play').innerHTML=value.paused?play:pause;$('#media-play').setAttribute('aria-label',t(value.paused?'Воспроизвести':'Пауза'));
-  $('#media-pip').disabled=!value.pipAvailable||value.pip===true;
-  $('#media-pip').setAttribute('aria-pressed',String(value.pip===true));$('.media-pip-note').hidden=value.pipAvailable;
+  const activePiP=value.pip===true&&!value.pipRetry;
+  $('#media-pip').disabled=!value.pipAvailable||activePiP;
+  $('#media-pip').setAttribute('aria-pressed',String(activePiP));$('.media-pip-note').hidden=value.pipAvailable;
  }
  function failure(error){if(disposed)return;$('.media-error').textContent=t(error.message);$('.media-error').hidden=false;}
  async function run(action,body){
