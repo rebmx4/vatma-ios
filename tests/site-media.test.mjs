@@ -21,14 +21,17 @@ test('download offers a direct media file and skips live, protected or manifest 
 function setup({queuedMediaEvents=false,mediaDevices,mediaSession,hostname='example.invalid'}={}){
  const listeners=new Map(),pendingMediaEvents=[],timers=new Map();
  let nextTimer=0, observer;
- const drainTimers=()=>{const work=[...timers.values()];timers.clear();for(const callback of work)callback();};
+ const drainTimers=(maxDelay=Infinity)=>{for(const [id,{callback,delay}] of [...timers]){
+  if(delay>maxDelay||!timers.delete(id))continue;
+  callback();
+ }};
  const emit=(target,type)=>{const fire=()=>target.dispatchEvent(new Event(type));if(queuedMediaEvents)pendingMediaEvents.push(fire);else fire();};
  class Media extends EventTarget {addEventListener(type,callback,...args){if(!listeners.has(type))listeners.set(type,[]);listeners.get(type).push(callback);super.addEventListener(type,callback,...args);}play(){const changed=this.paused;this.paused=false;if(changed)emit(this,'play');return Promise.resolve();}pause(){if(this.paused)return;this.paused=true;emit(this,'pause');}}
  const video=new Media();Object.assign(video,{tagName:'VIDEO',paused:true,ended:false,currentTime:20,duration:100,readyState:4,videoWidth:640,videoHeight:360,webkitPresentationMode:'inline',getBoundingClientRect:()=>({width:640,height:360}),webkitSupportsPresentationMode:()=>true,webkitSetPresentationMode(mode){this.webkitPresentationMode=mode;}});
  const inputs=new Map(),document=new EventTarget(),addInput=document.addEventListener.bind(document);document.addEventListener=(type,callback,...args)=>{if(!inputs.has(type))inputs.set(type,[]);inputs.get(type).push(callback);addInput(type,callback,...args);};Object.assign(document,{title:'Fixture video',readyState:'complete',querySelectorAll:()=>[video],pictureInPictureEnabled:false});
  let hidden=false;
  if(hostname==='m.youtube.com')Object.defineProperty(document,'hidden',{configurable:true,get:()=>hidden});
- const context={document,HTMLMediaElement:Media,DOMException,navigator:{userActivation:{isActive:false},mediaDevices,mediaSession},location:{hostname},MutationObserver:class{constructor(callback){observer=callback;}observe(){}disconnect(){}},setInterval:()=>1,clearInterval(){},setTimeout(callback){timers.set(++nextTimer,callback);return nextTimer;},clearTimeout(id){timers.delete(id);},Event,URL,console};context.window=context;context.addEventListener=()=>{};context.removeEventListener=()=>{};
+ const context={document,HTMLMediaElement:Media,DOMException,navigator:{userActivation:{isActive:false},mediaDevices,mediaSession},location:{hostname},MutationObserver:class{constructor(callback){observer=callback;}observe(){}disconnect(){}},setInterval:()=>1,clearInterval(){},setTimeout(callback,delay=0){timers.set(++nextTimer,{callback,delay});return nextTimer;},clearTimeout(id){timers.delete(id);},Event,URL,console};context.window=context;context.addEventListener=()=>{};context.removeEventListener=()=>{};
  vm.createContext(context);if(fs.existsSync(path))vm.runInContext(`(${fs.readFileSync(path,'utf8')})({background:true})`,context);
  return{context,document,video,drainTimers,api:context.__atmaMediaPage,setHidden(value){hidden=value;document.dispatchEvent(new Event('visibilitychange'));},mutate(...addedNodes){observer([{addedNodes}]);},trustedInput(target,type='pointerup'){for(const callback of inputs.get(type)||[])callback({isTrusted:true,target});},nativePlay(){video.paused=false;const fire=()=>{for(const callback of listeners.get('play')||[])callback({isTrusted:true});};if(queuedMediaEvents)pendingMediaEvents.push(fire);else fire();},nativePause(){video.paused=true;emit(video,'pause');},flushNextMediaEvent(){pendingMediaEvents.shift()?.();},flushMediaEvents(){let count=0;while(pendingMediaEvents.length){if(++count>30)throw Error('Media event loop did not settle');pendingMediaEvents.shift()();}} };
 }
@@ -591,6 +594,156 @@ test('ordinary inline reports never override a live standard PiP owner without a
  }
  assert.equal(api.pictureInPictureTarget(),null);
  assert.equal(api.state().pip,true);
+});
+
+test('a confirmed leave outlives stale standard, WebKit or both PiP properties until a fresh entry',async()=>{
+ for(const stale of ['standard','legacy','both','lateInline']){
+  const f=setup({hostname:'m.youtube.com'}),{document,api,video}=f;
+  const fire=name=>video.dispatchEvent(new Event(name));
+  let calls=0;
+  await api.command({type:'play'});
+  video.webkitPresentationMode='fullscreen';fire('webkitbeginfullscreen');
+  document.pictureInPictureElement=video;video.webkitPresentationMode='picture-in-picture';
+  fire('enterpictureinpicture');
+  if(stale==='legacy')document.pictureInPictureElement=null;
+  if(stale==='standard')video.webkitPresentationMode='inline';
+  fire('leavepictureinpicture');
+  if(stale!=='standard')assert.equal(api.state().pip,true,'let native properties settle first');
+  for(let i=0;i<4;i++)f.drainTimers();
+  if(stale==='lateInline'){video.webkitPresentationMode='inline';fire('webkitpresentationmodechanged');}
+  assert.equal(api.state().pip,false,stale);
+  assert.equal(api.pictureInPictureTarget(),video,stale);
+  assert.equal(video.currentTime,20);assert.equal(video.paused,false);
+  video.webkitSetPresentationMode=mode=>{calls++;video.webkitPresentationMode=mode;};
+  const next=api.command({type:'pip'});
+  document.pictureInPictureElement=video;fire('enterpictureinpicture');
+  assert.equal((await next).pip,true,stale);
+  assert.equal(calls,1);
+  assert.equal(api.pictureInPictureTarget(),null);
+ }
+});
+
+test('a pending request cannot keep swallowing taps after a native cancellation',async()=>{
+ const f=setup({hostname:'m.youtube.com'}),{api,video}=f;
+ let calls=0;
+ video.webkitSetPresentationMode=mode=>{if(++calls===2)video.webkitPresentationMode=mode;};
+ const first=assert.rejects(api.command({type:'pip'}));
+ video.dispatchEvent(new Event('leavepictureinpicture'));
+ assert.equal(api.state().pipPending,false);
+ assert.equal((await api.command({type:'pip'})).pip,true);
+ assert.equal(calls,2);
+ await first;
+});
+
+test('a new enter while both PiP properties stay true supersedes a pending leave',()=>{
+ const f=setup({hostname:'m.youtube.com'}),{api,document,video}=f;
+ video.webkitPresentationMode='picture-in-picture';document.pictureInPictureElement=video;
+ video.dispatchEvent(new Event('enterpictureinpicture'));
+ video.dispatchEvent(new Event('leavepictureinpicture'));
+ f.drainTimers();
+ video.dispatchEvent(new Event('enterpictureinpicture'));
+ for(let i=0;i<4;i++)f.drainTimers();
+ assert.equal(api.state().pip,true);
+ assert.equal(api.pictureInPictureTarget(),null);
+});
+
+test('trusted Play during a delayed system entry survives the previous fullscreen deadline',async()=>{
+ for(const changeURL of [false,true]){
+  const f=setup({hostname:'m.youtube.com'}),{api,video}=f;
+  let now=0;f.context.Date={now:()=>now};
+  await api.command({type:'play'});
+  video.webkitPresentationMode='fullscreen';video.dispatchEvent(new Event('webkitbeginfullscreen'));
+  video.webkitPresentationMode='inline';video.dispatchEvent(new Event('webkitendfullscreen'));
+  f.nativePause();
+  now=1700;
+  if(changeURL)f.context.location.href='https://m.youtube.com/watch?v=1&t=20';
+  video.dispatchEvent(new Event('enterpictureinpicture'));
+  now=1800;f.drainTimers();
+  assert.equal(api.state().pipPending,true);
+  now=1850;f.nativePlay();
+  assert.equal(video.paused,false);
+  video.webkitPresentationMode='picture-in-picture';
+  f.drainTimers();
+  assert.equal(api.state().pip,true);
+  assert.equal(video.paused,false);
+ }
+});
+
+test('a hidden YouTube fullscreen handoff tolerates a late first PiP signal, but eventually releases a plain exit',async()=>{
+ for(const opens of [false,true]){
+  const f=setup({hostname:'m.youtube.com'}),{api,video}=f;
+  let now=0;f.context.Date={now:()=>now};
+  await api.command({type:'play'});
+  video.webkitPresentationMode='fullscreen';video.dispatchEvent(new Event('webkitbeginfullscreen'));
+  video.webkitPresentationMode='inline';video.dispatchEvent(new Event('webkitendfullscreen'));
+  api.setPageVisible(false);
+  now=1450;f.drainTimers(1450);assert.equal(video.paused,false);
+  if(opens){video.webkitPresentationMode='picture-in-picture';video.dispatchEvent(new Event('enterpictureinpicture'));}
+  now=1800;f.drainTimers();
+  assert.equal(video.paused,!opens);
+ }
+});
+
+test('a delayed system PiP entry never briefly publishes an unprotected inline report',async()=>{
+ const f=setup({hostname:'m.youtube.com'}),{api,video}=f,reports=[];
+ await api.command({type:'play'});
+ f.context.webkit={messageHandlers:{atmaMedia:{postMessage:m=>{if(m.available)reports.push(m);}}}};
+ video.dispatchEvent(new Event('enterpictureinpicture'));
+ assert.ok(reports.length);
+ assert.equal(reports.every(m=>m.pip||m.pipPending||m.fullscreenHandoff),true);
+});
+
+test('a playing YouTube fullscreen transfer can accept one site continuation across reordered native pauses',async()=>{
+ for(const order of ['pause-first','mode-first','event-first','pending']){
+  const f=setup({hostname:'m.youtube.com'}),{api,video}=f;
+  const fire=name=>video.dispatchEvent(new Event(name));
+  await api.command({type:'play'});
+  video.webkitPresentationMode='fullscreen';fire('webkitbeginfullscreen');
+  if(order==='pending')fire('enterpictureinpicture');
+  if(order==='mode-first'||order==='event-first')video.webkitPresentationMode='picture-in-picture';
+  if(order==='event-first')fire('enterpictureinpicture');
+  f.nativePause();
+  if(order==='pause-first'){video.webkitPresentationMode='picture-in-picture';fire('enterpictureinpicture');}
+  assert.equal(video.paused,true,'ATMA must never restart on its own');
+  await video.play();
+  assert.equal(video.paused,false,order);
+  video.webkitPresentationMode='picture-in-picture';fire('webkitpresentationmodechanged');
+  f.nativePause();
+  await assert.rejects(video.play(),{name:'NotAllowedError'});
+  assert.equal(video.currentTime,20);
+ }
+});
+
+test('explicit pauses, a changed source, hidden pages and pauses before a later PiP session remain paused',async()=>{
+ for(const action of ['explicit','source','hidden','later','cancel']){
+  const f=setup({hostname:'m.youtube.com'}),{api,video}=f;
+  const fire=name=>video.dispatchEvent(new Event(name));
+  let now=3000;f.context.Date={now:()=>now};
+  video.currentSrc='blob:old';
+  await api.command({type:'play'});
+  video.webkitPresentationMode='fullscreen';fire('webkitbeginfullscreen');
+  if(action==='explicit')await api.command({type:'pause'});else f.nativePause();
+  if(action==='source')video.currentSrc='blob:new';
+  if(action==='hidden')f.setHidden(true);
+  if(action==='later')now+=900;
+  if(action==='cancel')fire('leavepictureinpicture');
+  video.webkitPresentationMode='picture-in-picture';fire('enterpictureinpicture');
+  await assert.rejects(video.play(),{name:'NotAllowedError'});
+  assert.equal(video.paused,true,action);
+ }
+});
+
+test('a hidden PiP dismissal gives iOS time to deliver a late lock without losing audio',async()=>{
+ const f=setup({hostname:'m.youtube.com'}),{api,video}=f;
+ await api.command({type:'play'});await api.command({type:'pip'});
+ f.setHidden(true);
+ video.webkitPresentationMode='inline';video.dispatchEvent(new Event('leavepictureinpicture'));
+ f.drainTimers(1300);
+ assert.equal(video.paused,false);
+ api.setScreenLocked(true);
+ f.drainTimers();
+ assert.equal(video.paused,false);
+ assert.equal(video.currentTime,20);
 });
 
 test('late system entry reserves the current player and cancels the transient fullscreen timer',async()=>{

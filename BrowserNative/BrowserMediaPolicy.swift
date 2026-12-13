@@ -12,6 +12,16 @@ enum BrowserMediaPolicy {
         value["pip"] as? Bool == true || value["fullscreen"] as? Bool == true || enteringPiP(value)
     }
 
+    /// A fullscreen exit and WebKit's delayed PiP ownership confirmation can
+    /// run back to back. Ordinary inline media still stops immediately.
+    static func handoffGrace(_ value: [String: Any]) -> TimeInterval {
+        if value["pip"] as? Bool == true { return 0 }
+        if value["fullscreen"] as? Bool == true || value["fullscreenHandoff"] as? Bool == true {
+            return 1.8 + 0.9 + 0.2
+        }
+        return value["pipPending"] as? Bool == true ? 2.0 : 0
+    }
+
     static func number(_ value: Any?) -> Double? {
         guard let value = value as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID(), value.doubleValue.isFinite else { return nil }
         return value.doubleValue

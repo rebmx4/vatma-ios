@@ -550,10 +550,7 @@ function consume(next) {
   $('search-symbol').innerHTML=icon(next.privateBrowsing===true?'incognito':'search');
   const privateDevice=profiles.find(profile=>profile.id===next.profileId);
   $('incognito-device').innerHTML=`${icon(privateDevice?.family==='Компьютер'?'computer':privateDevice?.family==='iPad'?'tablet':'phone')}<span>${escape(privateDevice?.name||next.deviceName)}</span>${icon('down')}`;
-  // A regular tab always keeps both rows, even after a collapsed shortcut.
-  const collapsed=shortcut&&next.controlsCollapsed===true&&!next.loading&&!next.panel&&document.activeElement!==$('address');
-  document.body.dataset.controlsCollapsed=String(collapsed);
-  $('address-form').inert=$('browser-nav').inert=collapsed;
+  applyToolbarProgress(next.toolbarProgress??(next.controlsCollapsed===true?1:0),next.toolbarRevision,changedTab);
   if(Number.isFinite(barHeight))document.documentElement.style.setProperty('--bar-height',`min(100vh, ${barHeight}px)`);
   const safeBottom=Number.isFinite(next.safeAreaBottom)?Math.max(0,next.safeAreaBottom):0;
   document.documentElement.style.setProperty('--native-safe-area-bottom',`${safeBottom}px`);
@@ -568,8 +565,6 @@ function consume(next) {
   $('go-start').setAttribute('aria-hidden', String(!showStart));
   $('go-start').disabled = next.mode !== 'browse' || !(next.canGoToTabStart ?? next.url);
   const domainButton=$('shortcut-domain');
-  domainButton.inert=!collapsed;
-  domainButton.setAttribute('aria-expanded',String(!collapsed));
   const search=shortcut&&typeof next.searchQuery==='string'?next.searchQuery.trim():'';
   let caption=search;
   if(shortcut&&!caption){
@@ -630,6 +625,27 @@ function consume(next) {
   updateQuickAdd();
   if(changedWorkspace){messageCounts={};renderToolbarMessageBadge();}
   if(next.capabilities?.messageBadges&&(changedWorkspace||changedTab||previousMode!==next.mode||previousLoading&&!next.loading))scheduleMessageBadgePoll();
+}
+// Scroll updates and full snapshots arrive independently. Only the newest
+// revision can move the bar. Taps stay disabled between the two endpoints.
+let toolbarRevision=-1;
+function applyToolbarProgress(progress,revision,changedTab=false){
+  if(!Number.isFinite(progress))return;
+  const enabled=state?.mode==='browse'&&state.webApp===true&&!state.loading&&!state.panel&&document.activeElement!==$('address');
+  const stale=Number.isSafeInteger(revision)&&revision<toolbarRevision;
+  if(stale&&enabled&&!changedTab)return;
+  if(!stale&&Number.isSafeInteger(revision))toolbarRevision=revision;
+  const value=enabled&&!stale?Math.max(0,Math.min(1,progress)):0;
+  $('browser-bar').style.setProperty('--toolbar-progress',String(value));
+  const moving=String(value>0&&value<1),collapsed=String(value===1);
+  const data=document.body.dataset;
+  if(data.controlsCollapsed===collapsed&&data.toolbarMoving===moving)return;
+  data.controlsCollapsed=collapsed;
+  data.toolbarMoving=moving;
+  $('address-form').inert=$('browser-nav').inert=value!==0;
+  const button=$('shortcut-domain');
+  button.inert=value!==1;
+  button.setAttribute('aria-expanded',String(value!==1));
 }
 function scheduleMessageBadgePoll(){clearTimeout(messagePollTimer);messagePollTimer=setTimeout(pollMessageBadges,1200);}
 function renderToolbarMessageBadge(){
@@ -2539,6 +2555,13 @@ document.addEventListener('keydown', event => {
 });
 window.addEventListener('message', event => { if (event.source === parent && event.data?.type === 'atma-state' && event.data.state.id === context) consume(event.data.state); });
 window.atmaShowDesktop=tabId=>{showDesktopAfterNavigation(tabId);};
+// Position the side controls from the real caption width. ResizeObserver
+// runs before paint and keeps layout reads out of the scroll callback.
+new ResizeObserver(([entry])=>{
+  const width=entry.borderBoxSize[0].inlineSize;
+  if(width>0)$('browser-bar').style.setProperty('--caption-width',width+'px');
+}).observe($('shortcut-domain'));
+window.atmaToolbarProgress=(progress,revision)=>applyToolbarProgress(progress,revision);
 window.addEventListener('atma-native-state',event=>{if(window.webkit?.messageHandlers?.atma)consume(event.detail);});
 window.addEventListener('languagechange',()=>{
   if(localization.updateSystem(state?.preferredLanguages||navigator.languages)){

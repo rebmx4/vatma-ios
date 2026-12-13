@@ -3,6 +3,38 @@ import WebKit
 @testable import ATMA
 
 extension BrowserRenderingTests {
+    func testDelayedPiPDismissalDoesNotKeepThePlayingVideoReserved() async throws {
+        let page = try await openVideo()
+        // A real playing MP4 and native bridge, but the order of AVKit events is
+        // controlled here. The simulator does not need to create a PiP window.
+        let result = try await script("""
+            const v=document.querySelector('video'), player=window.__atmaMediaPage;
+            Object.defineProperty(v,'webkitPresentationMode',{configurable:true,value:'picture-in-picture',writable:true});
+            Object.defineProperty(v,'webkitSupportsPresentationMode',{configurable:true,value:()=>true});
+            Object.defineProperty(document,'pictureInPictureElement',{configurable:true,value:v});
+            const send=name=>v.dispatchEvent(new Event(name));
+            const start=v.currentTime;
+            send('enterpictureinpicture');
+            const entered=player.state().pip && !player.pictureInPictureTarget();
+            send('leavepictureinpicture');
+            await new Promise(resolve=>setTimeout(resolve,1100));
+            v.webkitPresentationMode='inline';
+            const ready=player.pictureInPictureTarget()===v;
+            const playing=!v.paused && v.currentTime>start;
+            send('enterpictureinpicture');
+            const reopened=player.state().pip;
+            delete document.pictureInPictureElement;
+            delete v.webkitPresentationMode;
+            delete v.webkitSupportsPresentationMode;
+            send('leavepictureinpicture');
+            return {entered,ready,playing,reopened};
+            """, in: page)
+        let flags = try XCTUnwrap(result as? [String: Bool])
+        for flag in ["entered", "ready", "playing", "reopened"] {
+            XCTAssertEqual(flags[flag], true, flag)
+        }
+    }
+
     func testPlaybackContinuesAcrossPeriodicNativeMediaStateReports() async throws {
         let page = try await openVideo()
         let startValue = try await script("return document.querySelector('video').currentTime;", in: page)
@@ -30,11 +62,15 @@ extension BrowserRenderingTests {
             bridge.postMessage({version:1,pipTrace:'https://example.invalid/sensitive'});
             bridge.postMessage({version:1,pipTrace:'pip-target-blocked',available:false});
             bridge.postMessage({version:1,pipTrace:'pip-entry-event'});
+            bridge.postMessage({version:1,pipTrace:'pip-transition-pause'});
+            bridge.postMessage({version:1,pipTrace:'pip-play-blocked'});
             bridge.postMessage({version:1,pipTrace:'pip-leave-event'});
             return true;
             """, in: page)
         await fulfillment(of: [received], timeout: 5)
         XCTAssertTrue(recorded.contains { $0.hasSuffix("pip-entry-event") })
+        XCTAssertTrue(recorded.contains { $0.hasSuffix("pip-transition-pause") })
+        XCTAssertTrue(recorded.contains { $0.hasSuffix("pip-play-blocked") })
         XCTAssertFalse(recorded.contains { $0.contains("sensitive") || $0.contains("pip-target-blocked") })
         XCTAssertEqual(controller.media.state["available"] as? Bool, true)
         XCTAssertEqual(controller.media.state["paused"] as? Bool, false)

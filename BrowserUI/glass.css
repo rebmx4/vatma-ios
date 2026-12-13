@@ -122,7 +122,7 @@ body[data-theme] .address-suggestion + .address-suggestion {
 }
 body[data-theme][data-surface=home] .browser-nav :is(#tabs-button,#settings,#lock-private:not([hidden])),
 body[data-theme] :is(#incognito-device, #files-refresh),
-body[data-theme][data-web-app=true] #shortcut-domain {
+body[data-theme][data-web-app=true] #shortcut-domain::before {
   color: var(--chrome-text);
   background: var(--glass-face);
   box-shadow: var(--chrome-rim);
@@ -173,6 +173,12 @@ body[data-theme][data-surface=site][data-web-app=true]:not(:has(#address:focus),
   max-width: none;
   border-radius: 0;
 }
+body[data-theme][data-surface=site][data-web-app=true]:not(:has(#address:focus), .address-submit-hold) .address-entry {
+  background: transparent;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
 body[data-theme][data-surface=site]:not([data-web-app=true], :has(#address:focus), .address-submit-hold) {
   #site-island { display: block }
   .browser-bar .address-entry, #pin-site {
@@ -216,7 +222,7 @@ body[data-theme][data-surface=site]:not([data-web-app=true], :has(#address:focus
   .page-load-progress { inset: auto 15px 0; height: 3px }
 }
 body[data-theme][data-surface=site][data-native-island=true] {
-  #site-island, #shortcut-domain {
+  #site-island {
     background: transparent;
     border: 0;
     box-shadow: none;

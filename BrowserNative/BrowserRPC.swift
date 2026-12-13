@@ -176,7 +176,7 @@ extension BrowserController: WKScriptMessageHandlerWithReply {
         case "preferences": try preferences(body)
         case "back": currentRenderer?.goBack()
         case "forward": currentRenderer?.goForward()
-        case "shortcut/expand": expandShortcutToolbar()
+        case "shortcut/expand": expandShortcutToolbar(animated: true)
         case "tabs/start":
             if let tabID = body["tabId"] as? String, tabID != model.activeTabId { break }
             try goToTabStart()

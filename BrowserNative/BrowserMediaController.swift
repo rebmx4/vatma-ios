@@ -39,6 +39,7 @@ final class BrowserMediaController: NSObject, WKScriptMessageHandler {
         "pip-source-changed", "pip-guard-pause", "pip-target-available", "pip-target-blocked",
         "pip-target-hidden", "pip-target-active", "pip-target-unsupported",
         "pip-mode-conflict", "pip-mode-reconciled", "pip-request-coalesced",
+        "pip-transition-pause", "pip-play-blocked",
     ]
     private var observers: [NSObjectProtocol] = []
     var state: [String: Any] {
@@ -218,9 +219,9 @@ final class BrowserMediaController: NSObject, WKScriptMessageHandler {
 
     func setPageVisible(_ view: WKWebView, visible: Bool, force: Bool = false) {
         guard let binding = bindings[ObjectIdentifier(view)], force || binding.pageVisible != visible else { return }
-        let transition = owner === view && (BrowserMediaPolicy.enteringPiP(snapshot) || snapshot["fullscreen"] as? Bool == true)
-        if !visible && transition { recordTrace("native-handoff-wait", from: view) }
-        binding.visibilityChanged(visible, protectTransition: transition) { [weak self, weak view, weak binding] in
+        let grace = owner === view ? BrowserMediaPolicy.handoffGrace(snapshot) : 0
+        if !visible && grace > 0 { recordTrace("native-handoff-wait", from: view) }
+        binding.visibilityChanged(visible, grace: grace) { [weak self, weak view, weak binding] in
             guard let self, let view, let binding, binding.pageVisible == false,
                   self.bindings[ObjectIdentifier(view)] === binding else { return }
             if self.owner === view {
@@ -267,9 +268,10 @@ final class BrowserMediaController: NSObject, WKScriptMessageHandler {
                 if !UIApplication.shared.isProtectedDataAvailable { self.setScreenLocked(true) }
                 guard !BrowserPageScripts.backgroundEnabled, self.snapshot["pip"] as? Bool != true,
                       self.snapshot["pipHandoff"] as? Bool != true else { return }
-                if BrowserMediaPolicy.usesSystemPlayer(self.snapshot) {
+                let grace = BrowserMediaPolicy.handoffGrace(self.snapshot)
+                if grace > 0 {
                     let generation = self.generation
-                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    try? await Task.sleep(nanoseconds: UInt64(grace * 1_000_000_000))
                     guard self.generation == generation, UIApplication.shared.applicationState != .active,
                           !BrowserPageScripts.backgroundEnabled, self.snapshot["pip"] as? Bool != true,
                           self.snapshot["pipHandoff"] as? Bool != true else { return }

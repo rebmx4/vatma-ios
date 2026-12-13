@@ -67,7 +67,9 @@ final class BrowserController: UIViewController {
     var downloadTransitions: [ObjectIdentifier: DownloadNavigationTransition] = [:]
     static let footerHeight: CGFloat = 128
     var webApp: Bool { mode == "browse" && model.active.webApp == true }
-    var shortcutToolbar = ShortcutToolbarScroll()
+    var toolbarRevision = 0
+    var shortcutToolbar = ShortcutToolbarScroll() { didSet { toolbarRevision += 1 } }
+    lazy var toolbarMotion = ShortcutToolbarMotion(browser: self)
     var chromeBottomInset: CGFloat { windowBottomConstraint?.isActive == true ? view.safeAreaInsets.bottom : 0 }
 
     init(model: BrowserModel? = nil, server: LocalUIServer = LocalUIServer()) {
@@ -335,6 +337,7 @@ final class BrowserController: UIViewController {
                 "safeAreaBottom": chromeBottomInset, "expandedFooterHeight": expandedFooterHeight,
                 "searchQuery": URL(string: tab.url).flatMap(AddressResolver.searchQuery) ?? "",
                 "webApp": webApp, "controlsCollapsed": controlsCollapsed, "privateBrowsing": tab.isPrivate,
+                "toolbarProgress": toolbarProgress, "toolbarRevision": toolbarRevision,
                 "privateDesktop": tab.isPrivateDesktop,
                 "canGoBack": mode == "browse" && currentRenderer?.canGoBack == true,
                 "canGoForward": mode == "browse" && currentRenderer?.canGoForward == true,

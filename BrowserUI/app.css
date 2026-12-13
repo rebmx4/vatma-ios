@@ -35,7 +35,7 @@ body[data-wallpaper=solid] .wallpaper:after{display:none}body[data-wallpaper=sol
 /* Native browser state and the shortcut toolbar share the footer height. */
 .browser-history-controls{display:contents}
 .browser-history-controls>button{grid-row:1}
-.shortcut-domain,body[data-surface=home] .browser-history-controls>button{display:none}
+.shortcut-center,body[data-surface=home] .browser-history-controls>button{display:none}
 body[data-web-app=true] .browser-bar{
  display:grid;grid-template-columns:max-content [address] minmax(0,1fr) [home] 44px;
  grid-template-rows:52px;column-gap:6px;align-items:center;padding:0 max(12px,env(safe-area-inset-right,0px)) 0 max(12px,env(safe-area-inset-left,0px));
@@ -64,53 +64,85 @@ body[data-web-app=true] #refresh{grid-column:address;justify-self:end;z-index:1;
 body[data-web-app=true]:has(.address-form:focus-within) #refresh{display:none}
 body[data-web-app=true] #go-home{grid-column:home;justify-self:end}
 
-/* Only shortcuts collapse. Keep the measurement targets still so WebKit
-   can send the final bounds in a single frame. */
+/* The same glass face and caption follow the finger in both directions.
+   Its grid track gives the full address width, even with history controls. */
 body[data-surface=site][data-web-app=true]:not(:has(#address:focus),.address-submit-hold) {
+  .browser-bar {
+    --p:var(--toolbar-progress,0);
+    --hide-actions:clamp(0,calc(var(--p) * 3.5),1);
+    --merge:clamp(0,calc((var(--p) - .52) / .48),1);
+    --scale:calc(1 - .16 * var(--p) - .6 * var(--merge));
+    --edge:calc(50vw - var(--caption-width,84px) / 2);
+    --safe:var(--native-safe-area-bottom,0px);
+    --drop:calc((10px + max(6px,var(--safe)) - max(6px,var(--safe) / 3)) * var(--p));
+  }
+  .shortcut-center {
+    display:flex;
+    justify-content:center;
+    grid-column:address;
+    grid-row:1;
+    container-type:inline-size;
+    pointer-events:none;
+    z-index:1;
+  }
   .shortcut-domain {
     display:flex;
     align-items:center;
     justify-content:center;
     gap:.22em;
-    position:absolute;
-    inset:auto 0 max(6px,calc(var(--native-safe-area-bottom,0px) / 3));
-    margin:0 auto;
+    position:relative;
     width:max-content;
-    max-width:75%;
-    height:38px;
-    padding:0 17px;
-    border-radius:19px;
+    max-width:min(75vw,calc(100% - 18px * var(--p)));
+    height:calc(44px - 12px * var(--p));
+    padding:0 calc(43px - 26px * clamp(0,(var(--p) - .25) * 4,1));
+    border-radius:calc(22px - 6px * var(--p));
     overflow:visible;
     color:var(--chrome-text,#fff);
-    font-size:calc(12px * var(--text-scale,1));
-    font-weight:600;
-    opacity:0;
-    visibility:hidden;
+    background:transparent;
+    font-size:calc((14px - 2px * var(--p)) * var(--text-scale,1));
+    font-weight:550;
     pointer-events:none;
-    transition:opacity .14s ease-out,visibility .14s;
+    /* The track ends 44pt + a 6pt gap before the right padding. */
+    --shift:calc(50cqw - 50vw + 50px + max(12px,env(safe-area-inset-right,0px)));
+    transform:translate(calc(var(--shift) * var(--p)),var(--drop));
   }
-  .shortcut-domain::after { content:"";position:absolute;inset:-3px 0 }
+  .shortcut-domain::before {
+    content:"";
+    position:absolute;
+    z-index:-1;
+    inset:0 calc((50% - 50cqw) * (1 - var(--p)));
+    border-radius:inherit;
+  }
+  .shortcut-domain::after { content:"";position:absolute;inset:-6px 0 }
+  /* A tap starts the reverse gesture. Do not also enlarge the entire face
+     with the generic press animation while it is growing. */
+  .shortcut-domain[data-press-active] { scale:1!important;filter:none!important }
   .shortcut-domain span { display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis }
   .shortcut-domain svg { display:none;width:1.1em;height:1.1em;stroke-width:2.4 }
   .shortcut-domain[data-search=true] svg { display:block }
-  :is(.address-form,.browser-history-controls,#refresh,#go-home) {
-    transition:opacity .16s ease-out,transform .24s ease-out,visibility .16s;
+  .address-form, #refresh { z-index:2 }
+  .address-form { container-type:inline-size }
+  #address { color:transparent;-webkit-text-fill-color:transparent }
+  #address::placeholder { opacity:0 }
+  #refresh, #show-original {
+    opacity:calc(1 - var(--hide-actions));
+    transform:translate(calc((62px - var(--edge)) * var(--p)),var(--drop));
   }
+  #show-original { transform:translate(calc((var(--edge) + 100cqw + 62px - 100vw) * var(--p)),var(--drop)) }
+  /* Follow the visible end of the center glass. Merge only after the
+     side controls start fading, including on pages with long domains. */
+  .browser-history-controls, #go-home {
+    --distance:calc((var(--edge) - 18px - 100%) * var(--p) + 50% * (1 - var(--scale)) + 44px * var(--merge) * var(--merge));
+    opacity:calc(1 - var(--merge) * var(--merge) * (3 - 2 * var(--merge)));
+    transform:translate(var(--distance),var(--drop)) scale(var(--scale));
+  }
+  .browser-history-controls:has(#go-start:not([hidden])) {
+    --scale:calc(1 - .41 * var(--p) - .38 * var(--merge));
+  }
+  #go-home { transform:translate(calc(-1 * var(--distance)),var(--drop)) scale(var(--scale)) }
   &[data-controls-collapsed=true] {
-    :is(.address-form,.browser-history-controls,#refresh,#go-home) {
-      opacity:0;
-      visibility:hidden;
-      pointer-events:none;
-    }
-    .address-form { transform:translateY(20px) scale(.7) }
-    .browser-history-controls { transform:translate(10vw,12px) scale(.8) }
-    :is(#refresh,#go-home) { transform:translate(-10vw,12px) scale(.8) }
-    .shortcut-domain {
-      opacity:1;
-      visibility:visible;
-      pointer-events:auto;
-      transition:opacity .16s .08s ease-out;
-    }
+    :is(.address-form,.browser-nav) { visibility:hidden }
+    .shortcut-domain { pointer-events:auto }
   }
 }
 

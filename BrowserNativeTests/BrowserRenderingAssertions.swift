@@ -54,20 +54,23 @@ extension BrowserRenderingTests {
         let chrome = try XCTUnwrap(controller.ui)
         XCTAssertTrue(controller.webApp)
         let start = page.frame
-        controller.trackToolbar(from: 0, to: 40, top: 0, bottom: 500)
+        let half = ShortcutToolbarScroll.distance / 2
+        controller.trackToolbar(from: 0, to: half, top: 0, bottom: 500)
+        controller.toolbarMotion.stop() // Hold the finger still during the WebKit readback.
+        try await waitFor("document.body.dataset.toolbarMoving==='true' && Number(getComputedStyle(document.getElementById('browser-bar')).getPropertyValue('--toolbar-progress'))===0.5", in: chrome)
+        try await verifyFixedMenu(in: page)
+        controller.trackToolbar(from: half, to: 2 * half, top: 0, bottom: 500)
         controller.view.layoutIfNeeded()
-        try await waitFor("document.body.dataset.controlsCollapsed==='true' && document.getElementById('shortcut-domain').offsetWidth>0", in: chrome)
-        if #available(iOS 26.0, *), !UIAccessibility.isReduceTransparencyEnabled, !UIAccessibility.isDarkerSystemColorsEnabled {
-            try await waitFor("document.body.dataset.nativeIsland==='true'", in: chrome)
-        }
+        try await waitFor("document.body.dataset.controlsCollapsed==='true' && !document.body.dataset.nativeIsland && document.getElementById('shortcut-domain').offsetHeight===32", in: chrome)
         try await Task.sleep(nanoseconds: 350_000_000)
         try await verifyFixedMenu(in: page)
         if #available(iOS 26.0, *) { XCTAssertEqual(page.frame, start) }
-        let y = chrome.bounds.maxY - controller.currentFooterHeight + 19
+        let y = chrome.bounds.maxY - controller.currentFooterHeight + 18
         XCTAssertFalse(chrome.point(inside: CGPoint(x: 15, y: y), with: nil))
         XCTAssertTrue(chrome.point(inside: CGPoint(x: chrome.bounds.midX, y: y), with: nil))
         _ = try await script("document.getElementById('shortcut-domain').click();return true;", in: chrome)
         try await waitFor("document.body.dataset.controlsCollapsed==='false' && !document.getElementById('address-form').inert", in: chrome)
+        XCTAssertEqual(controller.toolbarProgress, 0)
         XCTAssertFalse(controller.controlsCollapsed)
         XCTAssertTrue(controller.currentRenderer === page)
     }

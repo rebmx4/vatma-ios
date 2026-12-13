@@ -7,10 +7,16 @@ final class BrowserMediaTests: XCTestCase {
         for flag in ["pipPending", "fullscreenHandoff", "pip", "fullscreen"] {
             let state = try BrowserMediaPolicy.snapshot(["available": true, "paused": true, "currentTime": 53.0, flag: true])
             XCTAssertTrue(BrowserMediaPolicy.usesSystemPlayer(state))
+            if flag == "fullscreen" || flag == "fullscreenHandoff" {
+                XCTAssertGreaterThan(BrowserMediaPolicy.handoffGrace(state), 1.8 + 0.9)
+            } else {
+                XCTAssertEqual(BrowserMediaPolicy.handoffGrace(state), flag == "pip" ? 0 : 2)
+            }
             XCTAssertEqual(BrowserMediaPolicy.enteringPiP(state), flag == "pipPending" || flag == "fullscreenHandoff")
             XCTAssertEqual(state["currentTime"] as? Double, 53)
         }
         XCTAssertFalse(BrowserMediaPolicy.usesSystemPlayer(["available": false]))
+        XCTAssertEqual(BrowserMediaPolicy.handoffGrace(["available": true, "paused": false]), 0)
     }
 
     func testCompactSearchLabelPreservesLiteralPlusAndChecksTheProvider() throws {

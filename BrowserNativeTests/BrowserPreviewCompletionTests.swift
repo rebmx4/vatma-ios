@@ -227,7 +227,16 @@ final class BrowserPreviewCompletionTests: XCTestCase {
                 XCTAssertEqual(page.maximumViewportInset.bottom, controller.expandedFooterHeight, accuracy: 0.5)
             }
             let original = page.frame
-            controller.trackToolbar(from: 0, to: 45, top: 0, bottom: 512)
+            let half = ShortcutToolbarScroll.distance / 2
+            controller.trackToolbar(from: 0, to: half, top: 0, bottom: 512)
+            XCTAssertEqual(controller.toolbarProgress, webApp ? 0.5 : 0)
+            XCTAssertFalse(controller.controlsCollapsed)
+            if #available(iOS 26.0, *) {
+                let expected = webApp ? (controller.expandedFooterHeight + controller.compactFooterHeight) / 2 : controller.expandedFooterHeight
+                XCTAssertEqual(page.obscuredContentInsets.bottom, expected, accuracy: 0.5)
+                XCTAssertEqual(page.scrollView.contentInset.bottom, expected, accuracy: 0.5)
+            }
+            controller.trackToolbar(from: half, to: 2 * half, top: 0, bottom: 512)
             controller.view.layoutIfNeeded()
             XCTAssertEqual(controller.controlsCollapsed, webApp)
             XCTAssertEqual(controller.shortcutToolbar.collapsed, webApp)
@@ -237,7 +246,7 @@ final class BrowserPreviewCompletionTests: XCTestCase {
                 XCTAssertEqual(page.obscuredContentInsets.bottom, expected, accuracy: 0.5)
                 XCTAssertEqual(page.scrollView.contentInset.bottom, expected, accuracy: 0.5)
             }
-            controller.trackToolbar(from: 45, to: 16, top: 0, bottom: 512)
+            controller.trackToolbar(from: 2 * half, to: 0, top: 0, bottom: 512)
             controller.view.layoutIfNeeded()
             XCTAssertFalse(controller.controlsCollapsed)
         }

@@ -45,15 +45,14 @@ final class BrowserMediaBinding {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: work)
     }
 
-    func visibilityChanged(_ visible: Bool, protectTransition: Bool, pause: @escaping () -> Void) {
+    func visibilityChanged(_ visible: Bool, grace: TimeInterval, pause: @escaping () -> Void) {
         pendingPause?.cancel()
         pageVisible = visible
         guard !visible else { return }
-        guard protectTransition else { pause(); return }
-        // Outlast the adapter's bounded 1.8 second request, then recheck
-        // ownership. A confirmed PiP, navigation or restored tab cancels this.
+        guard grace > 0 else { pause(); return }
+        // A confirmed PiP, navigation or restored tab cancels this.
         let work = DispatchWorkItem(block: pause)
         pendingPause = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + grace, execute: work)
     }
 }

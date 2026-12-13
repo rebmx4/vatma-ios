@@ -6,13 +6,23 @@ import WebKit
 final class BrowserPrivateNavigationTests: XCTestCase {
     func testShortcutToolbarNeedsSustainedScrollAndIgnoresOverscroll() {
         var toolbar = ShortcutToolbarScroll()
-        XCTAssertFalse(toolbar.track(from: 0, to: 17, top: 0, bottom: 200))
-        XCTAssertTrue(toolbar.track(from: 17, to: 32, top: 0, bottom: 200))
+        let step = ShortcutToolbarScroll.distance / 4
+        XCTAssertFalse(toolbar.track(from: -20, to: 0, top: 0, bottom: 200))
+        XCTAssertTrue(toolbar.track(from: 0, to: step, top: 0, bottom: 200))
+        XCTAssertEqual(toolbar.progress, 0.25)
+        XCTAssertTrue(toolbar.track(from: step, to: 3 * step, top: 0, bottom: 200))
+        XCTAssertEqual(toolbar.progress, 0.75)
+        XCTAssertTrue(toolbar.track(from: 3 * step, to: 2 * step, top: 0, bottom: 200))
+        XCTAssertEqual(toolbar.progress, 0.5)
+        XCTAssertTrue(toolbar.track(from: 2 * step, to: 205, top: 0, bottom: 200))
         XCTAssertTrue(toolbar.collapsed)
         XCTAssertFalse(toolbar.track(from: 205, to: 240, top: 0, bottom: 200))
-        XCTAssertFalse(toolbar.track(from: 32, to: 22, top: 0, bottom: 200))
-        XCTAssertTrue(toolbar.track(from: 22, to: 9, top: 0, bottom: 200))
+        XCTAssertFalse(toolbar.track(from: 240, to: 200, top: 0, bottom: 200))
+        XCTAssertTrue(toolbar.track(from: 200, to: 200 - step, top: 0, bottom: 200))
+        XCTAssertEqual(toolbar.progress, 0.75)
+        XCTAssertTrue(toolbar.track(from: 200 - step, to: -5, top: 0, bottom: 200))
         XCTAssertFalse(toolbar.collapsed)
+        XCTAssertEqual(toolbar.progress, 0)
     }
 
     func testPrivateCookiesRemainSeparateAndDisappearWhenTheSessionEnds() async throws {

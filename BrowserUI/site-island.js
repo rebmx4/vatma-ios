@@ -20,13 +20,14 @@ export function observeSiteIsland(api) {
     const geometry=visible?{visible,webApp,collapsed,opaque:opaque.matches,
       x:bounds.x,y:bounds.y,width:bounds.width,height:bounds.height,
       viewportWidth:innerWidth,viewportHeight:innerHeight,radius:parseFloat(getComputedStyle(target).borderTopLeftRadius)}:{visible};
+    if(visible&&webApp&&body.dataset.toolbarMoving==='true')geometry.moving=true;
     const key=JSON.stringify([geometry,body.dataset.theme,body.dataset.glass]);
     if(last===key)return;
     if(last)retries=0;
     last=key;
     const request=++revision;
     // Keep the native plate while its geometry is being adjusted.
-    const useGlass=visible&&!opaque.matches&&(!webApp||collapsed);
+    const useGlass=visible&&!opaque.matches&&!webApp;
     if(!useGlass)delete body.dataset.nativeIsland;
     api('appearance/island',geometry).then(active=>{
       if(request!==revision||!visible)return;
@@ -44,12 +45,11 @@ export function observeSiteIsland(api) {
   }
   function schedule(){if(!frame)frame=requestAnimationFrame(measure);}
   const changes=new MutationObserver(schedule);
-  changes.observe(body,{attributes:true,attributeFilter:['data-surface','data-theme','data-glass','data-web-app','data-controls-collapsed','class']});
+  changes.observe(body,{attributes:true,attributeFilter:['data-surface','data-theme','data-glass','data-web-app','data-controls-collapsed','data-toolbar-moving','class']});
   changes.observe(overlay,{attributes:true,attributeFilter:['hidden']});
   changes.observe(pill,{attributes:true,attributeFilter:['data-press-active']});
-  const sizes=new ResizeObserver(schedule);
-  sizes.observe(island);
-  sizes.observe(pill);
+  new ResizeObserver(schedule).observe(island);
+  new ResizeObserver(()=>{if(body.dataset.controlsCollapsed==='true')schedule();}).observe(pill);
   for(const name of ['focusin','focusout','resize','pageshow'])window.addEventListener(name,schedule);
   opaque.addEventListener('change',schedule);
   schedule();
