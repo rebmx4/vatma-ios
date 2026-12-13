@@ -100,6 +100,7 @@ case "${1:?Expected gate, prepare, smoke or archive}" in
           -only-testing:BrowserNativeTests/BrowserMediaTests
           -only-testing:BrowserNativeTests/BrowserPiPComparisonTests
           -only-testing:BrowserNativeTests/BrowserRenderingTests/testPiPComparisonModesRunIsolatedPlayers
+          -only-testing:BrowserNativeTests/BrowserRenderingTests/testYouTubeFullscreenPiPGuardCanBeRolledBack
           -only-testing:BrowserNativeTests/BrowserRenderingTests/testPiPComparisonRejectsPrivateAndMalformedRequests
           -only-testing:BrowserNativeTests/BrowserRenderingTests/testPiPComparisonClosesWithoutChangingTheActiveTab
           -only-testing:BrowserNativeTests/BrowserPrivateNavigationTests/testShortcutToolbarNeedsSustainedScrollAndIgnoresOverscroll
@@ -127,6 +128,7 @@ case "${1:?Expected gate, prepare, smoke or archive}" in
           testBrowserChromeReservesWebsiteMenuSpaceWhileKeepingThePageBehindGlass testFullscreenAndPiPRequestsShareThePlaybackHandoff \
           testDelayedPiPDismissalDoesNotKeepThePlayingVideoReserved testPiPReturnsToInlineWithoutLeaveWhenWebKitKeepsTheOldOwner \
           testYouTubeNavigationScope testWatchURLDropsUnrelatedData testPiPComparisonModesRunIsolatedPlayers \
+          testYouTubeFullscreenPiPGuardCanBeRolledBack \
           testPiPComparisonRejectsPrivateAndMalformedRequests testPiPComparisonClosesWithoutChangingTheActiveTab \
           testPlaybackContinuesAcrossPeriodicNativeMediaStateReports testPiPTraceDoesNotReplacePlaybackStateOrAcceptArbitraryPageData testPassiveInterruptionNoticeDoesNotManufactureAJavaScriptPause testLeavingAnInlineVideoStopsItAndRejectsAnAutomaticRestart; do
           # Concurrent simulator output can split a line. Check XCTest's result

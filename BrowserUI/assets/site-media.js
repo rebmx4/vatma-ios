@@ -1,5 +1,11 @@
 function installAtmaMediaPage(options = {}) {
-  if (window.__atmaMediaPage) { window.__atmaMediaPage.element ||= select; window.__atmaMediaPage.setBackground(options.background !== false); return; }
+  if (window.__atmaMediaPage) {
+    const page=window.__atmaMediaPage;
+    page.element ||= select;
+    page.setBackground(options.background !== false);
+    if(options.fullscreenPiPGuard!==undefined)page.setFullscreenPiPGuard?.(options.fullscreenPiPGuard);
+    return;
+  }
   let background = options.background !== false, lastSent = 0, current, scanTimer;
   let pageVisible = options.visible !== false, screenLocked = options.screenLocked === true;
   let pipVideo = null, fullscreenVideo = null, pipHandoff = null, pipCloseTimer;
@@ -36,6 +42,9 @@ function installAtmaMediaPage(options = {}) {
     return()=>document.hidden===true;
   })();
   const youtube = ['youtube.com','www.youtube.com','m.youtube.com','music.youtube.com'].includes(location.hostname);
+  let fullscreenPiPGuard=false, fullscreenOrigin=null;
+  const modeEvent='webkitpresentationmodechanged';
+  const processedModes=new WeakSet();
   // Keep a site's own Media Session handler if it registers one.
   if(typeof mediaSession?.setActionHandler==='function')try{
     const original=mediaSession.setActionHandler;
@@ -236,6 +245,74 @@ function installAtmaMediaPage(options = {}) {
   function matchesFullscreenExit(exit) {
     return exit.video.isConnected!==false&&!exit.video.ended&&exit.video.currentSrc===exit.source&&exit.url===location.href;
   }
+  // A system handoff can report enter or endfullscreen before WebKit's
+  // presentation change. Keep the actual fullscreen element and source.
+  function clearFullscreenOrigin(video) {
+    if(!fullscreenOrigin||video&&fullscreenOrigin.video!==video)return;
+    fullscreenOrigin.video.removeEventListener(modeEvent,captureFullscreenPiP,true);
+    fullscreenOrigin=null;
+  }
+  function armFullscreenOrigin(video) {
+    clearFullscreenOrigin();
+    if(video.tagName!=='VIDEO'||video.isConnected===false||video.disablePictureInPicture)return;
+    fullscreenOrigin={video,source:video.currentSrc,url:location.href,deadline:Infinity};
+    video.addEventListener(modeEvent,captureFullscreenPiP,true);
+  }
+  function trackFullscreenOrigin(video,type,previous,mode) {
+    if((type==='webkitbeginfullscreen'&&mode!=='pip')||(mode==='fullscreen'&&previous!=='fullscreen')){
+      armFullscreenOrigin(video);
+    }
+    const origin=fullscreenOrigin;
+    if(!origin)return;
+    if(origin.video!==video){
+      if(mode==='pip')clearFullscreenOrigin();
+      return;
+    }
+    const returning=type===modeEvent&&confirmedLegacyPiP(video)&&video.webkitPresentationMode==='inline';
+    if(type==='leavepictureinpicture'||returning||!matchesFullscreenExit(origin)||(previous==='pip'&&mode!=='pip')){
+      clearFullscreenOrigin();
+    }else if(origin.deadline===Infinity&&
+             (mode!=='fullscreen'||type==='webkitendfullscreen'||type==='enterpictureinpicture')){
+      // Limit the handoff, not the time the user can spend in fullscreen.
+      origin.deadline=Date.now()+pipTransitionMs;
+    }
+  }
+  function captureFullscreenPiP(event) {
+    const origin=fullscreenOrigin,video=event.target;
+    if(!origin||origin.video!==video||video.webkitPresentationMode!=='picture-in-picture')return;
+    clearFullscreenOrigin();
+    if(!matchesFullscreenExit(origin)||Date.now()>=origin.deadline||video.disablePictureInPicture||
+       video.error||pendingPiP||!inPiP(video))return;
+    // Handle the entry once inside ATMA before limiting its propagation.
+    // Never cancel the native event, suppress an exit or request another PiP.
+    handleModeEvent(video,event);
+    event.stopPropagation();
+    tracePiP('pip-fullscreen-capture');
+  }
+  function handleModeEvent(video,event) {
+    if(fullscreenPiPGuard){
+      if(processedModes.has(event))return;
+      processedModes.add(event);
+    }
+    presentationEvent(video,event.type);
+  }
+  function watchFullscreenStart(event) {
+    const video=event.target;
+    // A player can be inserted and enter fullscreen before the mutation scan.
+    if(video?.tagName==='VIDEO'&&!watched.has(video)&&
+       (event.type==='webkitbeginfullscreen'||video.webkitPresentationMode==='fullscreen'))watchMedia(video);
+  }
+  function setFullscreenPiPGuard(value) {
+    const enabled=youtube&&!options.diagnosePiP&&value===true;
+    if(fullscreenPiPGuard===enabled)return;
+    fullscreenPiPGuard=enabled;
+    for(const name of ['webkitbeginfullscreen',modeEvent]){
+      if(enabled)document.addEventListener(name,watchFullscreenStart,true);
+      else document.removeEventListener(name,watchFullscreenStart,true);
+    }
+    if(!enabled)clearFullscreenOrigin();
+    else if(fullscreenVideo&&inFullscreen(fullscreenVideo))armFullscreenOrigin(fullscreenVideo);
+  }
   function fullscreenExitVideo() {
     const exit=fullscreenExit;
     return exit&&Date.now()<exit.deadline&&matchesFullscreenExit(exit)?exit.video:null;
@@ -435,6 +512,7 @@ function installAtmaMediaPage(options = {}) {
     report(true);
   }
   function stop(video) {
+    clearFullscreenOrigin(video);
     if(transferPause?.video===video)transferPause=null;
     playlistHandoff=null;
     if(fullscreenExit?.video===video){fullscreenExit=null;updateSiteVisibility();}
@@ -510,6 +588,7 @@ function installAtmaMediaPage(options = {}) {
     const previous=presentations.get(video)??'inline';
     // Ignore late reports from a superseded PiP element.
     if(mode==='pip'&&previous==='pip'&&pipVideo!==video&&standardPiP()!==video)return;
+    if(fullscreenPiPGuard)trackFullscreenOrigin(video,type,previous,mode);
     if(modeCheck&&(mode==='pip'&&modeCheck.video!==video||
        modeCheck.video===video&&mode!==previous&&(!modeCheck.enter||mode==='pip')))modeCheck=null;
     presentations.set(video,mode);
@@ -688,6 +767,7 @@ function installAtmaMediaPage(options = {}) {
     video.addEventListener('playing',()=>settleTransfer(video,'playing'));
     video.addEventListener('pause',()=>didPause(video));
     for(const event of ['loadstart','error','seeking','ended'])video.addEventListener(event,()=>{
+      if(event!=='seeking')clearFullscreenOrigin(video);
       if(transferPause?.video===video)transferPause=null;
     });
     video.addEventListener('ended',()=>{
@@ -701,6 +781,7 @@ function installAtmaMediaPage(options = {}) {
       report(true,event==='seeked'&&inPiP(video)?'pip-seeked':undefined);
     });
     video.addEventListener('emptied',()=>{
+      clearFullscreenOrigin(video);
       if(transferPause?.video===video)transferPause=null;
       if(legacyPiP?.video===video)legacyPiP=null;
       if(inlineRetry?.video===video)inlineRetry=null;
@@ -712,7 +793,8 @@ function installAtmaMediaPage(options = {}) {
       if(interruptedPlayback?.video===video)interruptedPlayback=null;
       if(recentYouTubeStart?.video===video&&recentYouTubeStart.source)recentYouTubeStart=null;
     });
-    for (const event of ['webkitpresentationmodechanged','webkitbeginfullscreen','webkitendfullscreen','enterpictureinpicture','leavepictureinpicture']) video.addEventListener(event,()=>presentationEvent(video,event));
+    video.addEventListener(modeEvent,event=>handleModeEvent(video,event));
+    for (const event of ['webkitbeginfullscreen','webkitendfullscreen','enterpictureinpicture','leavepictureinpicture']) video.addEventListener(event,()=>presentationEvent(video,event));
     if(!video.paused)enforcePlay(video);
     for(const event of ['progress','timeupdate'])video.addEventListener(event,()=>{
       if(event==='timeupdate')settleTransfer(video,event);
@@ -721,6 +803,7 @@ function installAtmaMediaPage(options = {}) {
     });
   }
   function scan() {
+    if(fullscreenOrigin&&(!matchesFullscreenExit(fullscreenOrigin)||Date.now()>=fullscreenOrigin.deadline))clearFullscreenOrigin();
     if(playlistHandoff&&Date.now()>playlistHandoff.deadline)playlistHandoff=null;
     for(const video of document.querySelectorAll('video,audio'))watchMedia(video);
     if(fullscreenVideo?.isConnected===false)fullscreenVideo=null;
@@ -818,6 +901,7 @@ function installAtmaMediaPage(options = {}) {
     }
     if(pendingPiP&&enteringPiP(pendingPiP.video))throw new Error('Picture in Picture is already opening.');
     pendingPiP?.finish(new Error('Picture in Picture request was replaced.'));
+    clearFullscreenOrigin();
     if(retry){
       tracePiP('pip-explicit-retry');
       retireInlineOwner(video);
@@ -908,13 +992,14 @@ function installAtmaMediaPage(options = {}) {
     }
     report(true); return state();
   }
-  window.__atmaMediaPage={state,element:select,pictureInPictureTarget,downloadURL,command,setBackground,setPageVisible,setScreenLocked,beginInterruption,canResumeInterruption,endInterruption,release};
+  window.__atmaMediaPage={state,element:select,pictureInPictureTarget,downloadURL,command,setBackground,setFullscreenPiPGuard,setPageVisible,setScreenLocked,beginInterruption,canResumeInterruption,endInterruption,release};
   const observer = new MutationObserver(mutations=>{
     if(scanTimer!==undefined||!mutations.some(change=>[...change.addedNodes].some(node=>
       node.nodeType===1&&(node.matches('video,audio')||node.querySelector('video,audio')))))return;
     scanTimer=setTimeout(()=>{scanTimer=undefined;scan();},100);
   });
   observer.observe(document,{childList:true,subtree:true});
+  setFullscreenPiPGuard(options.fullscreenPiPGuard);
   setBackground(background); scan(); setInterval(scan,1500);
-  window.addEventListener('pagehide',()=>report(true));
+  window.addEventListener('pagehide',()=>{clearFullscreenOrigin();report(true);});
 }

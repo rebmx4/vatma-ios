@@ -18,7 +18,7 @@ test('download offers a direct media file and skips live, protected or manifest 
  video.querySelectorAll=()=>[];video.mediaKeys={};
  assert.equal(api.downloadURL(),null);
 });
-function setup({queuedMediaEvents=false,mediaDevices,mediaSession,hostname='example.invalid',diagnosePiP=false,exitPiP}={}){
+function setup({queuedMediaEvents=false,mediaDevices,mediaSession,hostname='example.invalid',diagnosePiP=false,fullscreenPiPGuard=false,exitPiP}={}){
  const listeners=new Map(),pendingMediaEvents=[],timers=new Map();
  let nextTimer=0, observer;
  const drainTimers=(maxDelay=Infinity)=>{for(const [id,{callback,delay}] of [...timers]){
@@ -38,9 +38,108 @@ function setup({queuedMediaEvents=false,mediaDevices,mediaSession,hostname='exam
    Media.prototype.webkitSetPresentationMode=video.webkitSetPresentationMode;
    delete video.webkitSetPresentationMode;
  }
- vm.createContext(context);if(fs.existsSync(path))vm.runInContext(`(${fs.readFileSync(path,'utf8')})({background:true,diagnosePiP:${diagnosePiP}})`,context);
+ vm.createContext(context);if(fs.existsSync(path))vm.runInContext(`(${fs.readFileSync(path,'utf8')})({background:true,diagnosePiP:${diagnosePiP},fullscreenPiPGuard:${fullscreenPiPGuard}})`,context);
  return{context,document,video,drainTimers,api:context.__atmaMediaPage,setHidden(value){hidden=value;document.dispatchEvent(new Event('visibilitychange'));},mutate(...addedNodes){observer([{addedNodes}]);},trustedInput(target,type='pointerup'){for(const callback of inputs.get(type)||[])callback({isTrusted:true,target});},nativePlay(){video.paused=false;const fire=()=>{for(const callback of listeners.get('play')||[])callback({isTrusted:true});};if(queuedMediaEvents)pendingMediaEvents.push(fire);else fire();},nativePause(){video.paused=true;emit(video,'pause');},flushNextMediaEvent(){pendingMediaEvents.shift()?.();},flushMediaEvents(){let count=0;while(pendingMediaEvents.length){if(++count>30)throw Error('Media event loop did not settle');pendingMediaEvents.shift()();}} };
 }
+
+function fullscreenFixture(options={}) {
+ const f=setup({hostname:'m.youtube.com',fullscreenPiPGuard:true,...options});
+ const messages=[];
+ f.context.webkit={messageHandlers:{atmaMedia:{postMessage:m=>messages.push(m.pipTrace||m.mediaEvent)}}};
+ f.video.currentSrc='blob:current';
+ function fire(type,mode){
+  if(mode)f.video.webkitPresentationMode=mode;
+  const event=new Event(type,{bubbles:true,cancelable:true});
+  let stopped=false;
+  event.stopPropagation=()=>{
+   assert.equal(type,'webkitpresentationmodechanged');
+   assert.equal(f.api.state().pip,true);
+   assert.ok(messages.includes('presentation-pip'));
+   stopped=true;
+   Event.prototype.stopPropagation.call(event);
+  };
+  f.video.dispatchEvent(event);
+  assert.equal(event.defaultPrevented,false);
+  return stopped;
+ }
+ return {...f,fire,messages};
+}
+
+test('YouTube only filters the confirmed WebKit entry of the same fullscreen video after ATMA reads it',async()=>{
+ for(const order of ['direct','before-mode','after-mode','inline','early-fullscreen','early-enter','end-first']){
+  const {video,document,api,fire,messages}=fullscreenFixture();
+  await api.command({type:'play'});
+  assert.equal(fire('webkitbeginfullscreen',order==='early-fullscreen'?'inline':'fullscreen'),false);
+  if(order==='before-mode'){
+   document.pictureInPictureElement=video;
+   assert.equal(fire('enterpictureinpicture','picture-in-picture'),false);
+  }
+  if(order==='early-enter')assert.equal(fire('enterpictureinpicture'),false);
+  if(order==='inline')assert.equal(fire('webkitendfullscreen','inline'),false);
+  if(order==='end-first')assert.equal(fire('webkitendfullscreen','picture-in-picture'),false);
+  assert.equal(fire('webkitpresentationmodechanged','picture-in-picture'),true,order);
+  if(order==='after-mode')assert.equal(fire('enterpictureinpicture'),false);
+  assert.equal(fire('webkitpresentationmodechanged'),false);
+  assert.equal(messages.filter(m=>m==='presentation-pip').length,1);
+  assert.equal(messages.filter(m=>m==='pip-fullscreen-capture').length,1);
+  assert.equal(fire('webkitpresentationmodechanged','inline'),false);
+  document.pictureInPictureElement=null;
+  assert.equal(fire('leavepictureinpicture'),false);
+  assert.equal(api.state().pip,false);
+  assert.equal(video.paused,false);
+  assert.equal(video.currentTime,20);
+ }
+});
+
+test('the fullscreen guard never claims unrelated, stale, prohibited or diagnostic entries',async()=>{
+ for(const reason of ['disabled','diagnostic','other-site','inline','different-source','url','emptied','error','leave','disconnected','other-owner','blocked','manual']){
+  const {api,video,document,context,fire,messages}=fullscreenFixture({
+   hostname:reason==='other-site'?'youtube.com.invalid':'m.youtube.com',
+   diagnosePiP:reason==='diagnostic',fullscreenPiPGuard:reason!=='disabled'
+  });
+  await api.command({type:'play'});
+  if(reason!=='inline')fire('webkitbeginfullscreen','fullscreen');
+  if(reason==='different-source')video.currentSrc='blob:other';
+  if(reason==='url')context.location.href='https://m.youtube.com/watch?v=next';
+  if(reason==='emptied'||reason==='error')fire(reason);
+  if(reason==='leave')fire('leavepictureinpicture','inline');
+  if(reason==='disconnected')video.isConnected=false;
+  if(reason==='other-owner')document.pictureInPictureElement={isConnected:true};
+  if(reason==='blocked')video.disablePictureInPicture=true;
+  if(reason==='manual')await api.command({type:'pip'});
+  assert.equal(fire('webkitpresentationmodechanged','picture-in-picture'),false,reason);
+  assert.equal(messages.includes('pip-fullscreen-capture'),false,reason);
+ }
+});
+
+test('a long fullscreen playback stays eligible but an expired handoff cannot filter a later inline request',async()=>{
+ for(const expired of [false,true]){
+  const {api,context,fire}=fullscreenFixture();
+  let now=1000;
+  context.Date={now:()=>now};
+  await api.command({type:'play'});
+  fire('webkitpresentationmodechanged','fullscreen');
+  now+=60000;
+  fire('webkitendfullscreen','inline');
+  now+=expired?1801:100;
+  assert.equal(fire('webkitpresentationmodechanged','picture-in-picture'),!expired);
+ }
+});
+
+test('the live fullscreen switch keeps the same page and leaves a normal exit and explicit pause intact',async()=>{
+ const {api,video,fire,messages}=fullscreenFixture({fullscreenPiPGuard:false});
+ await api.command({type:'play'});
+ for(const on of [true,false,true]){
+  fire('webkitbeginfullscreen','fullscreen');
+  api.setFullscreenPiPGuard(on);
+  assert.equal(fire('webkitpresentationmodechanged','picture-in-picture'),on);
+  assert.equal(fire('leavepictureinpicture','inline'),false);
+ }
+ assert.equal(messages.filter(m=>m==='pip-fullscreen-capture').length,2);
+ await api.command({type:'pause'});
+ await assert.rejects(video.play(),{name:'NotAllowedError'});
+ assert.equal(video.paused,true);
+});
 
 test('only the optional YouTube comparison reports script-requested exits without changing native calls',async()=>{
  for(const diagnosePiP of [true,false]){
@@ -643,9 +742,9 @@ test('legacy inline without leave offers a retry and preserves standard PiP unti
 });
 
 test('fullscreen PiP keeps seek and never exits or retries by itself during conflicting WebKit reports',async()=>{
- for(const outcome of ['leave','retry','switch','background']){
+ for(const fullscreenPiPGuard of [false,true])for(const outcome of ['leave','retry','switch','background']){
   const handlers=new Map(),messages=[];
-  const f=setup({hostname:'m.youtube.com',mediaSession:{setActionHandler:(key,fn)=>handlers.set(key,fn)}});
+  const f=setup({hostname:'m.youtube.com',fullscreenPiPGuard,mediaSession:{setActionHandler:(key,fn)=>handlers.set(key,fn)}});
   const {video,document,api}=f;
   f.context.webkit={messageHandlers:{atmaMedia:{postMessage:m=>messages.push(m.pipTrace||m.mediaEvent)}}};
   let exits=0,requests=0;
@@ -663,6 +762,7 @@ test('fullscreen PiP keeps seek and never exits or retries by itself during conf
   assert.equal(api.pictureInPictureTarget(),video);
   assert.equal(typeof handlers.get('seekto'),'function');
   assert.equal(messages.includes('presentation-inline'),false);
+  assert.equal(messages.filter(m=>m==='pip-fullscreen-capture').length,fullscreenPiPGuard?1:0);
   assert.equal(video.paused,false);
   assert.equal(video.currentTime,20);
   assert.equal(requests,0);

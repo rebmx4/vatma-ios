@@ -1,14 +1,58 @@
 import legal from './legal.js';
 
-function renderPiPTest(article,t,diagnostics,canTestPiP){
+function renderPiPGuard(details,t,diagnostics,canTestPiP,guard){
+ const row=document.createElement('label');row.className='media-background';
+ row.style.cssText='margin-top:12px;line-height:1.35;font-weight:600;cursor:pointer';
+ const title=document.createElement('span');title.textContent=t('PiP из полного экрана YouTube');
+ const toggle=document.createElement('input');
+ toggle.type='checkbox';toggle.id='pip-fullscreen-guard';toggle.setAttribute('role','switch');
+ toggle.checked=guard.enabled!==false;
+ const hint=document.createElement('p');hint.id='pip-guard-hint';
+ hint.textContent=t('Действует во вкладках браузера. Выключите, чтобы вернуть поведение сборки 37.');
+ toggle.setAttribute('aria-describedby',hint.id);
+ const error=document.createElement('p');error.id='pip-guard-error';error.setAttribute('role','status');error.hidden=true;
+ error.style.color='var(--appearance-danger)';
+ const save=async enabled=>{
+  const result=await diagnostics('support/pip-guard',{enabled});
+  if(typeof result?.enabled!=='boolean')throw new Error();
+  guard.enabled=result.enabled;
+ };
+ const waitForSave=async pending=>{
+  toggle.checked=pending.enabled;toggle.disabled=true;error.hidden=true;
+  try{await pending.request;}
+  catch{error.textContent=t('Не удалось сохранить настройку. Попробуйте ещё раз.');error.hidden=false;}
+  finally{
+   if(guard.pending===pending)guard.pending=null;
+   toggle.checked=guard.enabled!==false;toggle.disabled=false;
+  }
+ };
+ toggle.addEventListener('change',()=>{
+  if(guard.pending||!details.isConnected||!canTestPiP()){
+   toggle.checked=guard.pending?.enabled??(guard.enabled!==false);
+   return;
+  }
+  const enabled=toggle.checked;
+  guard.pending={enabled,request:save(enabled)};
+  return waitForSave(guard.pending);
+ });
+ if(guard.pending)waitForSave(guard.pending);
+ row.append(title,toggle);details.append(row,hint,error);
+}
+
+function renderPiPTest(article,t,diagnostics,canTestPiP,pipGuard){
  const details=document.createElement('details');
  details.id='support-pip-test';details.className='support-diagnostics';details.style.marginTop='10px';
  const summary=document.createElement('summary');
  summary.id='pip-test-title';summary.textContent=t('Проверка PiP');
+ details.append(summary);
+ renderPiPGuard(details,t,diagnostics,canTestPiP,pipGuard);
+ const comparison=document.createElement('h4');comparison.id='pip-comparison-title';
+ comparison.style.cssText='border-top:1px solid var(--appearance-line);padding-top:14px;margin:14px 0 0;line-height:1.35';
+ comparison.textContent=t('Сравнение без новой функции');
  const instructions=document.createElement('p');
  instructions.textContent=t('В каждом режиме запустите одно и то же видео на весь экран и нажмите системную кнопку PiP.');
  const modes=document.createElement('fieldset');
- modes.className='setting-card';modes.setAttribute('aria-labelledby',summary.id);
+ modes.className='setting-card';modes.setAttribute('aria-labelledby',comparison.id);
  modes.style.cssText='padding:0;margin:0 0 12px;border:0;min-width:0';
  for(const [mode,title] of [
   ['webkit','Только WebKit'],
@@ -39,13 +83,13 @@ function renderPiPTest(article,t,diagnostics,canTestPiP){
   catch{error.textContent=t('Не удалось открыть окно проверки. Попробуйте ещё раз.');error.hidden=false;}
   finally{open.disabled=modes.disabled=false;}
  });
- details.append(summary,instructions,modes,open,error,note);
+ details.append(comparison,instructions,modes,open,error,note);
  details.addEventListener('toggle',()=>{if(details.open)details.scrollIntoView({block:'start'});});
  article.append(details);
 }
 
 // Bundled and public pages use the same copy, including when the device is offline.
-export function renderLegalInfo(container,{kind='privacy',language='ru',t=value=>value,onOpen,diagnostics,canTestPiP}={}){
+export function renderLegalInfo(container,{kind='privacy',language='ru',t=value=>value,onOpen,diagnostics,canTestPiP,pipGuard={}}={}){
  const locale=language==='ru'?'ru':'en',copy=legal.locales[locale];
  const article=document.createElement('article');
  article.lang=language;article.style.padding='4px 4px 24px';article.style.lineHeight='1.55';
@@ -81,7 +125,7 @@ export function renderLegalInfo(container,{kind='privacy',language='ru',t=value=
      :t('Сбоев пока не записано.');
    }catch{if(details.isConnected)note.textContent=t('Не удалось загрузить журнал.');}
   });
-  if(kind==='support'&&canTestPiP?.())renderPiPTest(article,t,diagnostics,canTestPiP);
+  if(kind==='support'&&canTestPiP?.())renderPiPTest(article,t,diagnostics,canTestPiP,pipGuard);
  }
  for(const section of copy[kind]){
   const heading=documentText('h3',section.title);heading.style.marginTop='24px';

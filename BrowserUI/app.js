@@ -614,6 +614,10 @@ function consume(next) {
     renderPanel();
   } else if(panel==='support'&&(privacyChanged||languageChanged))renderPanel();
   else if(panel==='files'&&downloadsChanged&&$('file-list'))renderFiles(true);
+  if(panel==='support'){
+    const guard=$('pip-fullscreen-guard');
+    if(guard&&!guard.disabled)guard.checked=next.fullscreenPiPGuard!==false;
+  }
   if(panel==='files'&&$('download-transfers'))paintDownloadTransfers();
   if(previousMode!==next.mode||changedWorkspace||geometryChanged||languageChanged)renderApps();
   const count=workspaceTabs(next).filter(tab=>(tab.privateBrowsing===true)===(next.privateBrowsing===true)).length;
@@ -1571,6 +1575,12 @@ async function setPanel(name, options = {}) {
   }
 }
 let disposeHistoryPanel;
+// A save may outlive this panel. Reopening it shares the pending request,
+// and its reply updates the latest native snapshot rather than a stale copy.
+const pipGuard={
+  get enabled(){return state?.fullscreenPiPGuard!==false;},
+  set enabled(value){if(state)state.fullscreenPiPGuard=value;},
+};
 function renderPanel() {
   closeShortcutMenu();
   $('sheet-saved-heading').hidden=true;
@@ -1605,6 +1615,7 @@ function renderPanel() {
     kind:panel,language:localization.language,t:localization.t,
     diagnostics:panel==='support'&&document.body.dataset.runtime==='ios'?api:null,
     canTestPiP:()=>panel==='support'&&state?.privateBrowsing===false&&state?.privateDesktop===false,
+    pipGuard,
     onOpen:async url=>{try{await action('tabs/new');await action('open',{url,webApp:false});}catch{reportError('Не удалось открыть страницу');}},
   });
   else if(panel==='media')disposeMediaPanel=renderMediaPlayer($('sheet-content'),{api,t:localization.t,

@@ -34,6 +34,66 @@ final class BrowserPiPComparisonTests: XCTestCase {
 }
 
 extension BrowserRenderingTests {
+    func testYouTubeFullscreenPiPGuardCanBeRolledBack() async throws {
+        let defaults = UserDefaults.standard, key = BrowserPageScripts.fullscreenPiPGuardKey
+        let saved = defaults.object(forKey: key)
+        defer { defaults.set(saved, forKey: key) }
+        defaults.removeObject(forKey: key)
+        try await waitFor("!!document.getElementById('go-home') && !!document.body.dataset.mode", in: controller.ui)
+        controller.panel = "support"
+        let file = try XCTUnwrap(Bundle(for: BrowserRenderingTests.self).url(forResource: "playback", withExtension: "mp4"))
+        let bytes = try Data(contentsOf: file).base64EncodedString()
+        let html = """
+            <!doctype html><meta name="viewport" content="width=device-width">
+            <body><video controls playsinline width="320" height="180" preload="auto"
+              src="data:video/mp4;base64,\(bytes)"></video></body>
+            """
+        let page = controller.renderer(for: controller.model.active)
+        controller.view.addSubview(page)
+        page.frame = controller.view.bounds
+        page.isHidden = false
+        page.navigationDelegate = nil
+        page.loadHTMLString(html, baseURL: URL(string: "https://m.youtube.com/watch?v=abcdefghijk"))
+        try await waitFor("document.querySelector('video')?.readyState>=1 && !!window.__atmaMediaPage", in: page)
+        // Use one document across preference changes. Only AVKit events are simulated.
+        for (index, enabled) in [true, false, true].enumerated() {
+            if index > 0 {
+                let reply = try await script("""
+                    const result=await window.webkit.messageHandlers.atma.postMessage({action:'support/pip-guard',body:{enabled}});
+                    return result.enabled;
+                    """, in: controller.ui, arguments: ["enabled": enabled])
+                XCTAssertEqual(reply as? Bool, enabled)
+            }
+            XCTAssertEqual(controller.state()["fullscreenPiPGuard"] as? Bool, enabled)
+            let scripts = page.configuration.userContentController.userScripts
+            XCTAssertTrue(scripts.contains { $0.source.contains("fullscreenPiPGuard:\(enabled)") })
+            let result = try await script("""
+                const v=document.querySelector('video'), player=window.__atmaMediaPage;
+                const send=name=>v.dispatchEvent(new Event(name));
+                Object.defineProperty(v,'webkitSupportsPresentationMode',{configurable:true,value:()=>true});
+                Object.defineProperty(v,'webkitPresentationMode',{configurable:true,writable:true,value:'fullscreen'});
+                Object.defineProperty(document,'pictureInPictureElement',{configurable:true,writable:true,value:null});
+                const modes=[], listener=()=>modes.push(v.webkitPresentationMode);
+                v.addEventListener('webkitpresentationmodechanged',listener);
+                send('webkitbeginfullscreen');
+                v.webkitPresentationMode='picture-in-picture';
+                send('webkitpresentationmodechanged');
+                send('webkitendfullscreen');
+                document.pictureInPictureElement=v;
+                send('enterpictureinpicture');
+                const tracked=player.state().pip;
+                v.webkitPresentationMode='inline';
+                send('webkitpresentationmodechanged');
+                document.pictureInPictureElement=null;
+                send('leavepictureinpicture');
+                v.removeEventListener('webkitpresentationmodechanged',listener);
+                return {tracked,siteEntry:modes.includes('picture-in-picture'),sawInline:modes.includes('inline'),left:!player.state().pip};
+                """, in: page)
+            let flags = try XCTUnwrap(result as? [String: Bool])
+            XCTAssertEqual(flags, ["tracked": true, "siteEntry": !enabled, "sawInline": true, "left": true], "Step \(index)")
+        }
+    }
+
     func testPiPComparisonModesRunIsolatedPlayers() async throws {
         controller.panel = "support"
         let pending: WKContentRuleList? = await withCheckedContinuation { continuation in
@@ -70,7 +130,7 @@ extension BrowserRenderingTests {
             XCTAssertEqual(config.mediaTypesRequiringUserActionForPlayback, mode == .webkit ? .all : [])
             let scripts = config.userContentController.userScripts.map(\.source)
             XCTAssertEqual(scripts.count, mode == .webkit ? 0 : mode == .player ? 2 : 4)
-            XCTAssertEqual(scripts.contains { $0.contains("diagnosePiP:true") }, mode.hasPlayer)
+            XCTAssertEqual(scripts.contains { $0.contains("diagnosePiP:true,fullscreenPiPGuard:false") }, mode.hasPlayer)
             XCTAssertEqual(scripts.contains { $0.contains("function installAtmaYouTubeProtection") }, mode.hasBlocker)
             XCTAssertEqual(scripts.contains { $0.contains("function installAtmaSiteAdProtection") }, mode.hasBlocker)
             // Substitute an in-memory document and bundled MP4. No external
@@ -113,26 +173,31 @@ extension BrowserRenderingTests {
 
     func testPiPComparisonRejectsPrivateAndMalformedRequests() async throws {
         try await waitFor("!!document.getElementById('go-home') && !!document.body.dataset.mode", in: controller.ui)
-        func assertRejected(_ body: [String: Any]) async throws {
+        func assertRejected(_ body: [String: Any], action: String = "support/pip-test") async throws {
             let result = try await script("""
-                try { await window.webkit.messageHandlers.atma.postMessage({action:'support/pip-test',body}); }
+                try { await window.webkit.messageHandlers.atma.postMessage({action,body}); }
                 catch { return true; }
                 return false;
-                """, in: controller.ui, arguments: ["body": body])
+                """, in: controller.ui, arguments: ["action": action, "body": body])
             XCTAssertEqual(result as? Bool, true)
             XCTAssertNil(controller.presentedViewController)
         }
         try await assertRejected(["mode": "webkit"])
+        try await assertRejected(["enabled": false], action: "support/pip-guard")
         controller.panel = "support"
+        try await assertRejected(["enabled": 1], action: "support/pip-guard")
+        try await assertRejected(["enabled": false, "url": "extra"], action: "support/pip-guard")
         for body: [String: Any] in [[:], ["mode": 1], ["mode": "other"], ["mode": "player", "url": "https://example.org"]] {
             try await assertRejected(body)
         }
         let index = controller.model.activeIndex
         controller.model.tabs[index].privateBrowsing = true
+        try await assertRejected(["enabled": false], action: "support/pip-guard")
         try await assertRejected(["mode": "player"])
         XCTAssertNil(BrowserPiPComparison(browser: controller, mode: .player, ruleList: nil))
         controller.model.tabs[index].privateBrowsing = false
         controller.model.tabs[index].privateDesktopBrowsing = true
+        try await assertRejected(["enabled": true], action: "support/pip-guard")
         try await assertRejected(["mode": "webkit"])
         XCTAssertNil(BrowserPiPComparison(browser: controller, mode: .webkit, ruleList: nil))
     }

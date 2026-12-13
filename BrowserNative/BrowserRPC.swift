@@ -1,3 +1,4 @@
+import CoreFoundation
 import UIKit
 import WebKit
 
@@ -52,6 +53,15 @@ extension BrowserController: WKScriptMessageHandlerWithReply {
             return
         case "app-icon": try setApplicationIcon(body, reply: reply); return
         case "state": reply(state(), nil); return
+        case "support/pip-guard":
+            guard panel == "support", !model.active.isPrivate, !model.active.isPrivateDesktop,
+                  body.count == 1, let enabled = body["enabled"] as? NSNumber,
+                  CFGetTypeID(enabled) == CFBooleanGetTypeID() else {
+                throw BrowserFailure.invalid("Invalid PiP preference.")
+            }
+            BrowserPageScripts.setFullscreenPiPGuard(enabled.boolValue, for: renderers.values)
+            reply(["enabled": BrowserPageScripts.fullscreenPiPGuard], nil)
+            return
         case "support/pip-test":
             openPiPComparison(body, reply: reply)
             return

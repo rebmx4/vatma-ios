@@ -99,7 +99,7 @@ extension BrowserRenderingTests {
             bridge.postMessage({version:1,pipTrace:'native-pause-command'});
             bridge.postMessage({version:1,pipTrace:'pip-entry-event'});
             for(const pipTrace of ['pip-pause-event','pip-transfer-wait','pip-native-play',
-                'pip-transfer-settled','pip-standard-held','pip-explicit-retry','pip-fullscreen-stale']){
+                'pip-transfer-settled','pip-standard-held','pip-explicit-retry','pip-fullscreen-stale','pip-fullscreen-capture']){
                 bridge.postMessage({version:1,pipTrace});
             }
             bridge.postMessage({version:1,pipTrace:'pip-transition-pause'});
@@ -112,7 +112,7 @@ extension BrowserRenderingTests {
         XCTAssertTrue(recorded.contains { $0.hasSuffix("pip-transition-pause") })
         XCTAssertTrue(recorded.contains { $0.hasSuffix("pip-play-blocked") })
         for event in ["pip-pause-event", "pip-transfer-wait", "pip-native-play",
-                      "pip-transfer-settled", "pip-standard-held", "pip-explicit-retry", "pip-fullscreen-stale"] {
+                      "pip-transfer-settled", "pip-standard-held", "pip-explicit-retry", "pip-fullscreen-stale", "pip-fullscreen-capture"] {
             XCTAssertTrue(recorded.contains { $0.hasSuffix(event) }, event)
         }
         XCTAssertFalse(recorded.contains { $0.contains("sensitive") || $0.contains("pip-target-blocked") || $0.contains("native-pause-command") })

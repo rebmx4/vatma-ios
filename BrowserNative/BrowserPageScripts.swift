@@ -6,6 +6,23 @@ import UIKit
 enum BrowserPageScripts {
     static let backgroundKey = "atma.media.background"
     static var backgroundEnabled: Bool { UserDefaults.standard.object(forKey: backgroundKey) as? Bool ?? true }
+    static let fullscreenPiPGuardKey = "atma.media.youtube.fullscreenPiPGuard"
+    static var fullscreenPiPGuard: Bool {
+        UserDefaults.standard.object(forKey: fullscreenPiPGuardKey) as? Bool ?? true
+    }
+
+    static func setFullscreenPiPGuard(_ enabled: Bool, for views: Dictionary<String, WKWebView>.Values) {
+        UserDefaults.standard.set(enabled, forKey: fullscreenPiPGuardKey)
+        for view in views { configure(view) }
+    }
+
+    // A back/forward cache restore may reuse a document from before the switch changed.
+    static func refreshFullscreenPiPGuard(in view: WKWebView) {
+        guard let host = view.url?.host?.lowercased(),
+              ["m.youtube.com", "www.youtube.com", "youtube.com", "music.youtube.com"].contains(host) else { return }
+        view.callAsyncJavaScript("window.__atmaMediaPage?.setFullscreenPiPGuard?.(enabled);",
+                                 arguments: ["enabled": fullscreenPiPGuard], in: nil, in: .page, completionHandler: nil)
+    }
     private static let resources = ["site-media", "youtube-protection", "site-ad-protection", "site-video-controls", "device-identity"].compactMap { name -> (String, String)? in
         guard let url = Bundle.main.url(forResource: name, withExtension: "js", subdirectory: "BrowserUI/assets"),
               let source = try? String(contentsOf: url, encoding: .utf8) else { return nil }
@@ -54,7 +71,7 @@ enum BrowserPageScripts {
     static func configure(_ view: WKWebView, blocking: Bool = true) {
         let page = state(for: view)
         let identity = page.identity
-        let signature = "\(blocking):\(backgroundEnabled):\(identity?["id"] as? String ?? "actual"):\(videoAccent):\(videoLabel)"
+        let signature = "\(blocking):\(backgroundEnabled):\(fullscreenPiPGuard):\(identity?["id"] as? String ?? "actual"):\(videoAccent):\(videoLabel)"
         let controller = view.configuration.userContentController
         guard page.signature != signature || controller.userScripts.isEmpty else { return }
         // This standalone renderer owns only the site adapters, never the UI RPC.
@@ -62,11 +79,13 @@ enum BrowserPageScripts {
         install(in: controller, identity: identity, blocking: blocking, background: backgroundEnabled, comparison: false)
         page.signature = signature
         view.callAsyncJavaScript("""
+            window.__atmaMediaPage?.setFullscreenPiPGuard?.(guardEnabled);
             window.__atmaYouTubeProtection?.setEnabled(blocking);
             window.__atmaMediaPage?.setBackground(background);
             window.__atmaVideoControls?.setAccent(accent);
             window.__atmaVideoControls?.setLabel?.(label);
-            """, arguments: ["blocking": blocking, "background": backgroundEnabled, "accent": videoAccent, "label": videoLabel],
+            """, arguments: ["blocking": blocking, "background": backgroundEnabled, "guardEnabled": fullscreenPiPGuard,
+                              "accent": videoAccent, "label": videoLabel],
                                  in: nil, in: .page, completionHandler: nil)
     }
 
@@ -91,8 +110,8 @@ enum BrowserPageScripts {
             let options: String
             switch name {
             case "site-media":
-                let diagnostic = comparison ? ",diagnosePiP:true" : ""
-                options = "{background:\(background),screenLocked:\(!UIApplication.shared.isProtectedDataAvailable)\(diagnostic)}"
+                let pip = comparison ? "diagnosePiP:true,fullscreenPiPGuard:false" : "fullscreenPiPGuard:\(fullscreenPiPGuard)"
+                options = "{background:\(background),screenLocked:\(!UIApplication.shared.isProtectedDataAvailable),\(pip)}"
             case "youtube-protection", "site-ad-protection": options = "{enabled:\(blocking)}"
             case "site-video-controls":
                 let label = (try? JSONEncoder().encode(videoLabel)).map { String(decoding: $0, as: UTF8.self) } ?? "null"

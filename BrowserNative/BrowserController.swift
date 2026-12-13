@@ -358,6 +358,7 @@ final class BrowserController: UIViewController {
                 "preferredLanguages": Locale.preferredLanguages,
                 "timezone": TimeZone.autoupdatingCurrent.identifier, "profiles": model.profiles,
                 "tabs": tabOverviewState(), "tabPreviewVersion": tabPreviewVersion,
+                "fullscreenPiPGuard": BrowserPageScripts.fullscreenPiPGuard,
                 "activeTabId": model.activeTabId, "media": media.state, "downloadsVersion": downloads.completionVersion,
                 "downloadTasks": panel == "files" ? downloads.rows : [], "downloadLabels": downloadLabels]
     }

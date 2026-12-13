@@ -200,6 +200,7 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate {
             publish()
         } else {
             reportPageDiagnostics("Site navigation finished", webView: webView)
+            BrowserPageScripts.refreshFullscreenPiPGuard(in: webView)
             media.setPageVisible(webView, visible: isMediaPageVisible(webView), force: true)
             downloadTransitions.removeValue(forKey: ObjectIdentifier(webView))
             update(webView, loading: false)
