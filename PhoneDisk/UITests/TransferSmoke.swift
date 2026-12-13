@@ -14,8 +14,11 @@ final class TransferSmoke: XCTestCase {
         let download = app.links["Скачать файл для остановки"]
         let name = app.staticTexts["slow file +.bin"]
         XCTAssertTrue(queue.waitForExistence(timeout:20))
-        // The v2 fixture clicks the real WebKit download link once on page load.
-        XCTAssertTrue(name.waitForExistence(timeout:30), app.debugDescription)
+        // Wait for WebKit to finish its initial navigation before initiating
+        // another navigation. A click from window.load can race didFinish.
+        XCTAssertTrue(download.waitForExistence(timeout:60), app.debugDescription)
+        download.tap()
+        XCTAssertTrue(name.waitForExistence(timeout:45), app.debugDescription)
         XCTAssertTrue(queue.isSelected)
         XCTAssertTrue(downloads.isSelected)
         let stop = app.buttons["Остановить скачивание"]
@@ -26,7 +29,8 @@ final class TransferSmoke: XCTestCase {
         XCTAssertTrue(backupTab.isHittable)
         XCTAssertTrue(queue.isHittable)
         backupTab.tap()
-        XCTAssertTrue(app.webViews.staticTexts["Настройки автокопий"].waitForExistence(timeout:20))
+        XCTAssertTrue(backupTab.isSelected, app.debugDescription)
+        XCTAssertTrue(app.webViews.staticTexts["Настройки автокопий"].waitForExistence(timeout:20), app.debugDescription)
         queue.tap()
         XCTAssertTrue(name.waitForExistence(timeout:10))
         XCTAssertTrue(app.staticTexts["Скачивание"].exists)

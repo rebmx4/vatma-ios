@@ -19,7 +19,6 @@ output=arguments.output
 staged={}
 downloads=b"PhoneDisk download fixture\n"
 sample_names = ("slow file +.bin", "fixture-one.bin", "fixture-two.bin", "fixture-three.bin")
-queue_fixture_key = f"phone-disk-queue-{time.time_ns()}"
 range_file = bytes(150 * 64 * 1024)
 range_file_sha = hashlib.sha256(range_file).hexdigest()
 prepared_downloads = set()
@@ -127,18 +126,6 @@ class Fixture(BaseHTTPRequestHandler):
                 </script>
                 """
             )
-            if arguments.v2_downloads:
-                # Start this queue fixture through the app's normal WebKit download link.
-                # Relaunching the app must preserve the stopped job without enqueueing it again.
-                html += f'<p id="queue-marker" data-run="{queue_fixture_key}">Fixture v2</p>' + """
-                    <script>
-                    window.addEventListener('load', () => {
-                        const key = document.getElementById('queue-marker').dataset.run;
-                        if (localStorage.getItem(key)) return;
-                        localStorage.setItem(key, 'started');
-                        document.getElementById('queue-download').click();
-                    }, { once: true });
-                    </script>"""
             self.reply(200,html.encode(),"text/html; charset=utf-8",
                        Set_Cookie="fixture=allowed; Path=/; Max-Age=3600; HttpOnly")
             return
