@@ -2,6 +2,7 @@ import Foundation
 import WebKit
 import UIKit
 import XCTest
+@testable import ATMA
 
 @MainActor
 func renderingJSONString(_ value: String) -> String {
