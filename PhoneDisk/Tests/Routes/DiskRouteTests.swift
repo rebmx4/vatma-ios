@@ -2,11 +2,35 @@ import XCTest
 @testable import PhoneDisk
 
 final class DiskRouteTests: XCTestCase {
+    func testNamesPreserveExtensionsAndFitStaging() {
+        let long = String(repeating: "Видео 🎬 ", count: 60) + "на телефон.project42"
+        let safe = Transfers.safeFilename(long)
+        XCTAssertLessThanOrEqual(safe.utf8.count, 235)
+        XCTAssertTrue(safe.hasSuffix(".project42"))
+        XCTAssertEqual(Transfers.safeFilename("CON.txt"), "_CON.txt")
+        XCTAssertEqual(Transfers.safeFilename("Файл без расширения"), "Файл без расширения")
+        XCTAssertEqual(Transfers.safeFilename(""), "Файл")
+    }
+
+    func testRangeCheckpointsAndCancellableWait() {
+        let lan = ResumableTransfers.downloadBlockSize(tailnet:false)
+        let remote = ResumableTransfers.downloadBlockSize(tailnet:true)
+        XCTAssertGreaterThan(remote, 0)
+        XCTAssertLessThan(remote, lan)
+        XCTAssertLessThanOrEqual(lan, 64 * 1024 * 1024)
+        var job = DiskJob(id: "test", name: "test.bin", downloadURL: URL(string:"https://example.test/test.bin"))
+        for phase in ["Ожидание сети", "Обновление входа", "Ожидание службы передачи на ПК", "Уточнение версии файла"] {
+            job.phase = phase
+            XCTAssertTrue(job.canStopDownload)
+            XCTAssertFalse(job.canRemoveDownload)
+        }
+    }
+
     @MainActor func testHealthyLANDoesNotProbeTailscale() async throws {
         let lan = try XCTUnwrap(DiskRoute.local("10.250.21.246", port: 18113))
-        let tailnet = try XCTUnwrap(DiskRoute.tailnet)
+        let tailnet = try XCTUnwrap(DiskRoute.tailnetRoute("100.71.20.3", port: 18113))
         var attempts: [DiskRoute] = []
-        let route = await DiskRoutes.firstReachable(local: [lan], fallback: tailnet) {
+        let route = await DiskRoutes.firstReachable(local: [lan], fallbacks: [tailnet]) {
             attempts.append($0)
             return true
         }
@@ -16,9 +40,9 @@ final class DiskRouteTests: XCTestCase {
 
     @MainActor func testUnavailableLANUsesTheExistingTailnetEndpoint() async throws {
         let lan = try XCTUnwrap(DiskRoute.local("192.168.1.40", port: 18113))
-        let tailnet = try XCTUnwrap(DiskRoute.tailnet)
+        let tailnet = try XCTUnwrap(DiskRoute.tailnetRoute("100.71.20.3", port: 18113))
         var attempts: [DiskRoute] = []
-        let route = await DiskRoutes.firstReachable(local: [lan], fallback: tailnet) {
+        let route = await DiskRoutes.firstReachable(local: [lan], fallbacks: [tailnet]) {
             attempts.append($0)
             return $0 == tailnet
         }
@@ -31,8 +55,47 @@ final class DiskRouteTests: XCTestCase {
 
     @MainActor func testNoRouteWhenBothChecksFail() async throws {
         let lan = try XCTUnwrap(DiskRoute.local("10.250.21.246", port: 18113))
-        let route = await DiskRoutes.firstReachable(local: [lan], fallback: DiskRoute.tailnet) { _ in false }
+        let tailnet = try XCTUnwrap(DiskRoute.tailnetRoute("100.71.20.3", port: 18113))
+        let route = await DiskRoutes.firstReachable(local: [lan], fallbacks: [tailnet]) { _ in false }
         XCTAssertNil(route)
+    }
+
+    @MainActor func testRejectedLearnedTailnetFallsBackToTheOriginalAddress() async throws {
+        let lan = try XCTUnwrap(DiskRoute.local("192.168.1.40", port: 18113))
+        let learned = try XCTUnwrap(DiskRoute.tailnetRoute("100.71.20.3", port: 18113))
+        let original = try XCTUnwrap(DiskRoute.tailnetRoute("100.71.20.4", port: 18113))
+        var attempts: [DiskRoute] = []
+        let route = await DiskRoutes.firstReachable(local: [lan], fallbacks: [learned, original]) {
+            attempts.append($0)
+            return $0 == original
+        }
+        XCTAssertEqual(attempts, [lan, learned, original])
+        XCTAssertEqual(route, original)
+    }
+
+    func testAdvertisementKeepsTheBoundComputerAndPort() throws {
+        let id = "0123456789abcdef0123456789abcdef"
+        let otherID = String(repeating: "9", count: 32)
+        let lan = try XCTUnwrap(DiskRoute.companion(id: id, host: "192.168.1.40", port: 18119))
+        let advertisement = DiskRouteAdvertisement(serverId: id, tailnet: "100.71.20.3")
+        let learned = try XCTUnwrap(advertisement.tailnetRoute(for: id, via: lan))
+        XCTAssertEqual(learned.companionID, id)
+        XCTAssertEqual(learned.port, lan.port)
+        XCTAssertTrue(learned.isTailnet)
+        XCTAssertNil(advertisement.tailnetRoute(for: otherID, via: lan))
+        XCTAssertNil(DiskRouteAdvertisement(serverId: otherID, tailnet: "100.71.20.3")
+            .tailnetRoute(for: otherID, via: lan))
+    }
+
+    func testLegacyAdvertisementAcceptsOnlyAnAddressWithinTailnet() throws {
+        let id = "0123456789abcdef0123456789abcdef"
+        let lan = try XCTUnwrap(DiskRoute.local("192.168.1.40", port: 18113))
+        let advertisement = DiskRouteAdvertisement(serverId: id, tailnet: "100.71.20.3")
+        XCTAssertEqual(advertisement.tailnetRoute(for: id, via: lan),
+                       DiskRoute.tailnetRoute("100.71.20.3", port: 18113))
+        for address in [nil, "192.168.1.41", "203.0.113.12", "100.128.20.3", "100.63.20.3"] {
+            XCTAssertNil(DiskRouteAdvertisement(serverId: id, tailnet: address).tailnetRoute(for: id, via: lan))
+        }
     }
 
     func testPairedBackgroundSessionRestoresTheComputerAndAddress() throws {

@@ -97,7 +97,7 @@ struct DiskRoute: Hashable, Codable {
         return DiskRoute(address: address, port: port)
     }
 
-    private static func tailnetRoute(_ address: String, port: UInt16) -> DiskRoute? {
+    static func tailnetRoute(_ address: String, port: UInt16) -> DiskRoute? {
         guard port == 18113, let numbers = octets(address),
               numbers[0] == 100, (64...127).contains(numbers[1]) else { return nil }
         return DiskRoute(address: address, port: port)
@@ -134,17 +134,61 @@ struct DiskCapabilities: Decodable {
     var autoFinishUploads: Bool?
 }
 
+struct DiskRouteAdvertisement: Decodable {
+    let serverId: String
+    let tailnet: String?
+
+    func tailnetRoute(for serverID: String, via route: DiskRoute) -> DiskRoute? {
+        guard serverId == serverID, let tailnet else { return nil }
+        if let id = route.companionID {
+            guard id == serverID,
+                  let candidate = DiskRoute.companion(id: id, host: tailnet, port: route.port),
+                  candidate.isTailnet else { return nil }
+            return candidate
+        }
+        return DiskRoute.tailnetRoute(tailnet, port: route.port)
+    }
+}
+
 final class DiskRoutes: NSObject, ObservableObject, URLSessionTaskDelegate {
+    private struct Discovery {
+        let serverID: String
+        let credential: DiskDeviceKey?
+        let companion: PairedComputer?
+
+        var validCredential: DiskDeviceKey? {
+            guard let credential, credential.expires > Date().timeIntervalSince1970 else { return nil }
+            return credential
+        }
+
+        var storageKey: String {
+            let binding = companion.map { "pc.\($0.port).\($0.fingerprint)" } ?? "legacy"
+            return "phone-disk-tailnet-route.\(binding).\(serverID)"
+        }
+
+        var path: String { companion == nil ? "/api/v2/device" : "/api/companion/routes" }
+
+        func storedRoute(key: String) -> DiskRoute? {
+            guard let identifier = UserDefaults.standard.string(forKey: key),
+                  let route = DiskRoute.restore(identifier), route.isTailnet,
+                  route.companionID == companion?.id, route.port == (companion?.port ?? 18113) else { return nil }
+            return route
+        }
+    }
+
     static let shared = DiskRoutes()
     @Published private(set) var selected: DiskRoute?
     private var browser: NWBrowser?
     private var monitor: NWPathMonitor?
+    private var networkMonitor: NWPathMonitor?
     private var wifiAvailable: Bool?
     private var wifiInterfaces = Set<String>()
     private var candidates = Set<DiskRoute>()
     private var controlSessions = [String: URLSession]()
     private var selection: Task<DiskRoute?, Never>?
     private var recheck: Task<Void, Never>?
+    private var routeUpdate: Task<Void, Never>?
+    private var lastRouteUpdate: (route: DiskRoute, time: ContinuousClock.Instant)?
     private var generation = 0
     private let clock = ContinuousClock()
     private var verifiedAt: ContinuousClock.Instant?
@@ -167,6 +211,14 @@ final class DiskRoutes: NSObject, ObservableObject, URLSessionTaskDelegate {
         }
         self.monitor = monitor
         monitor.start(queue: .global(qos: .utility))
+
+        // Wi-Fi can stay unchanged while the system switches its default path or VPN.
+        let networkMonitor = NWPathMonitor()
+        networkMonitor.pathUpdateHandler = { [weak self] _ in
+            Task { @MainActor in self?.refresh() }
+        }
+        self.networkMonitor = networkMonitor
+        networkMonitor.start(queue: .global(qos: .utility))
 
         let parameters = NWParameters.tcp
         parameters.requiredInterfaceType = .wifi
@@ -193,6 +245,8 @@ final class DiskRoutes: NSObject, ObservableObject, URLSessionTaskDelegate {
     }
 
     @MainActor func connectionChanged() {
+        routeUpdate?.cancel()
+        lastRouteUpdate = nil
         controlSessions.values.forEach { $0.invalidateAndCancel() }
         controlSessions.removeAll()
         start()
@@ -254,11 +308,12 @@ final class DiskRoutes: NSObject, ObservableObject, URLSessionTaskDelegate {
             verifiedAt = route == nil ? nil : clock.now
             selection = nil
             if selected != route { selected = route }
-            // Retry in place after a PC restart or late Bonjour reply.
-            if (PairedComputer.load() != nil || PairedComputer.hasLegacyComputer) &&
-                (route == nil || (route?.isTailnet == true && wifiAvailable != false)) {
+            if let route { updateTailnet(from: route) }
+            // Look for LAN again after a restart or late Bonjour, and refresh addresses while connected.
+            if PairedComputer.load() != nil || PairedComputer.hasLegacyComputer {
+                let retrySoon = route == nil || (route?.isTailnet == true && wifiAvailable != false)
                 recheck = Task { @MainActor [weak self] in
-                    do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                    do { try await Task.sleep(for: .seconds(retrySoon ? 5 : 30)) } catch { return }
                     self?.refresh()
                 }
             }
@@ -294,35 +349,96 @@ final class DiskRoutes: NSObject, ObservableObject, URLSessionTaskDelegate {
         guard paired != nil || PairedComputer.hasLegacyComputer else { return nil }
         var local: [DiskRoute] = []
         if wifiAvailable != false {
-            if !candidates.contains(where: { $0.companionID == paired?.id }) {
+            let port = paired?.port ?? 18113
+            let saved = UserDefaults.standard.string(forKey: localKey).flatMap(DiskRoute.restore)
+            let preferred = saved?.companionID == paired?.id && saved?.port == port ? saved : paired?.preferredLocal
+            if preferred.map({ onLink($0, wifiNetworks()) }) != true &&
+                !candidates.contains(where: { $0.companionID == paired?.id && $0.port == port }) {
                 // Give Bonjour time to find a new address after joining Wi-Fi.
                 try? await Task.sleep(for: .milliseconds(1200))
             }
             let networks = wifiNetworks()
-            let saved = UserDefaults.standard.string(forKey: localKey).flatMap(DiskRoute.restore)
-            let preferred = saved?.companionID == paired?.id ? saved : paired?.preferredLocal
-            local = candidates.filter { $0.companionID == paired?.id && onLink($0, networks) }
-                .sorted { $0.identifier < $1.identifier }
+            local = candidates.filter {
+                $0.companionID == paired?.id && $0.port == port && onLink($0, networks)
+            }.sorted { $0.identifier < $1.identifier }
             if let preferred, preferred.isLocal, onLink(preferred, networks) {
                 if let index = local.firstIndex(of: preferred) { local.swapAt(0, index) }
                 else { local.insert(preferred, at: 0) }
             }
         }
         let fallback = paired == nil ? DiskRoute.tailnet : paired?.fallback
-        let route = await Self.firstReachable(local: Array(local.prefix(3)), fallback: fallback) { route in
-            (try? await self.capabilities(route)) != nil
+        let discovery = routeDiscovery()
+        // Keep the last working learned route until the next advertised address proves usable.
+        var fallbacks: [DiskRoute] = []
+        let verified = discovery.flatMap { $0.storedRoute(key: $0.storageKey + ".verified") }
+        if let discovery, discovery.validCredential != nil,
+           let candidate = discovery.storedRoute(key: discovery.storageKey), candidate != fallback {
+            fallbacks.append(candidate)
+        }
+        if let verified, verified != fallback, !fallbacks.contains(verified) { fallbacks.append(verified) }
+        if let fallback { fallbacks.append(fallback) }
+        let route = await Self.firstReachable(local: Array(local.prefix(3)), fallbacks: fallbacks) { route in
+            // Check TLS and the expected PC before sending a bearer token. A known
+            // address must still reach the sign-in screen after a token expires.
+            guard (try? await self.capabilities(route)) != nil else { return false }
+            if route.isTailnet, route != fallback, route != verified, let discovery {
+                guard let result = try? await self.advertisement(on: route, discovery: discovery),
+                      result.tailnetRoute(for: discovery.serverID, via: route) == route else { return false }
+            }
+            return true
         }
         if let route, route.isLocal { UserDefaults.standard.set(route.identifier, forKey: localKey) }
+        if let route, route.isTailnet, route != fallback, let discovery {
+            UserDefaults.standard.set(route.identifier, forKey: discovery.storageKey + ".verified")
+        }
         return route
     }
 
-    @MainActor static func firstReachable(local: [DiskRoute], fallback: DiskRoute?,
+    @MainActor static func firstReachable(local: [DiskRoute], fallbacks: [DiskRoute],
                                           probe: (DiskRoute) async -> Bool) async -> DiskRoute? {
-        for route in local + (fallback.map { [$0] } ?? []) {
+        for route in local + fallbacks {
             guard !Task.isCancelled else { return nil }
             if await probe(route), !Task.isCancelled { return route }
         }
         return nil
+    }
+
+    @MainActor private func routeDiscovery() -> Discovery? {
+        if let paired = PairedComputer.load() {
+            return Discovery(serverID: paired.id, credential: paired.credential, companion: paired)
+        }
+        guard let id = UserDefaults.standard.string(forKey: serverKey) else { return nil }
+        return Discovery(serverID: id, credential: DiskDeviceKey.load(), companion: nil)
+    }
+
+    @MainActor private func advertisement(on route: DiskRoute, discovery: Discovery) async throws -> DiskRouteAdvertisement {
+        let url = Transfers.address(discovery.path)
+        guard let credential = discovery.validCredential, url.scheme == "https", route.address != nil,
+              route.companionID == discovery.companion?.id else {
+            throw DiskFailure.rejected
+        }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 2)
+        request.setValue("Bearer " + credential.token, forHTTPHeaderField: "Authorization")
+        let (data, response) = try await self.data(request, route: route)
+        guard response.statusCode == 200, let result = try? JSONDecoder().decode(DiskRouteAdvertisement.self, from: data),
+              result.serverId == discovery.serverID else { throw DiskFailure.rejected }
+        return result
+    }
+
+    @MainActor private func updateTailnet(from route: DiskRoute) {
+        guard routeUpdate == nil, let discovery = routeDiscovery(), let key = discovery.validCredential else { return }
+        if let lastRouteUpdate, lastRouteUpdate.route == route,
+           lastRouteUpdate.time.duration(to: clock.now) < .seconds(20) { return }
+        lastRouteUpdate = (route, clock.now)
+        routeUpdate = Task { @MainActor in
+            defer { routeUpdate = nil }
+            // Keep the advertised address as a candidate. It will need to pass its own TLS/auth check.
+            guard let result = try? await advertisement(on: route, discovery: discovery), !Task.isCancelled,
+                  let current = routeDiscovery(), current.storageKey == discovery.storageKey,
+                  current.validCredential?.token == key.token,
+                  let candidate = result.tailnetRoute(for: discovery.serverID, via: route) else { return }
+            UserDefaults.standard.set(candidate.identifier, forKey: discovery.storageKey)
+        }
     }
 
     @MainActor func data(_ request: URLRequest, route hint: DiskRoute? = nil) async throws -> (Data, HTTPURLResponse) {
@@ -377,9 +493,16 @@ final class DiskRoutes: NSObject, ObservableObject, URLSessionTaskDelegate {
     // Delegate deliveries use the main queue, together with the session cache.
     func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
                     completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
-        guard let key = controlSessions.first(where: { $0.value === session })?.key,
-              key.hasSuffix(".background"), let route = DiskRoute.restore(key) else {
+        guard let key = controlSessions.first(where: { $0.value === session })?.key else {
+            completionHandler(.cancelAuthenticationChallenge, nil)
+            return
+        }
+        guard key.hasSuffix(".background") else {
             completionHandler(.performDefaultHandling, nil)
+            return
+        }
+        guard let route = DiskRoute.restore(key) else {
+            completionHandler(.cancelAuthenticationChallenge, nil)
             return
         }
         let (disposition, credential) = route.evaluate(challenge)

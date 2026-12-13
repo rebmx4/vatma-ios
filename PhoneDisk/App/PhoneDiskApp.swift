@@ -443,10 +443,18 @@ final class Browser: NSObject, ObservableObject, WKNavigationDelegate, WKUIDeleg
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
                  decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
-        if webView === self.webView, navigationResponse.isForMainFrame, pageRoute?.companionID != nil,
-           let response = navigationResponse.response as? HTTPURLResponse, response.statusCode == 401, accepts(response.url) {
+        guard webView === self.webView, navigationResponse.isForMainFrame,
+              let response = navigationResponse.response as? HTTPURLResponse,
+              let url = response.url, accepts(url) else {
+            decisionHandler(.allow)
+            return
+        }
+        if response.statusCode == 401, pageRoute?.companionID != nil {
             decisionHandler(.cancel)
             accessLost.send()
+        } else if (502...504).contains(response.statusCode), url.path.isEmpty || url.path == "/" {
+            decisionHandler(.cancel)
+            showUnavailable()
         } else {
             decisionHandler(.allow)
         }
@@ -496,6 +504,10 @@ final class Browser: NSObject, ObservableObject, WKNavigationDelegate, WKUIDeleg
     private func navigationFailed(_ navigation: WKNavigation?, error: Error) {
         if (error as NSError).code == NSURLErrorCancelled { return }
         if let pageNavigation, pageNavigation !== navigation { return }
+        showUnavailable()
+    }
+
+    private func showUnavailable() {
         pageNavigation = nil
         pageState = .unavailable
         reconnect?.cancel()
@@ -524,9 +536,44 @@ struct ImportFile: Transferable {
             let folder=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
             try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
             let target=folder.appendingPathComponent(file.file.lastPathComponent)
-            try FileManager.default.copyItem(at:file.file,to:target)
-            return Self(url:target)
+            do {
+                try FileManager.default.copyItem(at:file.file,to:target)
+                return Self(url:target)
+            } catch {
+                try? FileManager.default.removeItem(at: folder)
+                throw error
+            }
         }
+    }
+}
+
+private struct DownloadExport: Identifiable {
+    let url: URL
+    var id: URL { url }
+}
+
+private struct DownloadExportPicker: UIViewControllerRepresentable {
+    let file: DownloadExport
+    let close: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(close: close) }
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(forExporting: [file.url], asCopy: true)
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ controller: UIDocumentPickerViewController, context: Context) {}
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let close: () -> Void
+
+        init(close: @escaping () -> Void) { self.close = close }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { close() }
+
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { close() }
     }
 }
 
@@ -537,7 +584,9 @@ struct DiskScreen: View {
     @Environment(\.scenePhase) private var phase
     @State private var photos:[PhotosPickerItem]=[]
     @State private var destination:Destination?
+    @State private var pickerComputer: String?
     @State private var files=false
+    @State private var importingFiles = false
     @State private var showPhotos=false
     @State private var currentTab: DiskTab = .files
     @State private var transferDirection: TransferDirection = .download
@@ -545,6 +594,7 @@ struct DiskScreen: View {
     @State private var selectedTransfers = Set<String>()
     @State private var transfersToRemove = Set<String>()
     @State private var savingToPhotos = Set<String>()
+    @State private var downloadExport: DownloadExport?
     @State private var showDestinations=false
     @State private var pickPhotos=false
     @State private var pickerType="album"
@@ -561,6 +611,12 @@ struct DiskScreen: View {
                 else if currentTab == .transfers { queue }
             }
             if currentTab == .transfers && !filesLock.needsUnlock { transferControls }
+            if importingFiles && !filesLock.needsUnlock {
+                ProgressView("Подготавливаю файлы…")
+                    .tint(DiskPalette.accent)
+                    .font(.footnote)
+                    .padding(.vertical, 8)
+            }
             transferTabs
         }
         .background(Color.black)
@@ -575,9 +631,12 @@ struct DiskScreen: View {
                 unlockIfNeeded()
             }
         }
+        .onChange(of: filesLock.needsUnlock) { _, locked in
+            if locked { downloadExport = nil }
+        }
         .onReceive(disk.openTransfers) { showTransfers(.download) }
         .onReceive(disk.uploadSelection) { selection in
-            guard !filesLock.needsUnlock else { return }
+            guard !filesLock.needsUnlock, !importingFiles else { return }
             pickerType=selection.type
             pickPhotos=selection.type != "files"
             if let destination=selection.destination { pick(destination) }
@@ -591,31 +650,84 @@ struct DiskScreen: View {
         .fileImporter(isPresented:$files,allowedContentTypes:[.item],allowsMultipleSelection:true) { result in
             do {
                 guard let destination else { return }
-                let urls = try result.get()
-                for url in urls { try transfers.enqueueFile(url,destination:destination) }
-                if !urls.isEmpty { showTransfers(.upload) }
+                importFiles(try result.get(), destination: destination, computer: pickerComputer)
             } catch { transfers.message=error.localizedDescription }
+        }
+        .sheet(item: $downloadExport) { file in
+            DownloadExportPicker(file: file) { downloadExport = nil }
         }
         .photosPicker(isPresented:$showPhotos,selection:$photos,maxSelectionCount:20,matching:pickerType=="photo" ? .images : pickerType=="video" ? .videos : .any(of:[.images,.videos]))
         .onChange(of:photos) { _, selected in
-            guard !selected.isEmpty, let destination else { return }
-            Task {
-                var enqueued = false
-                do {
-                    for photo in selected {
-                        guard let file=try await photo.loadTransferable(type:ImportFile.self) else { continue }
-                        defer { try? FileManager.default.removeItem(at:file.url.deletingLastPathComponent()) }
-                        try transfers.enqueueFile(file.url,destination:destination)
-                        enqueued = true
-                    }
-                } catch { transfers.message=error.localizedDescription }
-                if enqueued { showTransfers(.upload) }
-                photos=[]
-            }
+            guard !selected.isEmpty, let destination, !importingFiles else { return }
+            importPhotos(selected, destination: destination, computer: pickerComputer)
         }
         .alert("Мой диск",isPresented:Binding(get:{!transfers.message.isEmpty},set:{if !$0 {transfers.message=""}})) {
             Button("Закрыть",role:.cancel){ transfers.message="" }
         } message:{ Text(transfers.message) }
+    }
+
+    private var importComputer: String? {
+        PairedComputer.load().map { "\($0.id).\($0.port).\($0.fingerprint)" }
+    }
+
+    @MainActor private func importFiles(_ urls: [URL], destination: Destination, computer: String?) {
+        guard !urls.isEmpty, !importingFiles else { return }
+        importingFiles = true
+        showTransfers(.upload)
+        Task { @MainActor in
+            defer { importingFiles = false }
+            var failures: [String] = []
+            var imported = 0
+            var computerChanged = false
+            for url in urls {
+                guard computer == importComputer else {
+                    computerChanged = true
+                    break
+                }
+                do {
+                    try await transfers.enqueueImportedFile(url, destination: destination)
+                    imported += 1
+                } catch {
+                    failures.append("\(url.lastPathComponent). \(error.localizedDescription)")
+                }
+            }
+            showImportErrors(failures, imported: imported, total: urls.count, computerChanged: computerChanged)
+        }
+    }
+
+    @MainActor private func importPhotos(_ items: [PhotosPickerItem], destination: Destination, computer: String?) {
+        importingFiles = true
+        showTransfers(.upload)
+        Task { @MainActor in
+            defer { photos = []; importingFiles = false }
+            var failures: [String] = []
+            var imported = 0
+            var computerChanged = false
+            for (index, item) in items.enumerated() {
+                guard importComputer == computer else { computerChanged = true; break }
+                do {
+                    guard let file = try await item.loadTransferable(type: ImportFile.self) else {
+                        failures.append("Объект \(index + 1). Не удалось получить оригинал из Фото.")
+                        continue
+                    }
+                    defer { try? FileManager.default.removeItem(at: file.url.deletingLastPathComponent()) }
+                    guard importComputer == computer else { computerChanged = true; break }
+                    try await transfers.enqueueImportedFile(file.url, destination: destination)
+                    imported += 1
+                } catch {
+                    failures.append("Объект \(index + 1). \(error.localizedDescription)")
+                }
+            }
+            showImportErrors(failures, imported: imported, total: items.count, computerChanged: computerChanged)
+        }
+    }
+
+    @MainActor private func showImportErrors(_ failures: [String], imported: Int, total: Int, computerChanged: Bool) {
+        guard !failures.isEmpty || computerChanged else { return }
+        var lines = ["В очередь добавлено \(imported) из \(total)."] + Array(failures.prefix(3))
+        if failures.count > 3 { lines.append("Другие ошибки добавления — \(failures.count - 3).") }
+        if computerChanged { lines.append("Подключённый компьютер изменился. Выберите оставшиеся файлы заново.") }
+        transfers.message = lines.joined(separator: "\n")
     }
 
     private var unlockScreen: some View {
@@ -695,6 +807,7 @@ struct DiskScreen: View {
     }
 
     private func pick(_ target:Destination) {
+        pickerComputer = importComputer
         destination=target
         if pickPhotos { showPhotos=true }
         else { files=true }
@@ -924,6 +1037,7 @@ struct DiskScreen: View {
 
     private func completedDownload(_ job: DiskJob, name: String) -> some View {
         let file = Transfers.documents.appendingPathComponent(name)
+        let photoType = photosResourceType(file, job: job)
         return HStack(spacing: 0) {
             ShareLink(item: file) {
                 Image(systemName: "square.and.arrow.up")
@@ -935,17 +1049,49 @@ struct DiskScreen: View {
             .foregroundStyle(DiskPalette.accent)
             .accessibilityLabel("Поделиться")
             .accessibilityIdentifier("queue-share")
-            if let type = photosResourceType(file, job: job) {
+            Menu {
+                Button {
+                    exportDownload(file, name: name)
+                } label: {
+                    Label("Сохранить в Файлы", systemImage: "folder")
+                }
+                if let photoType {
+                    Button {
+                        saveToPhotos(job.id, file: file, type: photoType)
+                    } label: {
+                        Label("Сохранить в Фото", systemImage: "photo.badge.plus")
+                    }
+                    .disabled(savingToPhotos.contains(job.id))
+                }
+            } label: {
                 if savingToPhotos.contains(job.id) {
                     ProgressView().tint(DiskPalette.accent).frame(width: 44, height: 44)
-                        .accessibilityLabel("Сохраняю в Фото")
                 } else {
-                    transferIcon("Сохранить в Фото", "photo.badge.plus") {
-                        saveToPhotos(job.id, file: file, type: type)
-                    }
+                    Image(systemName: "tray.and.arrow.down")
+                        .font(.system(size: 16, weight: .medium))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
             }
+            .buttonStyle(.borderless)
+            .foregroundStyle(DiskPalette.accent)
+            .accessibilityLabel("Сохранить файл")
+            .accessibilityValue(savingToPhotos.contains(job.id) ? "Сохраняю в Фото" : "")
         }
+    }
+
+    private func exportDownload(_ file: URL, name: String) {
+        guard name == file.lastPathComponent, name != ".", name != "..", isReadableDownload(file) else {
+            transfers.message = "Скачанный файл не найден."
+            return
+        }
+        downloadExport = DownloadExport(url: file)
+    }
+
+    private func isReadableDownload(_ file: URL) -> Bool {
+        let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        return values?.isRegularFile == true && values?.isSymbolicLink != true &&
+            FileManager.default.isReadableFile(atPath: file.path)
     }
 
     private func photosResourceType(_ file: URL,job: DiskJob) -> PHAssetResourceType? {
@@ -962,9 +1108,7 @@ struct DiskScreen: View {
         guard savingToPhotos.insert(id).inserted else { return }
         Task { @MainActor in
             defer { savingToPhotos.remove(id) }
-            let values = try? file.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey])
-            guard values?.isRegularFile == true, values?.isSymbolicLink != true,
-                  FileManager.default.isReadableFile(atPath:file.path) else {
+            guard isReadableDownload(file) else {
                 transfers.message = "Скачанный файл не найден."
                 return
             }

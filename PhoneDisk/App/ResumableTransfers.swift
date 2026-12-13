@@ -63,6 +63,8 @@ final class ResumableTransfers: NSObject, URLSessionDownloadDelegate {
     private var batchErrors: [String:Error] = [:]
     private var reconciling = Set<String>()
     private var resumedDescriptions = Set<String>()
+    private var movingTasks = Set<String>()
+    private var handover: Task<Void,Never>?
     private var restoring: Task<Set<String>,Never>?
     private var bytesInFlight: [String:[String:Int64]] = [:]
     private var completions: [String:() -> Void] = [:]
@@ -180,8 +182,52 @@ final class ResumableTransfers: NSObject, URLSessionDownloadDelegate {
         }
     }
 
-    // In-flight system tasks keep their verified route. Only a failed task
-    // uses the newly selected route, so a reachability probe cannot discard bytes.
+    // Keep an active range on its original route while it is still flowing. A
+    // background URLSession can otherwise wait for the old Wi-Fi for hours.
+    @MainActor func checkStalledRoutes() {
+        handover?.cancel()
+        guard let next = routes.selected, next.address != nil else { return }
+        let older = Array(sessions.values).filter { session in
+            guard let from = route(for: session), !isObsolete(session) else { return false }
+            return from != next && from.companionID == next.companionID
+        }
+        guard !older.isEmpty else { return }
+        handover = Task { @MainActor [weak self] in
+            guard let self else { return }
+            var watching = [(URLSessionTask,String,Int64,Int64)]()
+            for session in older {
+                for task in await session.allTasks {
+                    guard !Task.isCancelled, task.state == .running,
+                          let key = task.taskDescription, let slice = Slice(task),
+                          self.tasksByJob[slice.id]?.contains(key) == true else { continue }
+                    watching.append((task,key,task.countOfBytesSent,task.countOfBytesReceived))
+                }
+            }
+            while !watching.isEmpty {
+                do { try await Task.sleep(for: .seconds(8)) } catch { return }
+                guard !Task.isCancelled, self.routes.selected == next,
+                      next.companionID == PairedComputer.load()?.id else { return }
+                var flowing = [(URLSessionTask,String,Int64,Int64)]()
+                for (task, key, sent, received) in watching {
+                    guard task.state == .running, let slice = Slice(task),
+                          self.isRunnable?(slice.id) == true,
+                          self.tasksByJob[slice.id]?.contains(key) == true else { continue }
+                    let newSent = task.countOfBytesSent
+                    let newReceived = task.countOfBytesReceived
+                    if sent != newSent || received != newReceived {
+                        flowing.append((task,key,newSent,newReceived))
+                        continue
+                    }
+                    // Resume via normal completion handling after reconciling the
+                    // daemon and checking the server's confirmed parts.
+                    if self.movingTasks.insert(key).inserted { task.cancel() }
+                }
+                watching = flowing
+            }
+        }
+    }
+
+    // An explicit stop still preserves the system's same-origin resume data.
     @MainActor func cancel(_ id: String) async {
         for session in Array(sessions.values) {
             for task in await session.allTasks where Slice(task)?.id == id {
@@ -353,7 +399,9 @@ final class ResumableTransfers: NSObject, URLSessionDownloadDelegate {
             let (data,_) = try await control("/api/v2/uploads","POST",route:route,body:try JSONSerialization.data(withJSONObject:values))
             manifest = try JSONDecoder().decode(UploadManifest.self,from:data)
         }
-        guard UUID(uuidString:Self.uuidForm(manifest.id)) != nil, manifest.size == receipt.size,
+        guard UUID(uuidString:Self.uuidForm(manifest.id)) != nil,
+              receipt.upload == nil || receipt.upload == manifest.id,
+              manifest.size == receipt.size, !manifest.complete || manifest.received == receipt.size,
               (1_048_576...67_108_864).contains(manifest.partSize),
               manifest.received >= 0, manifest.received <= manifest.size
         else { throw DiskFailure.rejected }
@@ -370,7 +418,9 @@ final class ResumableTransfers: NSObject, URLSessionDownloadDelegate {
         guard let number = (0..<count).first(where:{ !known.contains($0) }) else {
             onChecking?(job.id)
             let (data,_) = try await control("/api/v2/uploads/\(manifest.id)/finish","POST",route:route)
-            guard try JSONDecoder().decode(UploadManifest.self,from:data).complete else { throw DiskFailure.rejected }
+            let finished = try JSONDecoder().decode(UploadManifest.self,from:data)
+            guard finished.complete, finished.id == manifest.id, finished.size == receipt.size,
+                  finished.received == receipt.size else { throw DiskFailure.rejected }
             return true
         }
         let probe = try await self.request(Transfers.address("/api/v2/uploads/" + manifest.id),"PUT",route:route)
@@ -488,9 +538,21 @@ final class ResumableTransfers: NSObject, URLSessionDownloadDelegate {
               etag == "\"" + hash + "\"", let value = header.value(forHTTPHeaderField:"X-File-Size"),
               let size = Int64(value),size >= 0 else { throw DiskFailure.rejected }
         let old = try ledger.read(job.id)
-        var receipt = TransferReceipt(size:size,sha256:hash,partSize:route.isTailnet ? 32 * 1024 * 1024 : 16 * 1024 * 1024,etag:etag)
-        if let old, old.etag == etag { receipt = old }
-        else { try? FileManager.default.removeItem(at:resumeFile(job.id)) }
+        guard hash.utf8.count == 64, hash.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+            throw DiskFailure.rejected
+        }
+        let block = Self.downloadBlockSize(tailnet: route.isTailnet)
+        var receipt = TransferReceipt(size:size,sha256:hash,partSize:block,etag:etag)
+        if let old, old.etag == etag, old.sha256 == hash, old.size == size,
+           old.confirmed >= 0, old.confirmed <= size, old.partSize > 0 {
+            receipt = old
+        } else { try? FileManager.default.removeItem(at:resumeFile(job.id)) }
+        // Keep a resumable request intact on the same origin. On a new request commit
+        // bounded ranges, so switching networks never discards the whole large file.
+        if !FileManager.default.fileExists(atPath: resumeFile(job.id).path) {
+            receipt.partSize = block
+            receipt.boundedDownload = size > block
+        }
         if !FileManager.default.fileExists(atPath:progress.path) {
             guard FileManager.default.createFile(atPath:progress.path,contents:nil,
                 attributes:[.protectionKey:FileProtectionType.completeUntilFirstUserAuthentication]) else { throw DiskFailure.rejected }
@@ -509,6 +571,21 @@ final class ResumableTransfers: NSObject, URLSessionDownloadDelegate {
         let transferRoute = try await routes.resolve()
         guard transferRoute.companionID == route.companionID, isRunnable?(job.id) != false else { throw CancellationError() }
         request.url = transferRoute.backgroundURL(fileURL)
+        let savedResume = (try? Data(contentsOf:resumeFile(job.id))).flatMap {
+            try? PropertyListDecoder().decode(DownloadResume.self,from:$0)
+        }
+        // Resume data is opaque to us and bound to the exact URL and credential.
+        // Never feed the system a resume blob belonging to a different route.
+        let fingerprint = request.value(forHTTPHeaderField:"Authorization").map(Self.authorizationFingerprint)
+        if savedResume?.url != request.url || savedResume?.authorization != fingerprint ||
+           savedResume?.etag != etag || savedResume?.start != receipt.confirmed {
+            let nextBlock = Self.downloadBlockSize(tailnet: transferRoute.isTailnet)
+            if receipt.partSize != nextBlock || receipt.boundedDownload != (size > nextBlock) {
+                receipt.partSize = nextBlock
+                receipt.boundedDownload = size > nextBlock
+                try ledger.write(job.id, receipt)
+            }
+        }
         let bounded = transferRoute.isTailnet || receipt.boundedDownload == true
         let end = bounded ? String(min(size,receipt.confirmed + receipt.partSize)-1) : ""
         request.setValue("bytes=\(receipt.confirmed)-\(end)",forHTTPHeaderField:"Range")
@@ -518,11 +595,10 @@ final class ResumableTransfers: NSObject, URLSessionDownloadDelegate {
         DiskDiagnostics.shared.record(.downloadStarted, bytes: size)
         let task: URLSessionDownloadTask
         let isResume: Bool
-        if let saved = try? Data(contentsOf:resumeFile(job.id)),
-           let resume = try? PropertyListDecoder().decode(DownloadResume.self,from:saved),
+        if let resume = savedResume,
            resume.url == request.url, resume.etag == etag, resume.start == receipt.confirmed,
            resume.range == request.value(forHTTPHeaderField:"Range") || (resume.range == nil && !transferRoute.isTailnet),
-           resume.authorization == request.value(forHTTPHeaderField:"Authorization").map(Self.authorizationFingerprint) {
+           resume.authorization == fingerprint {
             task = session.downloadTask(withResumeData:resume.data)
             isResume = true
         } else {
@@ -534,6 +610,11 @@ final class ResumableTransfers: NSObject, URLSessionDownloadDelegate {
         if isResume { resumedDescriptions.insert("\(job.id):\(receipt.confirmed):\(attempt)") }
         startTask(task,job.id,receipt.confirmed,attempt:attempt)
         return false
+    }
+
+    static func downloadBlockSize(tailnet: Bool) -> Int64 {
+        // More frequent checkpoints over a potentially metered remote link.
+        (tailnet ? 16 : 64) * 1024 * 1024
     }
 
     private struct DownloadResume: Codable {
@@ -668,15 +749,17 @@ final class ResumableTransfers: NSObject, URLSessionDownloadDelegate {
         guard !isObsolete(session), let route = route(for:session), let slice = Slice(task) else { return }
         guard let key = task.taskDescription else { return }
         let identifier = session.configuration.identifier
+        let moving = movingTasks.remove(key) != nil
         if task is URLSessionUploadTask {
             let uploadPart = slice.attempt.map { directory.appendingPathComponent("v2-part-\(slice.id)-\($0)-\(slice.start)") }
             if let uploadPart { try? FileManager.default.removeItem(at:uploadPart) }
         }
         guard acceptsCallback(slice,key), tasksByJob[slice.id]?.remove(key) != nil else { return }
         let stagedError = downloadErrors.removeValue(forKey:key)
-        var result = error ?? stagedError
+        let routeCancellation = moving && (error as? URLError)?.code == .cancelled
+        var result = routeCancellation ? stagedError : (error ?? stagedError)
         let wasResumed = resumedDescriptions.remove(key) != nil
-        if task is URLSessionDownloadTask, let error = error as? URLError, isRunnable?(slice.id) == true {
+        if !routeCancellation, task is URLSessionDownloadTask, let error = error as? URLError, isRunnable?(slice.id) == true {
             // A failing resume response must be discarded, even if Foundation returns it again.
             if !wasResumed, let blob = (error as NSError).userInfo[NSURLSessionDownloadTaskResumeData] as? Data {
                 saveResume(blob,task,slice)

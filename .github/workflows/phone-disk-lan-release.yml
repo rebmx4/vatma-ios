@@ -146,6 +146,23 @@ jobs:
               CODE_SIGNING_ALLOWED=NO
             python3 -c 'from pathlib import Path; import sys; assert Path(sys.argv[1]).read_bytes() == b"PhoneDisk fixture bytes\n"' "$smoke/upload.txt"
           fi
+      - name: Provision the owner's remote fallback on the runner
+        if: env.COMPACT_CANDIDATE == 'true' && contains(github.event.head_commit.message, '[phone-disk-owner-route]')
+        env:
+          OWNER_TAILNET_IP: ${{ secrets.PHONEDISK_OWNER_TAILNET_IP }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import ipaddress, os, plistlib
+          from pathlib import Path
+          ip = os.environ["OWNER_TAILNET_IP"]
+          assert ipaddress.IPv4Address(ip) in ipaddress.IPv4Network("100.64.0.0/10")
+          path = Path("PhoneDisk/Info.plist")
+          info = plistlib.loads(path.read_bytes())
+          info["PhoneDiskTailnetIPv4"] = ip
+          path.write_bytes(plistlib.dumps(info, sort_keys=False))
+          PY
+          echo "OWNER_ROUTE_PROVISIONED=true" >> "$GITHUB_ENV"
       - name: Archive and verify one iOS build
         run: |
           set -euo pipefail
@@ -184,6 +201,9 @@ jobs:
           assert sorted(info["UIDeviceFamily"]) == [1, 2]
           assert info["BGTaskSchedulerPermittedIdentifiers"] == [bundle + ".scan"]
           assert info["NSBonjourServices"] == ["_phonedisk._tcp"]
+          if os.environ.get("OWNER_ROUTE_PROVISIONED") == "true":
+              import ipaddress
+              assert ipaddress.IPv4Address(info["PhoneDiskTailnetIPv4"]) in ipaddress.IPv4Network("100.64.0.0/10")
           assert entitlements["application-identifier"] == os.environ["DISK_TEAM"] + "." + bundle
           if os.environ["COMPACT_CANDIDATE"] == "true":
               assert entitlements["com.apple.developer.associated-domains"] == ["applinks:rynpro.ru"]

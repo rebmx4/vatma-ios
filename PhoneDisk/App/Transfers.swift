@@ -12,7 +12,13 @@ enum DiskFailure: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .signIn: return "Войдите на домашний диск."
-        case .response(404): return "Папка недоступна. Проверьте подключение диска."
+        case .response(401): return "Срок входа истёк. Войдите в «Мой диск» снова."
+        case .response(403): return "Нет доступа к этой операции. Проверьте права на ПК."
+        case .response(404): return "Папка или файл недоступны. Проверьте диск на ПК."
+        case .response(409): return "Файл или папка изменились. Проверьте место назначения."
+        case .response(412), .response(416): return "Версия файла изменилась. Обновите папку."
+        case .response(502), .response(503), .response(504): return "ПК отвечает, но служба передачи недоступна."
+        case .response(507): return "На диске ПК недостаточно места."
         case .response(let code): return "Домашний ПК вернул ошибку \(code)."
         case .rejected: return "ПК не подтвердил сохранение файла."
         case .verificationInterrupted: return DiskJob.verificationInterrupted
@@ -168,6 +174,7 @@ final class Transfers: NSObject, ObservableObject, URLSessionDownloadDelegate {
         active.formUnion(restored)
         let pending = await resumable.recover()
         active.formUnion(pending)
+        if !pending.isEmpty { resumable.checkStalledRoutes() }
         for job in jobs where job.isStopped && active.contains(job.id) {
             cancelDownloadTasks(job.id)
         }
@@ -292,7 +299,68 @@ final class Transfers: NSObject, ObservableObject, URLSessionDownloadDelegate {
     private func filename(_ name:String) -> String {
         let legal = name.replacingOccurrences(of:"[<>:\"/\\\\|?*\\x00-\\x1F]",with:"_",options:.regularExpression)
             .trimmingCharacters(in:CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn:".")))
-        return legal.isEmpty ? "Файл" : String(legal.prefix(120))
+        return Self.safeFilename(legal)
+    }
+
+    // Leave room for the local unique prefix and preserve the original extension.
+    static func safeFilename(_ clean: String) -> String {
+        var name = clean.isEmpty ? "Файл" : clean
+        if name.range(of:"^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:[.]|$)",
+                      options:[.regularExpression,.caseInsensitive]) != nil { name = "_" + name }
+        guard name.utf8.count > 235 else { return name }
+        let ext = (name as NSString).pathExtension
+        let suffix = !ext.isEmpty && ext.utf8.count < 150 ? "." + ext : ""
+        let base = suffix.isEmpty ? name : String(name.dropLast(suffix.count))
+        var short = ""
+        for character in base {
+            if short.utf8.count + String(character).utf8.count + suffix.utf8.count > 235 { break }
+            short.append(character)
+        }
+        let trimmed = short.trimmingCharacters(in:CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn:".")))
+        return (trimmed.isEmpty ? "Файл" : trimmed) + suffix
+    }
+
+    @MainActor func enqueueImportedFile(_ url: URL, destination: Destination, name: String? = nil) async throws {
+        guard url.isFileURL, Self.valid(destination) else { throw DiskFailure.rejected }
+        let originalBinding = PairedComputer.load()
+        let originalComputer = originalBinding?.id
+        let id = UUID().uuidString.replacingOccurrences(of:"-",with:"").lowercased()
+        let copy = stage(id)
+        do {
+            try await Task.detached(priority:.utility) {
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                var coordinationError: NSError?
+                var result: Result<Void,Error>?
+                NSFileCoordinator().coordinate(readingItemAt:url,options:[],error:&coordinationError) { source in
+                    result = Result {
+                        let values = try source.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey])
+                        guard values.isRegularFile == true, values.isSymbolicLink != true else { throw DiskFailure.rejected }
+                        try FileManager.default.copyItem(at:source,to:copy)
+                        try FileManager.default.setAttributes([.protectionKey:FileProtectionType.completeUntilFirstUserAuthentication],
+                                                              ofItemAtPath:copy.path)
+                    }
+                }
+                if let coordinationError { throw coordinationError }
+                guard let result else { throw DiskFailure.rejected }
+                try result.get()
+            }.value
+            try Task.checkCancellation()
+            let current = PairedComputer.load()
+            guard current?.id == originalComputer, current?.fingerprint == originalBinding?.fingerprint,
+                  current?.port == originalBinding?.port, Self.valid(destination) else { throw DiskFailure.signIn }
+            let job = DiskJob(id:id,name:filename(name ?? url.lastPathComponent),destination:destination,
+                              computerID:originalComputer)
+            guard Self.belongsToCurrentComputer(job) else { throw DiskFailure.signIn }
+            var queue = jobs
+            queue.insert(job,at:0)
+            try writeQueue(queue)
+            jobs = queue
+            start(id)
+        } catch {
+            try? FileManager.default.removeItem(at:copy)
+            throw error
+        }
     }
 
     func enqueueFile(_ url:URL, destination:Destination, name:String? = nil) throws {
@@ -591,7 +659,9 @@ final class Transfers: NSObject, ObservableObject, URLSessionDownloadDelegate {
         retries.removeValue(forKey:id)
         await beginTransfer(id)
         if job.asset != nil && jobs.contains(where:{ $0.id == id && $0.isFinished }) {
-            try? await scan(prepareOriginals:false)
+            // Foreground completions also replenish the staged originals. A background
+            // callback only advances previously staged files within the system time limit.
+            try? await scan(prepareOriginals: UIApplication.shared.applicationState == .active)
         }
     }
 
@@ -607,13 +677,26 @@ final class Transfers: NSObject, ObservableObject, URLSessionDownloadDelegate {
         let number = retries[id,default:0]
         let errorCode: Int?
         if case DiskFailure.response(let code) = error { errorCode = code } else { errorCode = nil }
-        let transient = error is URLError || errorCode.map { [401,408,412,416,429,502,503,504].contains($0) } == true
+        let networkError = error as? URLError
+        let retryNetwork = networkError.map { [.timedOut, .networkConnectionLost, .notConnectedToInternet,
+            .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed, .dataNotAllowed].contains($0.code) } ?? false
+        let retryLogin = errorCode == 401 && number == 0 && PairedComputer.load() == nil
+        let transient = retryNetwork || retryLogin || errorCode.map { [408,412,416,429,502,503,504].contains($0) } == true
         let automaticDiskWait = errorCode == 404 && jobs.contains { $0.id == id && $0.asset != nil }
         DiskDiagnostics.shared.record(.transferFailed, code: errorCode ?? (error as NSError).code)
         syncDiagnostics()
         guard (transient || automaticDiskWait), number < 6 else { failed(id,error.localizedDescription); return }
         retries[id] = number + 1
-        update(id){$0.phase=automaticDiskWait ? "Ожидание выбранного диска" : "Ожидание сети"}
+        let status: String
+        switch errorCode {
+        case 401: status = "Обновление входа"
+        case 404: status = "Ожидание выбранного диска"
+        case 412, 416: status = "Уточнение версии файла"
+        case 429: status = "ПК занят. Повторю автоматически"
+        case 502, 503, 504: status = "Ожидание службы передачи на ПК"
+        default: status = "Ожидание сети"
+        }
+        update(id){$0.phase=status}
         Self.schedule()
         retrying[id]?.cancel()
         retrying[id] = Task { @MainActor [weak self] in

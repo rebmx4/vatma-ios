@@ -28,7 +28,9 @@ struct DiskJob: Codable, Identifiable {
     var isFinished: Bool { phase == "Готово" }
     var canStopDownload: Bool {
         downloadURL != nil && localName == nil &&
-            [Self.waiting, "Подготовка", "Подготовка файла", "Скачивание", "Восстанавливаю соединение", "Ожидание сети"].contains(phase)
+            [Self.waiting, "Подготовка", "Подготовка файла", "Скачивание", "Восстанавливаю соединение", "Ожидание сети",
+             "Обновление входа", "Ожидание выбранного диска", "Уточнение версии файла",
+             "ПК занят. Повторю автоматически", "Ожидание службы передачи на ПК"].contains(phase)
     }
     var canRemoveDownload: Bool { downloadURL != nil && !canStopDownload && phase != "Проверка файла" }
     var canRetryDownload: Bool { canRemoveDownload && !isFinished }
