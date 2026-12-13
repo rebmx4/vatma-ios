@@ -126,6 +126,88 @@ test('a long fullscreen playback stays eligible but an expired handoff cannot fi
  }
 });
 
+for(const owner of ['held','cleared','leave'])test('repeated YouTube fullscreen entry when the standard owner is '+owner,async()=>{
+ for(const order of ['read-first','mode-first','mode-only','begin-first']){
+  const {api,context,document,video,fire,drainTimers,messages}=fullscreenFixture();
+  let now=1000,requests=0;
+  context.Date={now:()=>now};
+  document.exitPictureInPicture=video.webkitSetPresentationMode=()=>requests++;
+  await api.command({type:'play'});
+  for(let n=0;n<3;n++){
+   if(n&&owner!=='held')document.pictureInPictureElement=null;
+   if(n&&owner==='leave')assert.equal(fire('leavepictureinpicture'),false);
+   video.webkitPresentationMode='fullscreen';
+   if(order==='read-first')api.state();
+   if(order==='mode-first'||order==='mode-only')assert.equal(fire('webkitpresentationmodechanged'),false);
+   if(order!=='mode-only')assert.equal(fire('webkitbeginfullscreen'),false);
+   if(order==='read-first')assert.equal(fire('webkitpresentationmodechanged'),false);
+   now+=100;drainTimers(100); // A poll while fullscreen should not start an exit timeout.
+   now+=30000; // A real second fullscreen may outlast the transition deadline.
+   document.pictureInPictureElement=video;
+   assert.equal(fire('webkitpresentationmodechanged','picture-in-picture'),true,order+' #'+n);
+   assert.equal(fire('webkitendfullscreen'),false);
+   assert.equal(fire('enterpictureinpicture'),false);
+   now+=90;
+   assert.equal(fire('webkitpresentationmodechanged','inline'),false);
+   for(const t of [100,250,550]){now+=t;drainTimers(t);}
+   assert.equal(api.state().pip,true);
+   assert.equal(api.pictureInPictureTarget(),video);
+   assert.equal(messages.filter(m=>m==='pip-fullscreen-capture').length,n+1);
+   assert.equal(requests,0);
+   assert.equal(video.paused,false);
+  }
+ }
+});
+
+test('an owner update alone or a late begin in PiP never filters an unconfirmed WebKit entry',async()=>{
+ const {api,video,document,fire,messages}=fullscreenFixture();
+ await api.command({type:'play'});
+ fire('webkitbeginfullscreen','fullscreen');
+ document.pictureInPictureElement=video;
+ assert.equal(fire('webkitpresentationmodechanged'),false); // Legacy property still fullscreen.
+ assert.equal(messages.filter(m=>m==='pip-owner-first').length,1);
+ fire('webkitendfullscreen','picture-in-picture');
+ fire('enterpictureinpicture');
+ assert.equal(fire('webkitpresentationmodechanged','inline'),false);
+ fire('enterpictureinpicture','picture-in-picture');
+ fire('webkitbeginfullscreen'); // A late begin must not arm while PiP is really active.
+ assert.equal(fire('webkitpresentationmodechanged'),false);
+ assert.equal(messages.includes('pip-fullscreen-capture'),false);
+});
+
+test('a system leave back to fullscreen arms the next entry without a second begin',async()=>{
+ const {api,video,document,context,fire,messages,setHidden}=fullscreenFixture();
+ let now=0;
+ context.Date={now:()=>now};
+ await api.command({type:'play'});
+ fire('webkitbeginfullscreen','fullscreen');
+ now=2235;document.pictureInPictureElement=video;
+ assert.equal(fire('webkitpresentationmodechanged','picture-in-picture'),true);
+ now=2237;fire('webkitendfullscreen');
+ now=2247;fire('enterpictureinpicture');
+ for(now of [2400,2600,2775]){video.currentTime+=.2;fire('timeupdate');}
+ now=4255;setHidden(true);
+ now=7308;api.setScreenLocked(true);
+ now=10763;api.setScreenLocked(false);setHidden(false);
+ now=15622;document.pictureInPictureElement=null;
+ assert.equal(fire('leavepictureinpicture','fullscreen'),false);
+ assert.equal(api.state().fullscreen,true);
+ assert.equal(messages.filter(m=>m==='pip-fullscreen-rearm').length,1);
+ assert.deepEqual(messages.filter(m=>m==='pip-leave-event'||m==='presentation-fullscreen').slice(-2),
+  ['pip-leave-event','presentation-fullscreen']);
+ // The second tap is 1839 ms later. The user stayed in fullscreen.
+ now=17461;document.pictureInPictureElement=video;
+ assert.equal(fire('webkitpresentationmodechanged','picture-in-picture'),true);
+ assert.equal(messages.filter(m=>m==='pip-fullscreen-capture').length,2);
+ assert.equal(video.paused,false);
+ // An exit back to the page must not guard the next inline launch.
+ fire('enterpictureinpicture');
+ document.pictureInPictureElement=null;
+ assert.equal(fire('leavepictureinpicture','inline'),false);
+ assert.equal(fire('webkitpresentationmodechanged','picture-in-picture'),false);
+ assert.equal(messages.filter(m=>m==='pip-fullscreen-capture').length,2);
+});
+
 test('the live fullscreen switch keeps the same page and leaves a normal exit and explicit pause intact',async()=>{
  const {api,video,fire,messages}=fullscreenFixture({fullscreenPiPGuard:false});
  await api.command({type:'play'});

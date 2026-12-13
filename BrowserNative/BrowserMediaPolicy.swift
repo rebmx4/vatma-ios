@@ -78,6 +78,7 @@ extension BrowserMediaController {
         "pip-target-hidden", "pip-target-active", "pip-target-unsupported",
         "pip-mode-conflict", "pip-mode-reconciled", "pip-request-coalesced",
         "pip-transition-pause", "pip-play-blocked", "pip-fullscreen-capture",
+        "pip-owner-first", "pip-fullscreen-rearm",
         "pip-fullscreen-stale", "pip-transfer-settled",
         "pip-transfer-wait", "pip-pause-event", "pip-native-play",
         "pip-standard-held", "pip-explicit-retry", "pip-webkit-inline", "pip-webkit-end-fullscreen",

@@ -82,15 +82,45 @@ extension BrowserRenderingTests {
                 document.pictureInPictureElement=v;
                 send('enterpictureinpicture');
                 const tracked=player.state().pip;
+                // Direct AVKit restoration. There is no second begin event.
+                document.pictureInPictureElement=null;
+                v.webkitPresentationMode='fullscreen';
+                send('leavepictureinpicture');
+                const restored=player.state().fullscreen;
+                v.webkitPresentationMode='picture-in-picture';
+                send('webkitpresentationmodechanged');
+                send('webkitendfullscreen');
+                document.pictureInPictureElement=v;
+                send('enterpictureinpicture');
                 v.webkitPresentationMode='inline';
                 send('webkitpresentationmodechanged');
+                // No leavepictureinpicture. A native poll can see fullscreen
+                // before begin, while the document still owns the old PiP.
+                await new Promise(resolve=>setTimeout(resolve,1200));
+                for (const keepOwner of [true,false]) {
+                    if(!keepOwner)document.pictureInPictureElement=null;
+                    v.webkitPresentationMode='fullscreen';
+                    player.state();
+                    send('webkitpresentationmodechanged');
+                    if(keepOwner)send('webkitbeginfullscreen');
+                    v.webkitPresentationMode='picture-in-picture';
+                    send('webkitpresentationmodechanged');
+                    send('webkitendfullscreen');
+                    document.pictureInPictureElement=v;
+                    send('enterpictureinpicture');
+                    v.webkitPresentationMode='inline';
+                    send('webkitpresentationmodechanged');
+                }
                 document.pictureInPictureElement=null;
                 send('leavepictureinpicture');
                 v.removeEventListener('webkitpresentationmodechanged',listener);
-                return {tracked,siteEntry:modes.includes('picture-in-picture'),sawInline:modes.includes('inline'),left:!player.state().pip};
-                """, in: page)
+                const count=mode=>modes.filter(value=>value===mode).length;
+                return {tracked,restored,entries:count('picture-in-picture')===expected,inline:count('inline')===3,
+                        fullscreen:count('fullscreen')===2,left:!player.state().pip};
+                """, in: page, arguments: ["expected": enabled ? 0 : 4])
             let flags = try XCTUnwrap(result as? [String: Bool])
-            XCTAssertEqual(flags, ["tracked": true, "siteEntry": !enabled, "sawInline": true, "left": true], "Step \(index)")
+            XCTAssertEqual(flags, ["tracked": true, "restored": true, "entries": true, "inline": true,
+                                   "fullscreen": true, "left": true], "Step \(index)")
         }
     }
 

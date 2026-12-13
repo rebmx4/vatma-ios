@@ -259,8 +259,27 @@ function installAtmaMediaPage(options = {}) {
     video.addEventListener(modeEvent,captureFullscreenPiP,true);
   }
   function trackFullscreenOrigin(video,type,previous,mode) {
-    if((type==='webkitbeginfullscreen'&&mode!=='pip')||(mode==='fullscreen'&&previous!=='fullscreen')){
+    // AVKit can restore fullscreen in the leave event itself, without
+    // sending another begin. Only an actual fullscreen survives a leave.
+    const rawFull=video.webkitPresentationMode==='fullscreen';
+    if(type==='leavepictureinpicture'&&!(mode==='fullscreen'&&rawFull)){
+      clearFullscreenOrigin(video);
+      return;
+    }
+    const begin=type==='webkitbeginfullscreen';
+    // A previous standard owner can survive an inline return. A poll
+    // must neither arm a new entry nor expire a real fullscreen session.
+    const retained=mode==='pip'&&rawFull&&confirmedLegacyPiP(video);
+    const fullscreen=mode==='fullscreen'||retained;
+    if(previous==='fullscreen'&&mode==='pip'&&type===modeEvent&&rawFull){
+      // The document reports PiP first. A lagging mode is not a confirmed
+      // entry, so only record the discrepancy and let the event through.
+      tracePiP('pip-owner-first');
+    }
+    if((begin&&mode!=='pip')||(fullscreen&&previous!=='fullscreen'&&(!retained||begin||type===modeEvent))){
+      const rearm=previous==='pip'&&fullscreenOrigin?.video!==video;
       armFullscreenOrigin(video);
+      if(rearm&&fullscreenOrigin)tracePiP('pip-fullscreen-rearm');
     }
     const origin=fullscreenOrigin;
     if(!origin)return;
@@ -269,10 +288,10 @@ function installAtmaMediaPage(options = {}) {
       return;
     }
     const returning=type===modeEvent&&confirmedLegacyPiP(video)&&video.webkitPresentationMode==='inline';
-    if(type==='leavepictureinpicture'||returning||!matchesFullscreenExit(origin)||(previous==='pip'&&mode!=='pip')){
+    if(returning||!matchesFullscreenExit(origin)||(previous==='pip'&&mode==='inline'&&!begin)){
       clearFullscreenOrigin();
     }else if(origin.deadline===Infinity&&
-             (mode!=='fullscreen'||type==='webkitendfullscreen'||type==='enterpictureinpicture')){
+             (!fullscreen||type==='webkitendfullscreen'||type==='enterpictureinpicture')){
       // Limit the handoff, not the time the user can spend in fullscreen.
       origin.deadline=Date.now()+pipTransitionMs;
     }
