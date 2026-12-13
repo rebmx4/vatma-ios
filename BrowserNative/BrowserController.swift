@@ -24,7 +24,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 @MainActor
 final class BrowserController: UIViewController {
     let model: BrowserModel
-    let server = LocalUIServer()
+    let server: LocalUIServer
     lazy var uiStartup = BrowserUIStartup(browser: self)
     lazy var continuity = BrowserContinuity(browser: self)
     lazy var pageRecovery = BrowserPageRecovery(browser: self)
@@ -75,13 +75,15 @@ final class BrowserController: UIViewController {
         return Self.footerHeight
     }
 
-    init(model: BrowserModel? = nil) {
+    init(model: BrowserModel? = nil, server: LocalUIServer = LocalUIServer()) {
         self.model = model ?? BrowserModel()
+        self.server = server
         super.init(nibName: nil, bundle: nil)
     }
 
     required init?(coder: NSCoder) {
         model = BrowserModel()
+        server = LocalUIServer()
         super.init(coder: coder)
     }
 

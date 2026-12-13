@@ -21,14 +21,11 @@ final class BrowserPreviewCompletionTests: XCTestCase {
     private var page: HeldPreviewWebView!
     private var suite: String!
     private var preferences: UserDefaults!
-    private var savedPort: Any?
 
     override func setUpWithError() throws {
         suite = "atma.tests.preview-completion." + UUID().uuidString
         preferences = UserDefaults(suiteName: suite)!
-        savedPort = UserDefaults.standard.object(forKey: "atma.ui.loopback.port")
-        UserDefaults.standard.removeObject(forKey: "atma.ui.loopback.port")
-        controller = BrowserController(model: BrowserModel(defaults: preferences))
+        controller = BrowserController(model: BrowserModel(defaults: preferences), server: LocalUIServer(defaults: preferences))
         window = UIWindow(frame: UIScreen.main.bounds)
         window.rootViewController = controller
         window.makeKeyAndVisible()
@@ -47,8 +44,6 @@ final class BrowserPreviewCompletionTests: XCTestCase {
         window.isHidden = true
         window.rootViewController = nil
         controller = nil; window = nil; page = nil
-        if let savedPort { UserDefaults.standard.set(savedPort, forKey: "atma.ui.loopback.port") }
-        else { UserDefaults.standard.removeObject(forKey: "atma.ui.loopback.port") }
         preferences.removePersistentDomain(forName: suite)
         preferences = nil
     }
@@ -164,10 +159,10 @@ final class BrowserPreviewCompletionTests: XCTestCase {
         controller.model.save()
 
         // The first controller is still alive in this fixture and holds its local listener.
-        UserDefaults.standard.removeObject(forKey: "atma.ui.loopback.port")
+        preferences.removeObject(forKey: "atma.ui.loopback.port")
         let restoredModel = BrowserModel(defaults: preferences)
         XCTAssertEqual(restoredModel.resumePage?.documentOffset, 760)
-        let relaunched = BrowserController(model: restoredModel)
+        let relaunched = BrowserController(model: restoredModel, server: LocalUIServer(defaults: preferences))
         window.rootViewController = relaunched
         relaunched.loadViewIfNeeded()
         defer {
@@ -185,7 +180,10 @@ final class BrowserPreviewCompletionTests: XCTestCase {
         while Date() < deadline {
             if renderer.title == "Saved page", relaunched.uiStartup.isReady {
                 documentOffset = try? await renderer.evaluateJavaScript("window.scrollY", in: nil, contentWorld: .defaultClient) as? Double
-                if let documentOffset, abs(documentOffset - 760) < 3 { return }
+                if let documentOffset, abs(documentOffset - 760) < 3 {
+                    XCTAssertNotEqual(relaunched.server.port, controller.server.port)
+                    return
+                }
             }
             try await Task.sleep(for: .milliseconds(100))
         }

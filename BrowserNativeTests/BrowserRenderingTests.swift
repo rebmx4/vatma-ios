@@ -11,7 +11,6 @@ final class BrowserRenderingTests: XCTestCase {
     private var window: UIWindow!
     private var preferences: UserDefaults!
     private var suite: String!
-    private var savedPort: Any?
     private var fixture: BrowserRenderingFixtureServer!
 
     override func setUpWithError() throws {
@@ -19,9 +18,7 @@ final class BrowserRenderingTests: XCTestCase {
         preferences = UserDefaults(suiteName: suite)!
         // The hosted app already owns its listener. Give this test controller
         // a separate loopback origin instead of trying to bind that same port.
-        savedPort = UserDefaults.standard.object(forKey: "atma.ui.loopback.port")
-        UserDefaults.standard.removeObject(forKey: "atma.ui.loopback.port")
-        controller = BrowserController(model: BrowserModel(defaults: preferences))
+        controller = BrowserController(model: BrowserModel(defaults: preferences), server: LocalUIServer(defaults: preferences))
         window = UIWindow(frame: UIScreen.main.bounds)
         window.rootViewController = controller
         window.makeKeyAndVisible()
@@ -40,8 +37,6 @@ final class BrowserRenderingTests: XCTestCase {
         window.rootViewController = nil
         window = nil
         controller = nil
-        if let savedPort { UserDefaults.standard.set(savedPort, forKey: "atma.ui.loopback.port") }
-        else { UserDefaults.standard.removeObject(forKey: "atma.ui.loopback.port") }
         preferences.removePersistentDomain(forName: suite)
         preferences = nil
     }
