@@ -1,4 +1,5 @@
-import {APPEARANCE_KEY,ACCENT_CHOICES,accentColors,ICON_CHOICES,WALLPAPERS,wallpaperForTheme,normalizeAppearance,parseAppearance,resolveTheme,appIconArtwork} from './appearance.js';
+import {APPEARANCE_KEY,ACCENT_CHOICES,accentColors,ICON_CHOICES,WALLPAPERS,wallpaperForTheme,normalizeAppearance,parseAppearance,resolveTheme,appIconArtwork,THEMES} from './appearance.js';
+import {observeSiteIsland} from './site-island.js';
 import {createInitialDesktop,bundledShortcutArtwork,bundledSiteArtwork,hasTranslatedDesktopLabel} from './desktop-defaults.js';
 import {duplicateShortcut} from './workspace-model.js';
 import { isFolder, flattenApps, findEntry, dropEntry, removeEntry, arrangeEntries, arrangeDock, shiftEntriesToOppositeEdge, collapseSingletonFolders, freezeSlots, placeEntry, placeDockEntry, desktopPageCount, MAX_DESKTOP_PAGES, FOLDER_PAGE_SIZE, MAX_FOLDER_SHORTCUTS } from './workspace-model.js';
@@ -163,6 +164,7 @@ let searchEngine=savedSearchEngine||'google';
 const brandLogoSource=document.querySelector('.wordmark img').getAttribute('src');
 let appearance=parseAppearance(localStorage.getItem(APPEARANCE_KEY));
 const systemColorScheme=matchMedia('(prefers-color-scheme: dark)');
+if(window.webkit?.messageHandlers?.atma)observeSiteIsland(api);
 let nativeThemeSent,changingIcon=false;
 const dockVisibility=$('desktop-dock-visibility');
 function syncDockVisibility() {
@@ -183,6 +185,7 @@ function applyAppearance() {
   document.body.style.setProperty('--app-accent-text',ink);
   document.body.style.setProperty('--app-on-accent',onBase);
   document.body.dataset.theme=resolved;document.documentElement.style.colorScheme=resolved;
+  document.body.dataset.glass=String(appearance.theme==='glass');
   document.documentElement.style.setProperty('--text-scale',String(appearance.textSize/100));
   syncDockVisibility();
   applyWallpaper();
@@ -209,7 +212,7 @@ async function changeAppearance(patch) {
   updateAppearanceControls();if(panel==='app-icon')renderAppIconPicker();
 }
 function updateAppearanceControls() {
-  const modes=['auto','light','dark'],control=$('theme-control');
+  const modes=Object.keys(THEMES),control=$('theme-control');
   if(control){
     for(const choice of document.querySelectorAll('[data-accent-choice]')){
       choice.setAttribute('aria-pressed',String(choice.dataset.accentChoice===appearance.accent));
@@ -217,7 +220,7 @@ function updateAppearanceControls() {
     $('custom-accent').value=accentColors(appearance.accent,document.body.dataset.theme).base;
     control.style.setProperty('--theme-index',String(modes.indexOf(appearance.theme)));
     for(const mode of modes)$(`theme-${mode}`).checked=appearance.theme===mode;
-    $('theme-description').textContent=appearance.theme==='auto'?`Автоматическая · сейчас ${resolveTheme('auto',systemColorScheme.matches)==='dark'?'тёмная':'светлая'}`:appearance.theme==='dark'?'Тёмная тема':'Светлая тема';
+    $('theme-description').textContent=appearance.theme==='auto'?`Автоматическая · сейчас ${resolveTheme('auto',systemColorScheme.matches)==='dark'?'тёмная':'светлая'}`:THEMES[appearance.theme][1];
     $('text-size').value=appearance.textSize;$('text-size-value').textContent=`${appearance.textSize}%`;
     document.querySelector('.appearance-current-icon').innerHTML=appIconArtwork(appearance.icon,brandLogoSource);
   }
@@ -233,7 +236,7 @@ function renderAppearance() {
   const wallpaperCard=document.createElement('div');wallpaperCard.className='setting-card';
   const wallpaperButton=settingButton('Обои','image',()=>setPanel('wallpaper'));wallpaperButton.id='appearance-wallpaper';wallpaperCard.append(wallpaperButton);root.append(wallpaperCard);
   const theme=document.createElement('section');theme.className='appearance-section';
-  theme.innerHTML=`<h2 class="appearance-title">Тема</h2><div class="theme-control" id="theme-control"><span class="theme-thumb" aria-hidden="true"></span>${[['auto','Авто'],['light','Светлая'],['dark','Тёмная']].map(([value,label])=>`<label><input type="radio" name="atma-interface-theme" id="theme-${value}" value="${value}" aria-label="${value==='auto'?'Автоматическая тема':label+' тема'}"><span>${label}</span></label>`).join('')}</div><p class="theme-description" id="theme-description"></p>`;
+  theme.innerHTML=`<h2 class="appearance-title">Тема</h2><div class="theme-control" id="theme-control"><span class="theme-thumb" aria-hidden="true"></span>${Object.entries(THEMES).map(([value,[label,description]])=>`<label><input type="radio" name="atma-interface-theme" id="theme-${value}" value="${value}" aria-label="${description}"><span>${label}</span></label>`).join('')}</div><p class="theme-description" id="theme-description"></p>`;
   root.append(theme);for(const input of theme.querySelectorAll('input'))input.addEventListener('change',()=>changeAppearance({theme:input.value}));
   const colors=document.createElement('section');colors.className='appearance-section accent-settings';
   colors.innerHTML=`<h2 class="appearance-title">Цвет приложения</h2><div class="accent-grid"></div><div class="accent-options"><button type="button" data-accent-choice="auto">Авто</button><label>Свой цвет <input id="custom-accent" type="color"></label></div>`;
@@ -1404,14 +1407,14 @@ async function endGesture(event, cancelled = false) {
     if (!cancelled && !current.held && (current.wasEditing || shortTap)) {
       const app=findEntry(poolFor(current.scope),current.id)?.entry;
       if(app){
-        suppressReleaseClick=current.wasEditing;
+        suppressReleaseClick=current.wasEditing||isFolder(app);
         activate(app,current.scope);
       }
     }
   }
 }
 let suppressReleaseClick=false;
-// Editing opens a sheet on pointerup. Ignore its trailing click until the next actual press.
+// The folder or editor opens on pointerup. Its scrim must not consume that tap's click.
 document.addEventListener('pointerdown',()=>{suppressReleaseClick=false;},true);
 document.addEventListener('click',event=>{
   if(!suppressReleaseClick||event.detail===0)return;

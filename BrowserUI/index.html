@@ -16,9 +16,26 @@
   <link rel="stylesheet" href="/incognito.css">
   <link rel="stylesheet" href="/browser-chrome.css">
   <link rel="stylesheet" href="/assets/metal-shine.css">
+  <link rel="stylesheet" href="/glass.css">
+  <link rel="stylesheet" href="/glass-desktop.css">
+  <link rel="stylesheet" href="/glass-panels.css">
   <script src="/app.js" type="module"></script>
 </head>
 <body>
+  <!-- Single-colour glass marks for logos with baked-in light or dark tiles.
+       Keep the alpha of the original artwork, including transparent edges. -->
+  <svg width="0" height="0" style="position:absolute;pointer-events:none" aria-hidden="true">
+    <defs>
+      <filter id="glass-on-light" color-interpolation-filters="sRGB">
+        <feColorMatrix values="0 0 0 0 .98  0 0 0 0 .98  0 0 0 0 1  -.47 -1.57 -.16 0 2"/>
+        <feComposite in2="SourceAlpha" operator="in"/>
+      </filter>
+      <filter id="glass-on-dark" color-interpolation-filters="sRGB">
+        <feColorMatrix values="0 0 0 0 .98  0 0 0 0 .98  0 0 0 0 1  .6 2 .2 0 -1.65"/>
+        <feComposite in2="SourceAlpha" operator="in"/>
+      </filter>
+    </defs>
+  </svg>
   <div class="wallpaper" aria-hidden="true"></div>
   <main class="incognito-start" aria-label="Инкогнито">
     <div class="incognito-card"><span class="incognito-mark" id="incognito-mark" aria-hidden="true"></span><h1>Инкогнито</h1>
@@ -50,6 +67,7 @@
     </section>
   </main>
   <footer class="browser-bar" id="browser-bar">
+    <div id="site-island" aria-hidden="true"></div>
     <form class="address-form" id="address-form" role="search">
       <button class="pin-site" id="pin-site" type="button" aria-label="Добавить сайт на рабочий стол" hidden><span class="site-add-art" id="pin-site-art"></span><span class="site-add-badge" id="pin-site-badge" aria-hidden="true"></span></button>
       <div class="address-entry" data-press-input><span class="search-symbol" id="search-symbol" aria-hidden="true"></span>

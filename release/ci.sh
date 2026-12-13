@@ -98,6 +98,8 @@ case "${1:?Expected gate, prepare, smoke or archive}" in
           -only-testing:BrowserNativeTests/BrowserPreviewCompletionTests
           -only-testing:BrowserNativeTests/BrowserLocalizationTests
           -only-testing:BrowserNativeTests/BrowserMediaTests
+          -only-testing:BrowserNativeTests/BrowserAppearanceTests
+          -only-testing:BrowserNativeTests/BrowserRenderingTests/testWebsiteUsesOneIslandAndKeepsTheWebsiteAboveTheControls
           -only-testing:BrowserNativeTests/BrowserRenderingTests/testPlaybackContinuesAcrossPeriodicNativeMediaStateReports
           -only-testing:BrowserNativeTests/BrowserRenderingTests/testPiPTraceDoesNotReplacePlaybackStateOrAcceptArbitraryPageData
           -only-testing:BrowserNativeTests/BrowserRenderingTests/testPassiveInterruptionNoticeDoesNotManufactureAJavaScriptPause
@@ -114,6 +116,7 @@ case "${1:?Expected gate, prepare, smoke or archive}" in
         done
       elif [[ "$scope" = browser-fixes ]]; then
         for name in testBundledContentRulesCompile testPrivateDesktopPreviewsStayInMemoryAndAreHiddenOnExit testIncognitoPreviewsNeverUseDiskInEitherWorkspace testPrivateDesktopHasSeparateTabsAndWebsiteDataInBothModes \
+          testGlassPreservesTheExistingSystemAndExplicitThemeChoices testWebsiteUsesOneIslandAndKeepsTheWebsiteAboveTheControls \
           testPlaybackContinuesAcrossPeriodicNativeMediaStateReports testPiPTraceDoesNotReplacePlaybackStateOrAcceptArbitraryPageData testPassiveInterruptionNoticeDoesNotManufactureAJavaScriptPause testLeavingAnInlineVideoStopsItAndRejectsAnAutomaticRestart; do
           grep -Eq "Test Case .*${name}.* passed" "$task_root/out/test-$device.log" || { echo "Missing passing test: $name" >&2; exit 1; }
         done

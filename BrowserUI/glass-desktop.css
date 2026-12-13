@@ -1,0 +1,260 @@
+/* Home, dock, quick access, drag image and open folders share the same
+   artwork treatment. Do not filter the parent containing badges and text. */
+body[data-theme] {
+  --desktop-contrast: var(--chrome-text);
+  --desktop-surface: var(--chrome-glass);
+  --desktop-surface-opaque: var(--glass-opaque);
+  --desktop-glass-shine: var(--glass-edge);
+  --desktop-glass-shadow: var(--glass-shade);
+  --glass-dock: var(--glass-reflection), var(--desktop-surface);
+  --glass-folder: var(--glass-reflection), var(--glass-pill);
+}
+body[data-theme=light] {
+  --desktop-surface: #f9faffe0;
+  --desktop-search-veil: #dadde06b;
+  --desktop-search-glass: #ffffff99;
+  --glass-grid-shadow: 0 4px 11px #0613382b;
+}
+body[data-theme=dark] {
+  --desktop-surface: #25262bb3;
+  --desktop-search-veil: #04040593;
+  --desktop-search-glass: #dedee020;
+  --glass-grid-shadow: 0 3px 7px #0004;
+}
+body[data-theme][data-glass=true] {
+  --desktop-surface: #44444850;
+  --desktop-search-glass: #d3d3d420;
+  --glass-dock: linear-gradient(131deg, #ffffff35, #fdfdff19 70%, #fdfdff2d), var(--desktop-surface);
+  --glass-grid-shadow: 0 3px 4px #0001;
+}
+body[data-theme] .app-item .app-tile:not(.folder-tile) {
+  border-radius: 26%;
+  isolation: isolate;
+  background: var(--glass-tile);
+}
+body[data-theme] .app-item:not(.drag-ghost, [data-folder-drop]) .app-tile:not(.folder-tile) {
+  box-shadow: var(--glass-grid-shadow);
+}
+/* Put the specular edge above opaque icons; ::after belongs to metal shine. */
+body[data-theme] .app-tile::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  border-radius: inherit;
+  box-shadow: var(--glass-tile-edge);
+}
+body[data-theme] .app-tile > :is(img, svg) { border-radius: inherit }
+body[data-theme] .app-tile:has(> .shortcut-photo-icon) > .shortcut-photo-icon { object-fit: cover }
+body[data-theme=light] .app-item[data-artwork=mail] .app-tile:has(.shortcut-brand-icon) {
+  background: linear-gradient(#229dff, #0261fa);
+}
+body[data-theme=light] .app-item[data-artwork=dzen] .app-tile:has(.shortcut-brand-icon) {
+  background: linear-gradient(#272729, #101012);
+}
+body[data-theme=light] .app-item[data-artwork=atma-cookies] .app-tile { background: linear-gradient(#fff7e5, #ffe8c8) }
+body[data-theme=light] .app-item[data-artwork=atma-settings] .app-tile { background: linear-gradient(#eeeef3, #a5abba) }
+body[data-theme] .app-item:is([data-artwork=atma-settings], [data-artwork=atma-files]) .app-tile > svg > rect:first-child {
+  fill: transparent;
+}
+body[data-theme=dark] .app-item[data-artwork=atma-settings] .app-tile > svg { filter: invert(1) }
+body[data-theme=dark] .app-item:is([data-artwork=vk], [data-artwork=vtb], [data-artwork=tbank]) .app-tile:has(.shortcut-brand-icon) .shortcut-brand-icon {
+  width: 85%;
+  height: 85%;
+}
+body[data-theme=dark] .app-item:is([data-artwork=vk], [data-artwork=vtb]) .shortcut-brand-icon {
+  filter: invert(1) hue-rotate(180deg) saturate(1.35) brightness(1.23);
+  mix-blend-mode: screen;
+}
+body[data-theme=dark] .app-item[data-artwork=tbank] .shortcut-brand-icon { clip-path: inset(5% round 23%) }
+body[data-theme=dark] .app-item[data-artwork=mail] .shortcut-brand-icon {
+  filter: brightness(.6) sepia(1) hue-rotate(174deg) saturate(8);
+}
+body[data-theme=dark] .app-item .app-tile > img[src$="/google.com.png"] {
+  filter: invert(1) hue-rotate(180deg) saturate(1.28) brightness(1.3);
+  mix-blend-mode: screen;
+}
+body[data-theme=dark]:not([data-glass=true]) .app-item .app-tile > img[src$="/youtube.com.png"] {
+  width: 100%;
+  height: 100%;
+  clip-path: inset(21.5% 10.5% round 17%);
+}
+
+/* Only recolour actual artwork, never saved images in storage, web previews,
+   custom wallpaper, editable photos or badge numbers. */
+body[data-theme][data-glass=true] {
+  .app-item .app-tile:not(.folder-tile) {
+    background: var(--glass-tile);
+    -webkit-backdrop-filter: grayscale(1) brightness(.65) blur(7px);
+    backdrop-filter: grayscale(1) brightness(.65) blur(7px);
+  }
+  .app-item .app-tile :is(img,svg) { filter: grayscale(1) contrast(1.12) }
+  .app-item .app-tile > svg > rect:first-child { fill: transparent }
+  .app-item .app-tile > svg :is(text,path)[fill=white] { fill: #f6f6f7 }
+  .app-item .app-tile > :is(img:not(.shortcut-brand-icon),.app-icon-art) {
+    width: 82%;
+    height: 82%;
+    margin: auto;
+  }
+  .app-item .app-tile:has(> .shortcut-brand-icon) > .shortcut-brand-icon {
+    width: 83%;
+    height: 83%;
+    filter: grayscale(1) contrast(1.2) brightness(1.25);
+    mix-blend-mode: normal;
+  }
+  .app-item .app-tile:has(> .shortcut-brand-icon) > .shortcut-brand-icon:is(
+    [src$="/vtb.png"], [src$="/vk.png"], [src$="/tbank.png"], [src$="/youtube.png"],
+    [src$="/amazon.com.png"], [src$="/baidu.com.png"], [src$="/corriere.it.png"],
+    [src$="/coupang.com.png"], [src$="/elmundo.es.png"], [src$="/elpais.com.png"],
+    [src$="/gazzetta.it.png"], [src$="/google.com.png"], [src$="/kleinanzeigen.de.png"],
+    [src$="/leboncoin.fr.png"], [src$="/marca.com.png"], [src$="/mercadolivre.com.br.png"],
+    [src$="/rakuten.co.jp.png"], [src$="/repubblica.it.png"], [src$="/shopee.com.br.png"],
+    [src$="/wikipedia.org.png"], [src$="/yahoo.co.jp.png"], [src$="/youtube.com.png"]) {
+    filter: url("#glass-on-light");
+  }
+  .app-item .app-tile:has(> .shortcut-brand-icon) > .shortcut-brand-icon:is(
+    [src$="/dzen.png"], [src$="/rutube.png"], [src$="/facebook.com.png"],
+    [src$="/instagram.com.png"], [src$="/reddit.com.png"], [src$="/walmart.com.png"],
+    [src$="/x.com.png"], [src$="/globo.com.png"]) {
+    filter: url("#glass-on-dark");
+  }
+  .app-item[data-artwork=mail] .app-tile:has(> .shortcut-brand-icon) > .shortcut-brand-icon {
+    width: 69%;
+    height: 69%;
+  }
+  .app-item[data-artwork=atma-settings] .app-tile > svg { filter: grayscale(1) invert(1) brightness(1.3) }
+  :is(.incognito-artwork,.private-desktop-artwork) {
+    color: #fff;
+    background: transparent;
+    box-shadow: none;
+    filter: grayscale(1);
+    --incognito-outline: #f3f3f3;
+    --incognito-lens-rim: #e2e2e2;
+    --incognito-lens-bottom: #11111153;
+    --incognito-lens-top: #ffffff1a;
+    --incognito-glow: transparent;
+  }
+  .pin-lock .private-desktop-artwork { background: var(--glass-face); box-shadow: var(--chrome-rim) }
+  .folder-miniatures > span { filter: grayscale(1) }
+  .shortcut-icon-art { filter: grayscale(1) }
+}
+body[data-theme] .app-item.drag-ghost .app-tile { box-shadow: none }
+
+/* A folder's backing is separate from the miniatures so the two landing
+   transforms in animateShortcutDrop can enter from outside, unclipped. */
+body[data-theme] .app-item .app-tile.folder-tile {
+  isolation: isolate;
+  border-radius: 26%;
+  background: transparent;
+  border-color: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+body[data-theme] .app-tile.folder-tile::before {
+  z-index: -1;
+  background: var(--glass-folder);
+  box-shadow: var(--glass-tile-edge);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+}
+body[data-theme] .app-tile.folder-tile:has(.folder-miniatures > [data-settling]) {
+  overflow: visible;
+  animation: none;
+  pointer-events: auto;
+}
+.folder-miniatures > [data-settling] { pointer-events: none }
+.folder-miniatures > span > :is(img, svg) { border-radius: 26% }
+@media (prefers-reduced-motion: no-preference) {
+  .app-tile.folder-tile:has(.folder-miniatures > [data-settling] + [data-settling])::before {
+    animation: atma-folder-form 245ms cubic-bezier(.18,.78,.25,1);
+  }
+  @keyframes atma-folder-form {
+    from { opacity: 0; transform: scale(.74) }
+    75% { opacity: 1; transform: scale(1.025) }
+    to { opacity: 1; transform: none }
+  }
+}
+
+body[data-theme] :is(.desktop-dock, .desktop-suggestions-grid, .folder-card) {
+  background: var(--glass-dock);
+  border-radius: 32px;
+  box-shadow: var(--chrome-rim);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+}
+body[data-theme] .desktop-dock::before { content: none }
+body[data-theme] :is(.desktop-dock,.desktop-focus-dock,.folder-card) .app-name {
+  color: var(--desktop-contrast);
+  text-shadow: none;
+}
+body[data-theme] .folder-overlay .scrim {
+  background: #07080c68;
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
+}
+body[data-theme].folder-open .home { filter: blur(12px) }
+body[data-theme] .folder-heading input { border-radius: 16px; box-shadow: var(--glass-inner) }
+body[data-theme] .folder-card { border-color: transparent }
+body[data-theme] .folder-dots button { background: var(--chrome-text); opacity: .38 }
+body[data-theme] .folder-dots button.active { opacity: 1 }
+body[data-theme] :is(.folder-heading #folder-action,.desktop-edit-done,.private-incognito-shortcut) {
+  background: var(--glass-face);
+  color: var(--chrome-text);
+  box-shadow: var(--chrome-rim);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+}
+body[data-theme] .desktop-controls .page-dots {
+  width: fit-content;
+  max-width: 100%;
+  margin-inline: auto;
+  border-radius: 999px;
+  background: var(--glass-dock);
+  color: var(--desktop-contrast);
+  box-shadow: var(--glass-bevel), 0 1px 5px var(--glass-shade);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+}
+body[data-theme] .desktop-controls:has(.private-incognito-shortcut:not([hidden])) .page-dots {
+  max-width: calc(100% - 92px);
+}
+body[data-theme] .desktop-controls .page-dots button.active::before { width: 6px }
+body[data-theme] .desktop-controls .page-dots:empty { visibility: hidden }
+body[data-theme] .desktop-controls .page-dots:has(button:only-child) {
+  background: none;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+body[data-theme] .desktop-search-dismiss {
+  background: var(--desktop-search-veil);
+  -webkit-backdrop-filter: blur(29px) saturate(1.25);
+  backdrop-filter: blur(29px) saturate(1.25);
+}
+body[data-theme] .desktop-suggestion-header { font-weight: 600 }
+body[data-theme] .desktop-suggestions-grid {
+  background: var(--desktop-search-glass);
+  box-shadow: inset 0 1px 1px #ffffff18;
+}
+body[data-theme] .desktop-focus-dock { color: var(--desktop-contrast) }
+body[data-theme] .desktop-suggestion-toggle { flex-shrink: 0 }
+body[data-theme] .app-item > .app-remove svg { filter: grayscale(1) }
+body[data-theme] :is(.message-badge, .toolbar-message-badge) {
+  background: #ee303f;
+  box-shadow: 0 2px 6px #0002;
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  body[data-theme], body[data-theme][data-glass=true] {
+    --glass-dock: var(--glass-opaque);
+    --desktop-search-glass: var(--glass-opaque);
+    --desktop-search-veil: var(--desktop-backdrop);
+    --glass-folder: var(--glass-opaque);
+  }
+  body[data-theme].folder-open .home { filter: none }
+  body[data-theme] .desktop-search-dismiss,
+  body[data-theme][data-glass=true] .app-item .app-tile:not(.folder-tile) {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}

@@ -1,0 +1,240 @@
+/* ATMA materials. The palette follows the active scheme. Glass uses the
+   dark scheme for text and a neutral, less opaque material over wallpaper.
+   User accents and selected wallpaper are kept independent of the scheme. */
+body[data-theme=light] {
+  --chrome-base: #edf0f5;
+  --chrome-text: #18191f;
+  --chrome-muted: #535762;
+  --chrome-glass: #f5f7fcd6;
+  --chrome-sheet: #f1f3f9e1;
+  --chrome-progress: var(--appearance-accent);
+  --appearance-surface: #f1f3f8;
+  --appearance-card: #ffffffc9;
+  --appearance-control: #11153110;
+  --appearance-line: #20233c21;
+  --chrome-active: #27335a15;
+  --glass-edge: #fffffff0;
+  --glass-shade: #21305124;
+  --glass-bevel: inset 0 1px 1.5px #fff, inset 1px -1px 1px #ffffff90,
+    inset -1px 0 1px #ffffffb3, inset 0 -3px 7px #dceaff35;
+  --glass-blur: saturate(170%) blur(19px) contrast(1.03);
+  --glass-tile: linear-gradient(165deg, #fff, #f1f3f8);
+  --glass-tile-edge: inset 0 1px 1.2px #ffffffc0, inset 0 -1px 1px #0001;
+  --glass-veil: #272c403c;
+  --glass-placeholder: #525664;
+  --glass-tab-base: #d3d5da;
+  --glass-pill: #ffffffc9;
+  --glass-opaque: #f7f8fb;
+  --desktop-backdrop: #edf0f5;
+}
+body[data-theme=dark] {
+  --chrome-base: #090a0f;
+  --chrome-text: #f6f7fb;
+  --chrome-muted: #c1c3ce;
+  --chrome-glass: #23242acd;
+  --chrome-sheet: #212228e0;
+  --appearance-surface: #101117;
+  --appearance-card: #ffffff10;
+  --appearance-control: #ffffff17;
+  --appearance-line: #ffffff24;
+  --chrome-active: #ffffff20;
+  --glass-edge: #ffffff7d;
+  --glass-shade: #07091546;
+  --glass-bevel: inset 0 1px 1.5px #ffffff80, inset 1px -1px 1px #ffffff32,
+    inset -1px 0 1px #ffffff3a, inset 0 -3px 7px #dceaff12;
+  --glass-blur: saturate(155%) blur(20px);
+  --glass-tile: linear-gradient(#262629, #101012);
+  --glass-tile-edge: inset 0 1px 1px #ffffff49, inset 0 -1px 1.5px #ffffff18;
+  --glass-veil: #05061068;
+  --glass-placeholder: #c0c2cc;
+  --glass-tab-base: #090b10;
+  --glass-pill: #ffffff1a;
+  --glass-opaque: #27282e;
+}
+body[data-theme][data-glass=true] {
+  --chrome-base: #121214;
+  --chrome-text: #fafafa;
+  --chrome-muted: #dbdbe0;
+  --chrome-glass: #38383d88;
+  --chrome-sheet: #28282bb5;
+  --appearance-surface: #151518;
+  --appearance-card: #ffffff14;
+  --appearance-control: #ffffff1a;
+  --appearance-line: #ffffff2b;
+  --glass-edge: #ffffff99;
+  --glass-blur: grayscale(1) brightness(.66) blur(19px);
+  --glass-tile: linear-gradient(159deg, #ffffff33, #ffffff21 49%, #ffffff32);
+  --glass-tile-edge: inset 0 1px 1.4px #ffffff65, inset 0 -2px 6px #fff1,
+    inset 0 0 9px #fff1;
+  --glass-bevel: inset 0 1px 1.5px #ffffff9b, inset 1px -1px 1px #fff4,
+    inset -1px 0 1px #ffffff36, inset 0 0 10px #ffffff16;
+  --glass-tab-base: #181818;
+  --glass-opaque: #303033;
+}
+body[data-theme] {
+  --ink: var(--chrome-text);
+  --muted: var(--chrome-muted);
+  --appearance-muted: var(--chrome-muted);
+  --appearance-chrome: var(--chrome-base);
+  --chrome-input-ink: var(--chrome-text);
+  --chrome-input: var(--chrome-glass);
+  --chrome-input-focus: var(--chrome-sheet);
+  --chrome-rim: var(--glass-bevel), 0 1px 2px #080f2b14, 0 6px 19px var(--glass-shade);
+  --glass-reflection: radial-gradient(ellipse at 24% 0%, #ffffff1a, transparent 61%),
+    linear-gradient(142deg, #ffffff11, #adb8ea0d 51%, #e6f4ff18);
+  --glass-face: var(--glass-reflection), var(--chrome-glass);
+  --glass-panel: var(--glass-reflection), var(--chrome-sheet);
+  --glass-inner: inset 0 1px 1px #ffffff30, inset 0 0 0 .5px var(--appearance-line);
+  --glass-filter: blur(28px) saturate(1.22);
+}
+
+/* The address and navigation controls retain the original layout boxes. */
+body[data-theme] :is(.address-entry, #incognito-form, .downloads-search, .history-search) {
+  color: var(--chrome-input-ink);
+  background: var(--glass-face);
+  box-shadow: var(--chrome-rim);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+}
+body[data-theme] :is(.address-entry, #incognito-form, .downloads-search, .history-search):focus-within {
+  background: var(--glass-panel);
+}
+body[data-theme] :is(.address-form input, #incognito-address, .downloads-search input, .history-query)::placeholder {
+  color: var(--glass-placeholder);
+  opacity: 1;
+}
+body[data-theme] :is(.address-go, #incognito-form button[type=submit]) {
+  color: var(--chrome-text);
+  background: var(--chrome-active);
+  box-shadow: var(--glass-inner);
+}
+body[data-theme] .page-translation-button::before { background: var(--chrome-active) }
+body[data-theme] .page-translation-button[aria-pressed=true] { color: var(--chrome-accent) }
+body[data-theme] .address-suggestions {
+  border-radius: 22px;
+  background: var(--glass-panel);
+  box-shadow: var(--chrome-rim);
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
+}
+body[data-theme] .address-suggestion + .address-suggestion {
+  box-shadow: inset 0 .5px var(--appearance-line);
+}
+body[data-theme][data-surface=home] .browser-nav :is(#tabs-button,#settings,#lock-private:not([hidden])),
+body[data-theme] :is(#incognito-device, #files-refresh),
+body[data-theme][data-web-app=true] #shortcut-domain {
+  color: var(--chrome-text);
+  background: var(--glass-face);
+  box-shadow: var(--chrome-rim);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+}
+body[data-theme]:is([data-web-app=true],[data-surface=blank],[data-surface=incognito]) #go-home::before {
+  background: var(--glass-face);
+  box-shadow: var(--chrome-rim);
+}
+body[data-theme]:is([data-web-app=true],[data-surface=blank],[data-surface=incognito]) #go-home { color: var(--chrome-text) }
+
+/* One shared island. BrowserChromeWebView measures this same rectangle for
+   the native glass. It is decorative only and never intercepts touches. */
+#site-island {
+  display: none;
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  inset: 0 12px auto;
+  max-width: 590px;
+  height: min(100%, 113px);
+  margin: 0 auto;
+  border-radius: 33px;
+  background: var(--glass-face);
+  box-shadow: var(--chrome-rim);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+}
+@media (min-width: 700px) {
+  #site-island { inset-inline: 30px }
+}
+@media (max-height: 125px) {
+  #site-island { inset-block: 0; margin-block: auto; height: min(100%, 103px) }
+}
+body[data-theme][data-surface=site]:not([data-web-app=true], :has(#address:focus), .address-submit-hold) {
+  #site-island { display: block }
+  .browser-bar .address-entry, #pin-site {
+    background: transparent;
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .browser-nav { position: relative }
+  .browser-nav::before {
+    content: "";
+    position: absolute;
+    inset: 0 13px auto;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, var(--appearance-line) 17% 83%, transparent);
+    transform: scaleY(.8);
+    pointer-events: none;
+  }
+  #go-home { color: var(--chrome-text); display: grid; place-items: center }
+  #go-home::before { content: none }
+  #pin-site .site-add-art, #pin-site .shortcut-shine {
+    position: absolute;
+    inset: 0 8px 0 auto;
+    margin: auto;
+    width: 39px;
+    height: min(39px, 90%);
+    border-radius: 11px;
+  }
+  #pin-site .site-add-art {
+    box-shadow: var(--glass-tile-edge), 0 2px 4px var(--glass-shade);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  #pin-site .site-add-badge {
+    width: 18px;
+    height: 18px;
+    right: 3px;
+    bottom: 3px;
+  }
+  #pin-site .site-add-badge svg { width: 13px; height: 13px }
+  .page-load-progress { inset: auto 15px 0; height: 3px }
+}
+body[data-theme][data-surface=site][data-native-island=true]:not([data-web-app=true], :has(#address:focus), .address-submit-hold) {
+  &, .browser-bar, #site-island {
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+body[data-theme][data-glass=true] #pin-site .site-add-art {
+  color: #fff;
+  background: var(--glass-tile);
+}
+body[data-theme][data-glass=true] #pin-site .site-add-art img {
+  filter: grayscale(1);
+  border-radius: inherit;
+}
+body[data-theme][data-glass=true] #pin-site .site-add-badge { background: #e8e8eb; color: #171717 }
+
+@media (prefers-contrast: more) {
+  body[data-theme], body[data-theme][data-glass=true] {
+    --chrome-glass: var(--glass-opaque);
+    --chrome-sheet: var(--glass-opaque);
+    --glass-placeholder: var(--chrome-text);
+    --chrome-muted: var(--chrome-text);
+    --appearance-line: color-mix(in srgb, var(--chrome-text) 36%, transparent);
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  body[data-theme], body[data-theme][data-glass=true] {
+    --chrome-glass: var(--glass-opaque);
+    --chrome-sheet: var(--glass-opaque);
+    --glass-blur: none;
+    --glass-filter: none;
+    --glass-reflection: linear-gradient(transparent, transparent);
+    --glass-tile: var(--glass-opaque);
+  }
+}

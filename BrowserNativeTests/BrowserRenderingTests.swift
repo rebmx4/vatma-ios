@@ -302,6 +302,21 @@ final class BrowserRenderingTests: XCTestCase {
         XCTAssertEqual(site["profileId"] as? String, controller.model.active.profileId)
     }
 
+    func testWebsiteUsesOneIslandAndKeepsTheWebsiteAboveTheControls() async throws {
+        try await waitForUI()
+        let url = try await startFixture(video: false)
+        _ = try await rpc("open", body: ["url": url.appendingPathComponent("red").absoluteString, "webApp": false])
+        let page = try XCTUnwrap(controller.currentRenderer)
+        try await waitForPaint(in: page, color: "rgb(220, 38, 40)")
+        try await waitFor("document.getElementById('site-island')?.offsetWidth > 100", in: controller.ui)
+        if #available(iOS 26.0, *), !UIAccessibility.isReduceTransparencyEnabled {
+            try await waitFor("document.body.dataset.nativeIsland === 'true'", in: controller.ui)
+        }
+        XCTAssertEqual(page.frame.maxY, controller.browserViewport.bounds.height - controller.currentFooterHeight, accuracy: 1)
+        _ = try await rpc("home")
+        try await waitFor("!document.body.dataset.nativeIsland", in: controller.ui)
+    }
+
     private func openManualShortcutEditor() async throws {
         _ = try await rpc("panel", body: ["panel": "add"])
         try await waitFor("!!document.getElementById('app-form')", in: controller.ui)

@@ -1,4 +1,5 @@
 export default {
+  "Стеклянная тема": "Tema de cristal",
   "Аккаунт ATMA": "Cuenta de ATMA",
   "Переместить": "Mover",
   "Телефон": "Teléfono",
