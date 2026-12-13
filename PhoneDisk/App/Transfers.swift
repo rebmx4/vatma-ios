@@ -26,6 +26,8 @@ enum DiskFailure: LocalizedError {
     }
 }
 
+struct BackupDeferred: Error {}
+
 final class Transfers: NSObject, ObservableObject, URLSessionDownloadDelegate {
     static let shared = Transfers()
     static let base: URL = {
@@ -88,6 +90,7 @@ final class Transfers: NSObject, ObservableObject, URLSessionDownloadDelegate {
         }
         engine.resume = { [weak self] id, error in await self?.resumePart(id,error) }
         engine.isRunnable = { [weak self] id in self?.isRunnable(id) == true }
+        engine.shouldDeferBackup = { [weak self] in self?.downloadHasPriority == true }
         engine.onReading = { [weak self] id, data in self?.readings[id] = data }
         engine.onTaskStarted = { [weak self] id, downloading in
             self?.update(id) { $0.phase = downloading ? "Скачивание" : "Выгрузка" }
@@ -143,6 +146,33 @@ final class Transfers: NSObject, ObservableObject, URLSessionDownloadDelegate {
 
     private func isRunnable(_ id:String) -> Bool {
         jobs.contains { $0.id == id && Self.belongsToCurrentComputer($0) && !$0.isStopped && !$0.isFinished }
+    }
+
+    static func hasPriorityDownload(in jobs: [DiskJob], computerID: String?) -> Bool {
+        jobs.contains { job in
+            job.computerID == computerID && job.hiddenFromQueue != true && job.downloadURL != nil &&
+                (job.canStopDownload || job.phase == "Проверка файла")
+        }
+    }
+
+    private var downloadHasPriority: Bool {
+        Self.hasPriorityDownload(in: jobs, computerID: PairedComputer.load()?.id)
+    }
+
+    private func deferBackup(_ id: String) {
+        markInactive(id)
+        guard isRunnable(id) else { return }
+        readings[id]?.bytesPerSecond = 0
+        readings[id]?.inFlight = 0
+        update(id) { $0.phase = DiskJob.afterDownload }
+    }
+
+    private func resumeBackupsAfterDownload() {
+        guard defaults.bool(forKey:"photo-auto"), !downloadHasPriority else { return }
+        Self.schedule()
+        Task { @MainActor [weak self] in
+            try? await self?.scan(prepareOriginals: UIApplication.shared.applicationState == .active)
+        }
     }
 
     static func belongsToCurrentComputer(_ job: DiskJob) -> Bool {
@@ -424,6 +454,7 @@ final class Transfers: NSObject, ObservableObject, URLSessionDownloadDelegate {
         retries.removeValue(forKey:id)
         readings[id]?.bytesPerSecond = 0
         cancelDownloadTasks(id)
+        resumeBackupsAfterDownload()
     }
 
     @MainActor func retryDownload(_ id:String) {
@@ -450,6 +481,7 @@ final class Transfers: NSObject, ObservableObject, URLSessionDownloadDelegate {
             return record
         }
         guard applyQueueChange(remaining) else { return false }
+        if removed.contains(where: { $0.downloadURL != nil && !$0.isFinished }) { resumeBackupsAfterDownload() }
         for job in removed {
             let id = job.id
             retrying.removeValue(forKey:id)?.cancel()
@@ -503,6 +535,7 @@ final class Transfers: NSObject, ObservableObject, URLSessionDownloadDelegate {
     @MainActor private func beginTransfer(_ id:String) async {
         guard !active.contains(id),let job=jobs.first(where:{$0.id==id}),Self.belongsToCurrentComputer(job),
               !job.isFinished,!job.isStopped else { return }
+        if job.asset != nil && downloadHasPriority { deferBackup(id); return }
         active.insert(id)
         update(id){$0.phase=job.downloadURL == nil ? "Подготовка" : "Подготовка файла"}
         var attemptedRoute: DiskRoute?
@@ -540,7 +573,9 @@ final class Transfers: NSObject, ObservableObject, URLSessionDownloadDelegate {
                 var transfer=try await request(Self.address("/api/resources",["source":destination.source,"path":hold.path+"/"+id,"isDir":"false","override":"true"]),method:"POST")
                 try Task.checkCancellation()
                 transfer.setValue("application/octet-stream",forHTTPHeaderField:"Content-Type")
+                if job.asset != nil && downloadHasPriority { throw BackupDeferred() }
                 let task=session.uploadTask(with:transfer,fromFile:stage(id))
+                if job.asset != nil { task.priority = URLSessionTask.lowPriority }
                 task.taskDescription=id
                 update(id){$0.phase="Выгрузка"}
                 task.resume()
@@ -555,9 +590,12 @@ final class Transfers: NSObject, ObservableObject, URLSessionDownloadDelegate {
                     task=session.downloadTask(withResumeData:resume)
                 } else { task=session.downloadTask(with:download) }
                 task.taskDescription=id
+                task.priority = URLSessionTask.highPriority
                 update(id){$0.phase="Скачивание"}
                 task.resume()
             }
+        } catch is BackupDeferred {
+            deferBackup(id)
         } catch is CancellationError {
             markInactive(id)
             if isRunnable(id) { update(id){$0.phase=DiskJob.waiting} }
@@ -618,12 +656,14 @@ final class Transfers: NSObject, ObservableObject, URLSessionDownloadDelegate {
         try? FileManager.default.removeItem(at:resumeFile(id))
         notify(success:true)
         if automatic { Self.schedule() }
+        if queue[index].downloadURL != nil { resumeBackupsAfterDownload() }
     }
 
     private func failed(_ id:String,_ text:String) {
         markInactive(id)
         guard isRunnable(id) else { return }
         update(id){$0.phase=text}
+        if jobs.contains(where: { $0.id == id && $0.downloadURL != nil }) { resumeBackupsAfterDownload() }
         notify(success:false)
     }
 
@@ -633,6 +673,9 @@ final class Transfers: NSObject, ObservableObject, URLSessionDownloadDelegate {
             return
         }
         if job.asset != nil, let destination = job.destination {
+            // Complete any already scheduled parts. A future scan reconciles
+            // confirmed parts with the PC before starting the next batch.
+            if downloadHasPriority, error == nil { deferBackup(id); return }
             active.insert(id)
             do {
                 let route = try await DiskRoutes.shared.resolve()
@@ -671,6 +714,7 @@ final class Transfers: NSObject, ObservableObject, URLSessionDownloadDelegate {
         if var reading = readings[id] { reading.bytesPerSecond = 0; reading.inFlight = 0; readings[id] = reading }
         if case DiskFailure.verificationInterrupted = error {
             update(id) { $0.phase = DiskJob.verificationInterrupted }
+            resumeBackupsAfterDownload()
             syncDiagnostics()
             return
         }
@@ -848,7 +892,7 @@ final class Transfers: NSObject, ObservableObject, URLSessionDownloadDelegate {
     }
 
     @MainActor func scan(prepareOriginals:Bool = true) async throws {
-        guard defaults.bool(forKey:"photo-auto") else { return }
+        guard defaults.bool(forKey:"photo-auto"), !downloadHasPriority else { return }
         let access=PHPhotoLibrary.authorizationStatus(for:.readWrite)
         guard access == .authorized || access == .limited else { return }
         if scanning {
@@ -867,6 +911,7 @@ final class Transfers: NSObject, ObservableObject, URLSessionDownloadDelegate {
         await restoreTasks()
         let route = try await DiskRoutes.shared.resolve()
         let settings = try await readBackupSettings(route)
+        guard !downloadHasPriority else { return }
 
         func destination(for type:String, folder:String) -> Destination? {
             guard let preference=settings[type] as? [String:Any], preference["enabled"] as? Bool == true else { return nil }
@@ -906,11 +951,11 @@ final class Transfers: NSObject, ObservableObject, URLSessionDownloadDelegate {
         for job in previous {
             if remaining <= 0 { break }
             try Task.checkCancellation()
-            guard current() else { return }
+            guard current(), !downloadHasPriority else { return }
             await beginTransfer(job.id)
             if active.contains(job.id) { remaining -= 1 }
         }
-        guard prepareOriginals else { return }
+        guard prepareOriginals, !downloadHasPriority else { return }
         // Keep one successor staged so the transfer daemon's callback can queue
         // it without first fetching a potentially large iCloud original.
         let capacity = (try? Self.support.resourceValues(forKeys:[.volumeAvailableCapacityForImportantUsageKey])
@@ -927,6 +972,10 @@ final class Transfers: NSObject, ObservableObject, URLSessionDownloadDelegate {
         for index in 0..<assets.count {
             try Task.checkCancellation()
             guard current() else { return }
+            if index % 128 == 0 {
+                await Task.yield()
+                guard current(), !downloadHasPriority else { return }
+            }
             if toPrepare <= 0 { break }
             let item=assets.object(at:index)
             let isVideo=item.mediaType == .video
@@ -952,6 +1001,7 @@ final class Transfers: NSObject, ObservableObject, URLSessionDownloadDelegate {
                 guard current() else { return }
                 let id=try storeUpload(temporary,destination:target,name:asset.originalFilename,asset:item.localIdentifier)
                 history.record(item.localIdentifier,on:target.source)
+                if downloadHasPriority { deferBackup(id); return }
                 if remaining > 0 {
                     await beginTransfer(id)
                     remaining -= 1

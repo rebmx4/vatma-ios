@@ -77,6 +77,7 @@ final class ResumableTransfers: NSObject, URLSessionDownloadDelegate {
     var cookieRequest: ((URL,String) async throws -> URLRequest)?
     var resume: ((String,Error?) async -> Void)?
     var isRunnable: ((String) -> Bool)?
+    var shouldDeferBackup: (() -> Bool)?
     var onReading: ((String,TransferReading) -> Void)?
     var onChecking: ((String) -> Void)?
     var onTaskStarted: ((String,Bool) -> Void)?
@@ -423,6 +424,7 @@ final class ResumableTransfers: NSObject, URLSessionDownloadDelegate {
                   finished.received == receipt.size else { throw DiskFailure.rejected }
             return true
         }
+        if job.asset != nil && shouldDeferBackup?() == true { throw BackupDeferred() }
         let probe = try await self.request(Transfers.address("/api/v2/uploads/" + manifest.id),"PUT",route:route)
         let volume = try? directory.resourceValues(forKeys:[.volumeAvailableCapacityForImportantUsageKey])
         let spare = max(0,(volume?.volumeAvailableCapacityForImportantUsage ?? 0) - 32 * 1024 * 1024)
@@ -452,6 +454,7 @@ final class ResumableTransfers: NSObject, URLSessionDownloadDelegate {
         do {
             transferRoute = try await routes.resolve()
             guard transferRoute.companionID == route.companionID, isRunnable?(job.id) != false else { throw CancellationError() }
+            if job.asset != nil && shouldDeferBackup?() == true { throw BackupDeferred() }
         } catch {
             for file in files { try? FileManager.default.removeItem(at:file.url) }
             throw error
@@ -462,7 +465,9 @@ final class ResumableTransfers: NSObject, URLSessionDownloadDelegate {
             request.url = transferRoute.backgroundURL(Transfers.address("/api/v2/uploads/\(manifest.id)/parts/\(file.number)"))
             request.setValue("application/octet-stream",forHTTPHeaderField:"Content-Type")
             request.setValue(file.checksum,forHTTPHeaderField:"X-Part-SHA256")
-            startTask(session.uploadTask(with:request,fromFile:file.url),job.id,file.number,attempt:attempt)
+            let task = session.uploadTask(with:request,fromFile:file.url)
+            if job.asset != nil { task.priority = URLSessionTask.lowPriority }
+            startTask(task,job.id,file.number,attempt:attempt)
         }
         return false
     }
@@ -547,12 +552,6 @@ final class ResumableTransfers: NSObject, URLSessionDownloadDelegate {
            old.confirmed >= 0, old.confirmed <= size, old.partSize > 0 {
             receipt = old
         } else { try? FileManager.default.removeItem(at:resumeFile(job.id)) }
-        // Keep a resumable request intact on the same origin. On a new request commit
-        // bounded ranges, so switching networks never discards the whole large file.
-        if !FileManager.default.fileExists(atPath: resumeFile(job.id).path) {
-            receipt.partSize = block
-            receipt.boundedDownload = size > block
-        }
         if !FileManager.default.fileExists(atPath:progress.path) {
             guard FileManager.default.createFile(atPath:progress.path,contents:nil,
                 attributes:[.protectionKey:FileProtectionType.completeUntilFirstUserAuthentication]) else { throw DiskFailure.rejected }
@@ -577,39 +576,55 @@ final class ResumableTransfers: NSObject, URLSessionDownloadDelegate {
         // Resume data is opaque to us and bound to the exact URL and credential.
         // Never feed the system a resume blob belonging to a different route.
         let fingerprint = request.value(forHTTPHeaderField:"Authorization").map(Self.authorizationFingerprint)
-        if savedResume?.url != request.url || savedResume?.authorization != fingerprint ||
-           savedResume?.etag != etag || savedResume?.start != receipt.confirmed {
-            let nextBlock = Self.downloadBlockSize(tailnet: transferRoute.isTailnet)
-            if receipt.partSize != nextBlock || receipt.boundedDownload != (size > nextBlock) {
-                receipt.partSize = nextBlock
-                receipt.boundedDownload = size > nextBlock
-                try ledger.write(job.id, receipt)
-            }
+        let resume = savedResume.flatMap { value -> DownloadResume? in
+            guard value.url == request.url, value.etag == etag, value.start == receipt.confirmed,
+                  value.authorization == fingerprint, !value.data.isEmpty else { return nil }
+            let originalRange = Self.downloadRange(receipt, tailnet: transferRoute.isTailnet)
+            guard value.range == originalRange || (value.range == nil && !transferRoute.isTailnet && receipt.boundedDownload != true)
+            else { return nil }
+            return value
         }
-        let bounded = transferRoute.isTailnet || receipt.boundedDownload == true
-        let end = bounded ? String(min(size,receipt.confirmed + receipt.partSize)-1) : ""
-        request.setValue("bytes=\(receipt.confirmed)-\(end)",forHTTPHeaderField:"Range")
+        // Keep an existing system task's boundaries. Only new requests adopt
+        // the current policy, including when continuing a build 76 transfer.
+        if resume == nil {
+            Self.planDownload(&receipt, tailnet: transferRoute.isTailnet)
+            try ledger.write(job.id, receipt)
+        }
+        request.setValue(Self.downloadRange(receipt, tailnet: transferRoute.isTailnet),forHTTPHeaderField:"Range")
         request.setValue(etag,forHTTPHeaderField:"If-Range")
         let session = background(transferRoute)
         report(job.id,receipt,transferRoute)
         DiskDiagnostics.shared.record(.downloadStarted, bytes: size)
         let task: URLSessionDownloadTask
-        let isResume: Bool
-        if let resume = savedResume,
-           resume.url == request.url, resume.etag == etag, resume.start == receipt.confirmed,
-           resume.range == request.value(forHTTPHeaderField:"Range") || (resume.range == nil && !transferRoute.isTailnet),
-           resume.authorization == fingerprint {
+        if let resume {
             task = session.downloadTask(withResumeData:resume.data)
-            isResume = true
         } else {
             task = session.downloadTask(with:request)
-            isResume = false
         }
+        task.priority = URLSessionTask.highPriority
         try? FileManager.default.removeItem(at:resumeFile(job.id))
         let attempt = UUID().uuidString
-        if isResume { resumedDescriptions.insert("\(job.id):\(receipt.confirmed):\(attempt)") }
+        if resume != nil { resumedDescriptions.insert("\(job.id):\(receipt.confirmed):\(attempt)") }
         startTask(task,job.id,receipt.confirmed,attempt:attempt)
         return false
+    }
+
+    static func planDownload(_ receipt: inout TransferReceipt, tailnet: Bool) {
+        // iOS throttles successive tasks launched by background wakeups. Let
+        // the daemon stream the whole LAN file unless native resume failed.
+        receipt.partSize = downloadBlockSize(tailnet: tailnet)
+        receipt.boundedDownload = tailnet || receipt.needsBoundedRetry == true
+    }
+
+    static func downloadEnd(_ receipt: TransferReceipt, tailnet: Bool, legacy: Bool = false) -> Int64 {
+        guard legacy || tailnet || receipt.boundedDownload == true else { return receipt.size }
+        return receipt.confirmed + min(receipt.size - receipt.confirmed, receipt.partSize)
+    }
+
+    static func downloadRange(_ receipt: TransferReceipt, tailnet: Bool) -> String {
+        let bounded = tailnet || receipt.boundedDownload == true
+        let end = bounded ? String(downloadEnd(receipt, tailnet: tailnet) - 1) : ""
+        return "bytes=\(receipt.confirmed)-\(end)"
     }
 
     static func downloadBlockSize(tailnet: Bool) -> Int64 {
@@ -692,8 +707,7 @@ final class ResumableTransfers: NSObject, URLSessionDownloadDelegate {
                   let reply = downloadTask.response as? HTTPURLResponse, route.acceptsBackgroundURL(reply.url)
             else { throw DiskFailure.rejected }
             guard reply.value(forHTTPHeaderField:"ETag") == receipt.etag else { throw DiskFailure.response(412) }
-            let end = slice.attempt == nil || route.isTailnet || receipt.boundedDownload == true
-                ? min(receipt.size,receipt.confirmed + receipt.partSize) : receipt.size
+            let end = Self.downloadEnd(receipt, tailnet: route.isTailnet, legacy: slice.attempt == nil)
             if reply.statusCode == 206 {
                 let replyRange = reply.value(forHTTPHeaderField:"Content-Range") ?? ""
                 let expected = "bytes \(receipt.confirmed)-\(end-1)/\(receipt.size)"
@@ -765,7 +779,7 @@ final class ResumableTransfers: NSObject, URLSessionDownloadDelegate {
                 saveResume(blob,task,slice)
             } else if error.code != .cancelled, let ledger, var receipt = try? ledger.read(slice.id) {
                 // On routes where iOS cannot supply resume data, checkpoint smaller ranges.
-                receipt.boundedDownload = true
+                receipt.needsBoundedRetry = true
                 try? ledger.write(slice.id,receipt)
             }
         }

@@ -9,6 +9,7 @@ struct Destination: Codable {
 struct DiskJob: Codable, Identifiable {
     static let waiting = "Ожидает"
     static let stopped = "Остановлено"
+    static let afterDownload = "После скачивания"
     static let verificationInterrupted = "Проверка прервана"
 
     var id: String

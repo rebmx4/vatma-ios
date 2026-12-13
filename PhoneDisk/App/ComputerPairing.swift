@@ -257,59 +257,102 @@ final class FilesLock: ObservableObject {
         #endif
         return true
     }()
-    @Published private(set) var unlocked = false
-    @Published private(set) var authenticating = false
-    @Published var message = ""
-    private var generation = 0
-    private var context: LAContext?
-    private var backgroundSince: TimeInterval?
-
-    var needsUnlock: Bool { enabled && !unlocked }
-
-    func enteredBackground() {
-        backgroundSince = ProcessInfo.processInfo.systemUptime
-        if authenticating { lock() }
+    private enum Access: Equatable {
+        case open, pendingAutomaticUnlock, automaticUnlockAttempted, manuallyLocked
     }
 
-    func enteredForeground() {
-        guard let backgroundSince else { return }
-        self.backgroundSince = nil
-        if ProcessInfo.processInfo.systemUptime - backgroundSince >= 30 { lock() }
+    private static let skipOpeningCheckKey = "phone-disk-skip-opening-check"
+    private static let manualLockKey = "phone-disk-manual-lock"
+    @Published private(set) var checksOnOpen: Bool
+    @Published private var access: Access
+    @Published private(set) var authenticating = false
+    @Published var message = ""
+    private let defaults: UserDefaults
+    private let confirm: (@MainActor (String) async -> Bool)?
+    private var generation = 0
+    private var context: LAContext?
+
+    init(defaults: UserDefaults = .standard, confirm: (@MainActor (String) async -> Bool)? = nil) {
+        self.defaults = defaults
+        self.confirm = confirm
+        let requiresCheck = !defaults.bool(forKey: Self.skipOpeningCheckKey)
+        self.checksOnOpen = requiresCheck
+        self.access = defaults.bool(forKey: Self.manualLockKey) ? .manuallyLocked :
+            (requiresCheck ? .pendingAutomaticUnlock : .open)
+    }
+
+    var needsUnlock: Bool { enabled && access != .open }
+
+    func enteredBackground() {
+        if authenticating { invalidateAuthentication() }
+    }
+
+    func protectedDataWillBecomeUnavailable() {
+        invalidateAuthentication()
+        if checksOnOpen && access != .manuallyLocked { access = .pendingAutomaticUnlock }
     }
 
     func lock() {
-        generation += 1
-        unlocked = false
-        context?.invalidate()
+        invalidateAuthentication()
+        defaults.set(true, forKey: Self.manualLockKey)
+        access = .manuallyLocked
+    }
+
+    func unlockAutomatically() async {
+        guard access == .pendingAutomaticUnlock else { return }
+        await unlock()
     }
 
     func unlock() async {
-        guard needsUnlock, await authenticate(reason: "Подтвердите доступ к «Моему диску»") else { return }
-        unlocked = true
+        guard needsUnlock, !authenticating else { return }
+        if access == .pendingAutomaticUnlock { access = .automaticUnlockAttempted }
+        guard await authenticate(reason: "Подтвердите доступ к «Моему диску»") else { return }
+        defaults.removeObject(forKey: Self.manualLockKey)
+        access = .open
+    }
+
+    func setChecksOnOpen(_ required: Bool) async {
+        guard required != checksOnOpen,
+              await authenticate(reason: "Подтвердите изменение защиты «Моего диска»") else { return }
+        defaults.removeObject(forKey: Self.manualLockKey)
+        defaults.set(!required, forKey: Self.skipOpeningCheckKey)
+        checksOnOpen = required
+        access = .open
     }
 
     func authorizePairing() async -> Bool {
         if !enabled { return true }
         guard await authenticate(reason: "Подтвердите подключение компьютера") else { return false }
-        unlocked = true
+        if access != .manuallyLocked { access = .open }
         return true
+    }
+
+    private func invalidateAuthentication() {
+        generation += 1
+        context?.invalidate()
     }
 
     private func authenticate(reason: String) async -> Bool {
         guard !authenticating else { return false }
-        let context = LAContext()
         let revision = generation
+        authenticating = true
+        defer { context = nil; authenticating = false }
+        let success: Bool
+        if let confirm { success = await confirm(reason) }
+        else { success = await evaluateAuthentication(reason: reason, revision: revision) }
+        return success && generation == revision && !Task.isCancelled
+    }
+
+    private func evaluateAuthentication(reason: String, revision: Int) async -> Bool {
+        let context = LAContext()
         var error: NSError?
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
             message = "Настройте код-пароль iPhone в системных настройках."
             return false
         }
-        authenticating = true
         self.context = context
-        defer { self.context = nil; authenticating = false }
         do {
-            let success = try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
-            return success && generation == revision && !Task.isCancelled
+            return try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
         } catch {
             if generation == revision, let failure = error as? LAError,
                ![.userCancel, .systemCancel, .appCancel].contains(failure.code) {

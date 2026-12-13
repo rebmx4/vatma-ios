@@ -107,16 +107,22 @@ struct PhoneDiskApp: App {
                     }
                 }
                 .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
-                    filesLock.lock()
+                    filesLock.protectedDataWillBecomeUnavailable()
                 }
                 .confirmationDialog("Защита «Моего диска»", isPresented: $lockSettings, titleVisibility: .visible) {
                     Button("Заблокировать сейчас") {
                         filesLock.lock()
                         disk.pauseMedia()
                     }
+                    let requiresCheck = !filesLock.checksOnOpen
+                    Button(requiresCheck ? "Включить проверку при открытии" : "Отключить проверку при открытии") {
+                        Task { await filesLock.setChecksOnOpen(requiresCheck) }
+                    }
                     Button("Закрыть", role: .cancel) {}
                 } message: {
-                    Text("Face ID или код iPhone требуются для доступа к папкам и передачам.")
+                    Text(filesLock.checksOnOpen
+                         ? "Face ID или код iPhone запрашиваются после запуска приложения или блокировки iPhone."
+                         : "Проверка при открытии отключена на этом устройстве. Ручная блокировка доступна.")
                 }
                 .alert("Отключить компьютер?", isPresented: $disconnect) {
                     Button("Отключить", role: .destructive) { Task { await computers.disconnect(revoke: true) } }
@@ -598,7 +604,6 @@ struct DiskScreen: View {
     @State private var showDestinations=false
     @State private var pickPhotos=false
     @State private var pickerType="album"
-    @State private var offeredUnlock = false
 
     var body: some View {
         VStack(spacing:0) {
@@ -622,14 +627,13 @@ struct DiskScreen: View {
         .background(Color.black)
         .onAppear { unlockIfNeeded() }
         .onChange(of: phase) { _, phase in
-            if phase == .background { offeredUnlock = false }
             if phase == .active { unlockIfNeeded() }
         }
-        .onChange(of: currentTab) { _, tab in
-            if tab == .files {
-                offeredUnlock = false
-                unlockIfNeeded()
-            }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
+            unlockIfNeeded()
+        }
+        .onChange(of: filesLock.authenticating) { _, authenticating in
+            if !authenticating { unlockIfNeeded() }
         }
         .onChange(of: filesLock.needsUnlock) { _, locked in
             if locked { downloadExport = nil }
@@ -741,12 +745,8 @@ struct DiskScreen: View {
     }
 
     private func unlockIfNeeded() {
-        guard phase == .active else { return }
-        filesLock.enteredForeground()
-        guard currentTab == .files, filesLock.needsUnlock,
-              !filesLock.authenticating, !offeredUnlock else { return }
-        offeredUnlock = true
-        Task { await filesLock.unlock() }
+        guard phase == .active, UIApplication.shared.isProtectedDataAvailable else { return }
+        Task { await filesLock.unlockAutomatically() }
     }
 
     private var webContent: some View {
@@ -1024,7 +1024,7 @@ struct DiskScreen: View {
                         }
                         downloadActions(job)
                     } else if !job.isFinished &&
-                        !["Выгрузка", "Подготовка", "Проверка на ПК", "Проверка файла"].contains(job.phase) {
+                        !["Выгрузка", "Подготовка", "Проверка на ПК", "Проверка файла", DiskJob.afterDownload].contains(job.phase) {
                         transferIcon("Продолжить", "arrow.clockwise") { transfers.start(job.id) }
                     }
                 }
