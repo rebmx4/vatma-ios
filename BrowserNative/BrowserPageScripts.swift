@@ -17,8 +17,20 @@ enum BrowserPageScripts {
               let data = try? JSONEncoder().encode(css) else { return "\"\"" }
         return String(decoding: data, as: UTF8.self)
     }()
-    private static var signatures: [ObjectIdentifier: String] = [:]
-    private static var privateIdentities: [ObjectIdentifier: [String: Any]] = [:]
+    // A renderer may disappear without an explicit forget(), and its address can be reused.
+    private final class PageState {
+        var signature: String?
+        var identity: [String: Any]?
+    }
+    private static let pages = NSMapTable<WKWebView, PageState>(
+        keyOptions: [.weakMemory, .objectPointerPersonality], valueOptions: .strongMemory)
+
+    private static func state(for view: WKWebView) -> PageState {
+        if let page = pages.object(forKey: view) { return page }
+        let page = PageState()
+        pages.setObject(page, forKey: view)
+        return page
+    }
     private static var videoAccent = ""
     private static var videoLabel = BrowserLocalization(language: BrowserLocalization.deviceLanguage()).label("video.pictureInPicture")
 
@@ -36,16 +48,15 @@ enum BrowserPageScripts {
     }
 
     static func setPrivateIdentity(_ profile: [String: Any], for view: WKWebView) {
-        privateIdentities[ObjectIdentifier(view)] = profile
+        state(for: view).identity = profile
     }
 
     static func configure(_ view: WKWebView, blocking: Bool = true) {
-        let key = ObjectIdentifier(view)
-        let identity = privateIdentities[key]
+        let page = state(for: view)
+        let identity = page.identity
         let signature = "\(blocking):\(backgroundEnabled):\(identity?["id"] as? String ?? "actual"):\(videoAccent):\(videoLabel)"
-        guard signatures[key] != signature else { return }
-        signatures[key] = signature
         let controller = view.configuration.userContentController
+        guard page.signature != signature || controller.userScripts.isEmpty else { return }
         // This standalone renderer owns only the site adapters, never the UI RPC.
         controller.removeAllUserScripts()
         for (name, source) in resources {
@@ -68,6 +79,7 @@ enum BrowserPageScripts {
             let allFrames = ["youtube-protection", "site-ad-protection"].contains(name)
             controller.addUserScript(WKUserScript(source: "(\(source))(\(options));", injectionTime: .atDocumentStart, forMainFrameOnly: !allFrames, in: .page))
         }
+        page.signature = signature
         view.callAsyncJavaScript("""
             window.__atmaYouTubeProtection?.setEnabled(blocking);
             window.__atmaMediaPage?.setBackground(background);
@@ -78,8 +90,6 @@ enum BrowserPageScripts {
     }
 
     static func forget(_ view: WKWebView) {
-        let key = ObjectIdentifier(view)
-        signatures.removeValue(forKey: key)
-        privateIdentities.removeValue(forKey: key)
+        pages.removeObject(forKey: view)
     }
 }

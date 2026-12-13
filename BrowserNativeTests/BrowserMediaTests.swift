@@ -1,7 +1,22 @@
 import XCTest
+import WebKit
 @testable import ATMA
 
 final class BrowserMediaTests: XCTestCase {
+    @MainActor
+    func testMediaScriptsAreRestoredWhenTheControllerWasCleared() {
+        let page = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        defer { BrowserPageScripts.forget(page) }
+        let controller = page.configuration.userContentController
+        BrowserPageScripts.configure(page)
+        let initial = controller.userScripts.map { $0.source }
+        XCTAssertTrue(initial.contains { $0.contains("function installAtmaMediaPage") })
+        controller.removeAllUserScripts()
+        BrowserPageScripts.configure(page)
+        BrowserPageScripts.configure(page)
+        XCTAssertEqual(controller.userScripts.map { $0.source }, initial)
+    }
+
     func testOnlyMediaCommandsAndFinitePositionsAreAccepted() throws {
         XCTAssertEqual(try BrowserMediaPolicy.command(["type": "skip", "seconds": -10])["type"] as? String, "skip")
         XCTAssertThrowsError(try BrowserMediaPolicy.command(["type": "navigate", "url": "file:///private"]))
