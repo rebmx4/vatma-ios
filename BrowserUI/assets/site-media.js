@@ -439,12 +439,21 @@ function installAtmaMediaPage(options = {}) {
         // The system can dismiss PiP before delivering either visibility or lock events.
         clearTimeout(pipCloseTimer);
         pipHandoff=video;
-        if(!screenLocked)pipCloseTimer=setTimeout(()=>{
+        const deadline=Date.now()+2400;
+        let waitingForLock=realHidden();
+        function finishHandoff(){
           if(pipHandoff!==video||screenLocked||interruptedPlayback?.video===video)return;
+          const remaining=deadline-Date.now();
+          if(!waitingForLock&&realHidden()&&remaining>0){
+            waitingForLock=true;
+            pipCloseTimer=setTimeout(finishHandoff,remaining);
+            return;
+          }
           clearPiPHandoff(video);
           if(!inPiP(video)&&!inFullscreen(video)&&!inlineVisible(video))stop(video);
           report(true);
-        },realHidden()?2400:1200);
+        }
+        if(!screenLocked)pipCloseTimer=setTimeout(finishHandoff,waitingForLock?2400:1200);
       }else if(!inlineVisible(video))stop(video);
     }
     updatePiPSeekHandler();

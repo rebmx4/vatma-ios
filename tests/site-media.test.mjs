@@ -746,6 +746,30 @@ test('a hidden PiP dismissal gives iOS time to deliver a late lock without losin
  assert.equal(video.currentTime,20);
 });
 
+test('PiP may close before visibility changes, without extending the total lock grace or overriding pause',async()=>{
+ for(const action of ['lock','pause','close']){
+  const f=setup({hostname:'m.youtube.com'}),{api,video}=f;
+  let now=0;f.context.Date={now:()=>now};
+  await api.command({type:'play'});await api.command({type:'pip'});
+  video.webkitPresentationMode='inline';video.dispatchEvent(new Event('leavepictureinpicture'));
+  now=50;f.setHidden(true);
+  // The first timer may itself arrive late. Only the remaining budget is allowed.
+  now=action==='close'?1750:1200;f.drainTimers(now);
+  assert.equal(video.paused,false,action);
+  if(action==='close'){
+   now=2399;f.drainTimers(649);assert.equal(video.paused,false);
+   now=2400;f.drainTimers(650);assert.equal(video.paused,true);
+   assert.equal(api.state().pipHandoff,false);
+  }else{
+   if(action==='pause'){now=1250;await api.command({type:'pause'});}
+   now=1300;api.setScreenLocked(true);
+   now=3000;f.drainTimers();
+   assert.equal(video.paused,action==='pause');
+   assert.equal(video.currentTime,20);
+  }
+ }
+});
+
 test('late system entry reserves the current player and cancels the transient fullscreen timer',async()=>{
  const f=setup({hostname:'m.youtube.com'}),{api,video}=f;
  await api.command({type:'play'});
