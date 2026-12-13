@@ -53,21 +53,38 @@ final class BrowserPreviewCompletionTests: XCTestCase {
         preferences = nil
     }
 
+    private func waitForInitialInterface() async throws {
+        // The local server saves its chosen port asynchronously. Let the original
+        // fixture finish startup before timing callbacks or creating a second one.
+        let deadline = Date().addingTimeInterval(60)
+        while !controller.uiStartup.isReady && Date() < deadline {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertTrue(controller.uiStartup.isReady, "Initial browser did not finish starting")
+    }
+
     func testMissingSnapshotReplyReleasesAllWaitingTransitions() async throws {
+        try await waitForInitialInterface()
         let returned = expectation(description: "Optional preview must not block navigation")
         returned.expectedFulfillmentCount = 2
         var calls = 0
         for _ in 0..<2 {
-            controller.captureCurrentPreview { calls += 1; returned.fulfill() }
+            controller.captureCurrentPreview { [unowned self] in
+                calls += 1
+                // Observe the release itself. XCTest can resume its waiter after
+                // the separate five-second snapshot expiry on a busy simulator.
+                if calls == 2 {
+                    XCTAssertFalse(controller.previewCaptures.isEmpty)
+                    XCTAssertTrue(controller.tabPreviews.isEmpty)
+                    page.replies.first?(image(.red), nil)
+                    XCTAssertNotNil(controller.tabPreviews[controller.model.activeTabId], "A late reply can still supply the current document image")
+                }
+                returned.fulfill()
+            }
         }
         XCTAssertEqual(page.replies.count, 1, "Waiting transitions must share the same capture")
         await fulfillment(of: [returned], timeout: 3)
-        XCTAssertEqual(calls, 2)
-        XCTAssertFalse(controller.previewCaptures.isEmpty)
-        XCTAssertTrue(controller.tabPreviews.isEmpty)
-        page.replies[0](image(.red), nil)
         XCTAssertEqual(calls, 2, "A late reply must not repeat navigation")
-        XCTAssertNotNil(controller.tabPreviews[controller.model.activeTabId], "A late reply can still supply the current document image")
     }
 
     func testExpiredReplyCannotFinishOrReplaceANewerCapture() async throws {
@@ -131,6 +148,7 @@ final class BrowserPreviewCompletionTests: XCTestCase {
     }
 
     func testRelaunchRestoresTheOrdinaryTabAtTheSavedScrollPosition() async throws {
+        try await waitForInitialInterface()
         let document = """
         <!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
         <title>Saved page</title><body style="min-height:5000px">Saved page</body>

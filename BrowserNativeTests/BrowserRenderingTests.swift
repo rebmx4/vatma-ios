@@ -95,8 +95,8 @@ final class BrowserRenderingTests: XCTestCase {
     }
 
     func testLeavingAnInlineVideoStopsItAndRejectsAnAutomaticRestart() async throws {
-        let page = try await openVideo()
         try await waitForUI()
+        let page = try await openVideo()
         _ = try await rpc("home")
         try await waitFor("document.querySelector('video').paused", in: page)
         _ = try await script("await document.querySelector('video').play().catch(()=>{}); return true;", in: page)
@@ -350,7 +350,7 @@ final class BrowserRenderingTests: XCTestCase {
     }
 
     private func waitForUI() async throws {
-        try await waitFor("!!document.getElementById('go-home') && !!document.body.dataset.mode", in: controller.ui)
+        try await waitFor("!!document.getElementById('go-home') && !!document.body.dataset.mode", in: controller.ui, timeout: 60)
     }
 
     private func waitForPaint(in page: WKWebView, color: String) async throws {
@@ -359,8 +359,8 @@ final class BrowserRenderingTests: XCTestCase {
         _ = try await script("await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))); return true;", in: page)
     }
 
-    private func waitFor(_ expression: String, in page: WKWebView) async throws {
-        let deadline = Date().addingTimeInterval(30)
+    private func waitFor(_ expression: String, in page: WKWebView, timeout: TimeInterval = 30) async throws {
+        let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if (try? await script("return Boolean(\(expression));", in: page)) as? Bool == true { return }
             try await Task.sleep(nanoseconds: 100_000_000)
