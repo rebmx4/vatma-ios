@@ -30,6 +30,7 @@ slow_requests_lock = threading.Lock()
 
 class Fixture(BaseHTTPRequestHandler):
     protocol_version="HTTP/1.1"
+    timeout = 30
 
     def log_message(self,*args):
         pass
@@ -208,5 +209,8 @@ class Fixture(BaseHTTPRequestHandler):
 server=ThreadingHTTPServer(("127.0.0.1",18878),Fixture)
 tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 tls.load_cert_chain(arguments.certificate,arguments.key)
-server.socket=tls.wrap_socket(server.socket,server_side=True)
+# WebKit may preconnect before it has a request. Defer the TLS handshake to
+# the per-client worker's first read, so an idle socket cannot block accept()
+# for the next app launch or the native transfer session.
+server.socket=tls.wrap_socket(server.socket,server_side=True,do_handshake_on_connect=False)
 server.serve_forever()

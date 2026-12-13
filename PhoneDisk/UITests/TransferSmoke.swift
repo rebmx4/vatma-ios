@@ -57,7 +57,7 @@ final class TransferSmoke: XCTestCase {
         queue.tap()
         XCTAssertTrue(stopped.waitForExistence(timeout:15))
         app.buttons["Повторить скачивание"].tap()
-        XCTAssertTrue(app.staticTexts["Готово"].waitForExistence(timeout:55))
+        XCTAssertTrue(app.staticTexts["Готово"].waitForExistence(timeout:55), app.debugDescription)
         app.buttons["Удалить запись передачи"].tap()
         app.alerts.buttons["Нет"].tap()
         XCTAssertTrue(name.exists)
