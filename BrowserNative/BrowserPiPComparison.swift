@@ -67,6 +67,7 @@ extension BrowserController {
             let host = UINavigationController(rootViewController: test)
             host.modalPresentationStyle = .fullScreen
             host.overrideUserInterfaceStyle = self.view.traitCollection.userInterfaceStyle
+            test.loadViewIfNeeded()
             self.present(host, animated: true)
             test.page.load(URLRequest(url: url))
             reply(true, nil)
@@ -161,6 +162,9 @@ final class BrowserPiPComparison: UIViewController, WKNavigationDelegate {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        // A delayed navigation-controller layout must not reattach a page
+        // that was already stopped while its presentation was pending.
+        guard !closed else { return }
         navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .close, target: self, action: #selector(close))
         navigationItem.rightBarButtonItem?.accessibilityIdentifier = "atma.pip-comparison.close"
         view.backgroundColor = .systemBackground
@@ -182,6 +186,7 @@ final class BrowserPiPComparison: UIViewController, WKNavigationDelegate {
     }
 
     @objc func close() {
+        guard !closed else { return }
         stop()
         dismiss(animated: true)
     }
