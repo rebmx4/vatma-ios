@@ -135,8 +135,14 @@ body[data-theme]:is([data-web-app=true],[data-surface=blank],[data-surface=incog
 }
 body[data-theme]:is([data-web-app=true],[data-surface=blank],[data-surface=incognito]) #go-home { color: var(--chrome-text) }
 
-/* One shared island. BrowserChromeWebView measures this same rectangle for
-   the native glass. It is decorative only and never intercepts touches. */
+/* The actual page remains visible between and around the floating controls,
+   including when the system uses opaque materials or lacks native glass. */
+body[data-theme][data-surface=site],
+body[data-theme][data-surface=site] .browser-bar {
+  background: transparent;
+}
+
+/* BrowserChromeWebView uses this rectangle for touch routing and native glass. */
 #site-island {
   display: none;
   position: absolute;
@@ -157,6 +163,15 @@ body[data-theme]:is([data-web-app=true],[data-surface=blank],[data-surface=incog
 }
 @media (max-height: 125px) {
   #site-island { inset-block: 0; margin-block: auto; height: min(100%, 103px) }
+}
+body[data-theme][data-surface=site][data-web-app=true]:not(:has(#address:focus), .address-submit-hold) #site-island {
+  display: block;
+  visibility: hidden;
+  inset: 4px max(12px,env(safe-area-inset-right,0px)) auto max(12px,env(safe-area-inset-left,0px));
+  margin: 0;
+  height: 44px;
+  max-width: none;
+  border-radius: 0;
 }
 body[data-theme][data-surface=site]:not([data-web-app=true], :has(#address:focus), .address-submit-hold) {
   #site-island { display: block }
@@ -200,8 +215,8 @@ body[data-theme][data-surface=site]:not([data-web-app=true], :has(#address:focus
   #pin-site .site-add-badge svg { width: 13px; height: 13px }
   .page-load-progress { inset: auto 15px 0; height: 3px }
 }
-body[data-theme][data-surface=site][data-native-island=true]:not([data-web-app=true], :has(#address:focus), .address-submit-hold) {
-  &, .browser-bar, #site-island {
+body[data-theme][data-surface=site][data-native-island=true] {
+  #site-island, #shortcut-domain {
     background: transparent;
     border: 0;
     box-shadow: none;

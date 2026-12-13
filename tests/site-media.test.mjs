@@ -557,6 +557,134 @@ test('a late native mode change after leave is re-read despite duplicate WebKit 
  assert.equal(f.api.pictureInPictureTarget(),f.video);
 });
 
+test('system leave and settled inline recover a connected stale PiP reference without a new play',async()=>{
+ const f=setup({hostname:'m.youtube.com'}),{api,video,document}=f;
+ const fire=name=>video.dispatchEvent(new Event(name));
+ await api.command({type:'play'});
+ video.webkitPresentationMode='fullscreen';fire('webkitbeginfullscreen');
+ video.webkitPresentationMode='picture-in-picture';document.pictureInPictureElement=video;fire('enterpictureinpicture');
+ fire('leavepictureinpicture');
+ f.drainTimers();
+ assert.equal(api.state().pip,true,'still in both presentations');
+ video.webkitPresentationMode='inline';
+ f.drainTimers();
+ assert.equal(api.state().pip,false);
+ assert.equal(api.pictureInPictureTarget(),video);
+ assert.equal(video.currentTime,20);
+ assert.equal(video.paused,false);
+ let requests=0;
+ video.webkitSetPresentationMode=mode=>{requests++;video.webkitPresentationMode=mode;};
+ assert.equal((await api.command({type:'pip'})).pip,true);
+ assert.equal(requests,1);
+ f.drainTimers();
+ assert.equal(api.state().pip,true);
+ assert.equal(api.pictureInPictureTarget(),null);
+});
+
+test('ordinary inline reports never override a live standard PiP owner without a leave',()=>{
+ const f=setup(),{video,document,api}=f;
+ document.pictureInPictureElement=video;
+ video.dispatchEvent(new Event('enterpictureinpicture'));
+ for(let i=0;i<4;i++){
+   video.dispatchEvent(new Event('webkitpresentationmodechanged'));
+   f.drainTimers();
+ }
+ assert.equal(api.pictureInPictureTarget(),null);
+ assert.equal(api.state().pip,true);
+});
+
+test('late system entry reserves the current player and cancels the transient fullscreen timer',async()=>{
+ const f=setup({hostname:'m.youtube.com'}),{api,video}=f;
+ await api.command({type:'play'});
+ video.webkitPresentationMode='fullscreen';video.dispatchEvent(new Event('webkitbeginfullscreen'));
+ video.webkitPresentationMode='inline';video.dispatchEvent(new Event('webkitendfullscreen'));
+ assert.equal(api.pictureInPictureTarget(),null);
+ await assert.rejects(api.command({type:'pip'}));
+ video.dispatchEvent(new Event('enterpictureinpicture'));
+ assert.equal(api.state().pipPending,true);
+ f.drainTimers();
+ assert.equal(api.pictureInPictureTarget(),null);
+ video.webkitPresentationMode='picture-in-picture';
+ f.drainTimers();
+ assert.equal(api.state().pipPending,false);
+ assert.equal(api.state().pip,true);
+ assert.equal(api.state().fullscreenHandoff,false);
+ assert.equal(video.paused,false);
+});
+
+test('a pending PiP request survives transient invisibility without seeking or starting playback',async()=>{
+ const f=setup({hostname:'m.youtube.com'}),{api,video}=f;
+ await api.command({type:'play'});
+ const events=[];f.context.webkit={messageHandlers:{atmaMedia:{postMessage:m=>events.push(m)}}};
+ let calls=0;video.webkitSetPresentationMode=()=>calls++;
+ const requests=Array.from({length:8},()=>api.command({type:'pip'}));
+ assert.equal(calls,1);
+ assert.equal(api.state().pipPending,true);
+ assert.equal(api.state().pip,false);
+ assert.equal(events.some(m=>m.pipPending===true),true);
+ api.setPageVisible(false);
+ assert.equal(video.paused,false);
+ video.webkitPresentationMode='picture-in-picture';video.dispatchEvent(new Event('webkitpresentationmodechanged'));
+ await Promise.all(requests);
+ api.setPageVisible(true);
+ f.drainTimers();
+ assert.equal(calls,1);
+ assert.equal(api.state().pip,true);
+ assert.equal(api.state().pipPending,false);
+ assert.equal(video.paused,false);
+ assert.equal(video.currentTime,20);
+});
+
+test('a denied request releases its reservation and cannot leave an invisible player running',async()=>{
+ const f=setup({hostname:'m.youtube.com'}),{api,video}=f;
+ await api.command({type:'play'});
+ video.webkitSetPresentationMode=()=>{};
+ const failed=assert.rejects(api.command({type:'pip'}),/did not open/);
+ api.setPageVisible(false);
+ assert.equal(video.paused,false);
+ f.drainTimers();
+ await failed;
+ assert.equal(api.state().pipPending,false);
+ assert.equal(video.paused,true);
+ api.setPageVisible(true);
+ assert.equal(api.pictureInPictureTarget(),video);
+ await assert.rejects(video.play(),{name:'NotAllowedError'});
+});
+
+test('a manual pause while PiP opens stays paused even after a delayed native confirmation',async()=>{
+ const f=setup({hostname:'m.youtube.com'}),{api,video}=f;
+ await api.command({type:'play'});
+ video.webkitSetPresentationMode=()=>{};
+ const request=api.command({type:'pip'});
+ await api.command({type:'pause'});
+ video.webkitPresentationMode='picture-in-picture';
+ video.dispatchEvent(new Event('webkitpresentationmodechanged'));
+ assert.equal((await request).paused,true);
+ assert.equal(api.state().pipPending,false);
+ api.setScreenLocked(true);
+ f.drainTimers();
+ assert.equal(video.currentTime,20);
+ await assert.rejects(video.play(),{name:'NotAllowedError'});
+});
+
+test('native enter before fullscreen exit survives a temporary inline frame and duplicate events',async()=>{
+ const f=setup({hostname:'m.youtube.com'}),{api,video}=f;
+ await api.command({type:'play'});
+ video.webkitPresentationMode='fullscreen';video.dispatchEvent(new Event('webkitbeginfullscreen'));
+ video.dispatchEvent(new Event('enterpictureinpicture'));
+ video.webkitPresentationMode='inline';video.dispatchEvent(new Event('webkitendfullscreen'));
+ video.dispatchEvent(new Event('webkitpresentationmodechanged'));
+ assert.equal(api.state().pipPending,true);
+ api.setPageVisible(false);
+ f.drainTimers();
+ assert.equal(video.paused,false);
+ video.webkitPresentationMode='picture-in-picture';
+ f.drainTimers();
+ assert.equal(api.state().pip,true);
+ assert.equal(api.state().pipPending,false);
+ assert.equal(video.paused,false);
+});
+
 test('fullscreen through inline to system PiP tolerates a hidden page and immediate lock',async()=>{
  for(const lockFirst of [true,false]){
   const f=setup({hostname:'m.youtube.com'});
@@ -687,6 +815,35 @@ test('the PiP overlay targets the displayed video when another media element is 
 test('releasing a media page pauses playback and closes the page presentation',async()=>{
  const f=setup();await f.api.command({type:'play'});await f.api.command({type:'pip'});
  assert.equal(typeof f.api.release,'function');await f.api.release();assert.equal(f.video.paused,true);assert.equal(f.video.webkitPresentationMode,'inline');
+});
+
+test('release asks only one API to close a window advertised by both APIs',async()=>{
+ const f=setup(),calls=[];
+ await f.api.command({type:'play'});
+ f.document.pictureInPictureElement=f.video;
+ f.video.webkitPresentationMode='picture-in-picture';
+ f.video.dispatchEvent(new Event('enterpictureinpicture'));
+ f.video.webkitSetPresentationMode=mode=>calls.push(mode);
+ f.document.exitPictureInPicture=async()=>{calls.push('exit');f.document.pictureInPictureElement=null;f.video.webkitPresentationMode='inline';};
+ await f.api.release();
+ assert.deepEqual(calls,['exit']);
+ assert.equal(f.video.paused,true);
+});
+
+test('pending ownership stays with the selected visible video and cannot jump to a larger hidden one',async()=>{
+ const f=setup(),{api,video}=f;
+ const other=Object.assign(new f.context.HTMLMediaElement(),{tagName:'VIDEO',readyState:4,paused:false,
+   getBoundingClientRect:()=>({width:1280,height:720,top:-900,bottom:-180})});
+ f.document.querySelectorAll=()=>[other,video];
+ video.webkitSetPresentationMode=()=>{};
+ const target=api.pictureInPictureTarget();
+ assert.equal(target,video);
+ const request=api.command({type:'pip'},target);
+ assert.equal(api.element(),video);
+ assert.equal(api.state().pipPending,true);
+ video.webkitPresentationMode='picture-in-picture';
+ video.dispatchEvent(new Event('webkitpresentationmodechanged'));
+ assert.equal((await request).pip,true);
 });
 
 test('a website cannot start video before the user requests playback',async()=>{

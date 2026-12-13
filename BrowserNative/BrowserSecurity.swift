@@ -45,15 +45,20 @@ enum AddressResolver {
     }
 
     static func isSearchResults(_ url: URL) -> Bool {
-        guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+        searchQuery(url) != nil
+    }
+
+    static func searchQuery(_ url: URL) -> String? {
+        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
               ["http", "https"].contains(parts.scheme?.lowercased() ?? ""),
-              parts.user == nil, parts.password == nil, let host = parts.host?.lowercased() else { return false }
+              parts.user == nil, parts.password == nil, let host = parts.host?.lowercased() else { return nil }
         let path = parts.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        return searchTargets.values.contains { search in
+        guard let provider = searchTargets.values.first(where: { search in
             (host == search.host || search.aliases.contains(host))
                 && path == search.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-                && parts.queryItems?.contains { $0.name == search.key && !($0.value ?? "").isEmpty } == true
-        }
+        }) else { return nil }
+        parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%20")
+        return parts.queryItems?.first { $0.name == provider.key && !($0.value ?? "").isEmpty }?.value
     }
 
     static func validated(_ text: String) throws -> URL {

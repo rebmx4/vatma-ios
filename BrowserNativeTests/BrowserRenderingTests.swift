@@ -166,7 +166,7 @@ final class BrowserRenderingTests: XCTestCase {
         let bottom = controller.ui.convert(controller.ui.bounds, to: controller.view).maxY
         XCTAssertEqual(bottom, controller.view.bounds.maxY, accuracy: 1, "Closed-keyboard chrome must use the physical bottom edge")
         XCTAssertEqual(controller.ui.frame.height - controller.ui.passthroughTop, 128, accuracy: 1)
-        XCTAssertEqual(controller.ui.frame.minY + controller.ui.passthroughTop, page.frame.maxY, accuracy: 1)
+        XCTAssertEqual(controller.ui.frame.maxY, page.frame.maxY, accuracy: 1)
         try await waitFor("!document.getElementById('device-picker') && document.getElementById('address').getBoundingClientRect().height>0 && document.getElementById('go-home').getBoundingClientRect().height>0", in: controller.ui)
         for (action, body) in [("profile", ["profileId": "windows-chrome"] as [String: Any]),
                                ("shortcut-profile", ["url": url]),
@@ -302,17 +302,19 @@ final class BrowserRenderingTests: XCTestCase {
         XCTAssertEqual(site["profileId"] as? String, controller.model.active.profileId)
     }
 
-    func testWebsiteUsesOneIslandAndKeepsTheWebsiteAboveTheControls() async throws {
+    func testWebsiteScrollsUnderIslandAndCanExpandAgain() async throws {
         try await waitForUI()
         let url = try await startFixture(video: false)
-        _ = try await rpc("open", body: ["url": url.appendingPathComponent("red").absoluteString, "webApp": false])
+        _ = try await rpc("open", body: ["url": url.appendingPathComponent("toolbar").absoluteString, "webApp": false])
         let page = try XCTUnwrap(controller.currentRenderer)
         try await waitForPaint(in: page, color: "rgb(220, 38, 40)")
         try await waitFor("document.getElementById('site-island')?.offsetWidth > 100", in: controller.ui)
-        if #available(iOS 26.0, *), !UIAccessibility.isReduceTransparencyEnabled {
+        if #available(iOS 26.0, *), !UIAccessibility.isReduceTransparencyEnabled, !UIAccessibility.isDarkerSystemColorsEnabled {
             try await waitFor("document.body.dataset.nativeIsland === 'true'", in: controller.ui)
         }
-        XCTAssertEqual(page.frame.maxY, controller.browserViewport.bounds.height - controller.currentFooterHeight, accuracy: 1)
+        XCTAssertEqual(page.frame.maxY, controller.browserViewport.bounds.height, accuracy: 1)
+        try await verifyOrdinaryToolbar(over: page)
+        try await verifyAppMenu(over: page)
         _ = try await rpc("home")
         try await waitFor("!document.body.dataset.nativeIsland", in: controller.ui)
     }
@@ -335,6 +337,7 @@ final class BrowserRenderingTests: XCTestCase {
 
     private func startFixture(video: Bool, largeMetadata: Bool = false) async throws -> URL {
         var resources: [String: Data] = [:]
+        resources["/toolbar"] = Data("<!doctype html><meta name='viewport' content='width=device-width,initial-scale=1'><body style='height:300vh;margin:0;background:rgb(220,38,40)'><nav style='position:fixed;inset:auto 0 0;height:50px'>Menu</nav></body>".utf8)
         for (path, color) in [("/red", "rgb(220,38,40)"), ("/blue", "rgb(30,70,220)"), ("/slow", "rgb(30,70,220)")] {
             resources[path] = Data("<!doctype html><html><head><title>\(path) fixture</title><link rel='apple-touch-icon' href='/art/site.png'><style>html,body{margin:0;width:100%;height:100%;background:\(color)}</style></head><body></body></html>".utf8)
         }
@@ -369,7 +372,7 @@ final class BrowserRenderingTests: XCTestCase {
         _ = try await script("await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))); return true;", in: page)
     }
 
-    private func waitFor(_ expression: String, in page: WKWebView, timeout: TimeInterval = 30) async throws {
+    func waitFor(_ expression: String, in page: WKWebView, timeout: TimeInterval = 30) async throws {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if (try? await script("return Boolean(\(expression));", in: page)) as? Bool == true { return }
@@ -378,7 +381,7 @@ final class BrowserRenderingTests: XCTestCase {
         let details = try? await script("""
             const rect = element => element ? element.getBoundingClientRect().toJSON() : null;
             const v = document.querySelector('video'), desktop = document.getElementById('apps');
-            return JSON.stringify({url:location.href,ready:document.readyState,mediaBridge:!!window.__atmaMediaPage,mediaVisible:window.__fixturePageVisible,mediaEvents:window.__fixtureMediaEvents,
+            return JSON.stringify({url:location.href,ready:document.readyState,nav:rect(document.querySelector('nav')),scale:visualViewport.scale,height:visualViewport.height,mediaBridge:!!window.__atmaMediaPage,mediaVisible:window.__fixturePageVisible,mediaEvents:window.__fixtureMediaEvents,
               video:v?{ready:v.readyState,network:v.networkState,paused:v.paused,time:v.currentTime,error:v.error?.code}:null,
               viewport:{width:innerWidth,height:innerHeight},mode:document.body.dataset.mode,surface:document.body.dataset.surface,
               desktop:{rect:rect(desktop),scrollLeft:desktop?.scrollLeft,pages:desktop?.children.length},

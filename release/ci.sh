@@ -99,7 +99,7 @@ case "${1:?Expected gate, prepare, smoke or archive}" in
           -only-testing:BrowserNativeTests/BrowserLocalizationTests
           -only-testing:BrowserNativeTests/BrowserMediaTests
           -only-testing:BrowserNativeTests/BrowserAppearanceTests
-          -only-testing:BrowserNativeTests/BrowserRenderingTests/testWebsiteUsesOneIslandAndKeepsTheWebsiteAboveTheControls
+          -only-testing:BrowserNativeTests/BrowserRenderingTests/testWebsiteScrollsUnderIslandAndCanExpandAgain
           -only-testing:BrowserNativeTests/BrowserRenderingTests/testPlaybackContinuesAcrossPeriodicNativeMediaStateReports
           -only-testing:BrowserNativeTests/BrowserRenderingTests/testPiPTraceDoesNotReplacePlaybackStateOrAcceptArbitraryPageData
           -only-testing:BrowserNativeTests/BrowserRenderingTests/testPassiveInterruptionNoticeDoesNotManufactureAJavaScriptPause
@@ -116,9 +116,26 @@ case "${1:?Expected gate, prepare, smoke or archive}" in
         done
       elif [[ "$scope" = browser-fixes ]]; then
         for name in testBundledContentRulesCompile testPrivateDesktopPreviewsStayInMemoryAndAreHiddenOnExit testIncognitoPreviewsNeverUseDiskInEitherWorkspace testPrivateDesktopHasSeparateTabsAndWebsiteDataInBothModes \
-          testGlassPreservesTheExistingSystemAndExplicitThemeChoices testWebsiteUsesOneIslandAndKeepsTheWebsiteAboveTheControls \
+          testGlassPreservesTheExistingSystemAndExplicitThemeChoices testWebsiteScrollsUnderIslandAndCanExpandAgain \
+          testBrowserChromeReservesWebsiteMenuSpaceWhileKeepingThePageBehindGlass testFullscreenAndPiPRequestsShareThePlaybackHandoff \
           testPlaybackContinuesAcrossPeriodicNativeMediaStateReports testPiPTraceDoesNotReplacePlaybackStateOrAcceptArbitraryPageData testPassiveInterruptionNoticeDoesNotManufactureAJavaScriptPause testLeavingAnInlineVideoStopsItAndRejectsAnAutomaticRestart; do
-          grep -Eq "Test Case .*${name}.* passed" "$task_root/out/test-$device.log" || { echo "Missing passing test: $name" >&2; exit 1; }
+          # Concurrent simulator output can split a line. Check XCTest's result
+          # bundle for the exact test and its status if the text match fails.
+          if ! grep -Eq "Test Case .*${name}.* passed" "$task_root/out/test-$device.log"; then
+            xcrun xcresulttool get test-results tests --path "$task_root/out/ATMA-$device.xcresult" |
+              python3 -c '
+import json, sys
+def passed(nodes, name):
+    for item in nodes:
+        if item.get("nodeType") == "Test Case" and item.get("name", "").removesuffix("()") == name and item.get("result") == "Passed":
+            return True
+        if passed(item.get("children", []), name):
+            return True
+    return False
+if not passed(json.load(sys.stdin)["testNodes"], sys.argv[1]):
+    sys.exit("Missing passing test: " + sys.argv[1])
+' "$name"
+          fi
         done
       fi
       if [[ "$scope" != browser-fixes ]]; then

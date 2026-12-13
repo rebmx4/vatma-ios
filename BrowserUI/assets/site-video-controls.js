@@ -37,6 +37,7 @@ function installAtmaVideoControls({accent,shineCSS='',label}={}) {
   }
   setAccent(accent);
   let lastInteraction=Date.now(),queued=false,frame,stopped=false,pressAnimation,positionedVideo;
+  const presses=new WeakMap();
   const listeners=[];
   function listen(target,type,callback,capture=false){target.addEventListener(type,callback,{passive:true,capture});listeners.push(()=>target.removeEventListener(type,callback,capture));}
   function visible(element,stop){
@@ -71,7 +72,10 @@ function installAtmaVideoControls({accent,shineCSS='',label}={}) {
     left=Math.max(0,Math.min(innerWidth-44,left));top=Math.max(0,Math.min(innerHeight-44,top));
     button.style.left=`${Math.round(left)}px`;button.style.top=`${Math.round(top)}px`;
     const fullscreenHost=document.fullscreenElement;
-    const container=fullscreenHost&&fullscreenHost.isConnected!==false?fullscreenHost:document.documentElement;
+    // A video element does not render its children. On iOS a fullscreen
+    // reference may also briefly point to an old, unrelated player.
+    const container=fullscreenHost&&fullscreenHost!==video&&fullscreenHost.isConnected!==false&&
+      fullscreenHost.contains?.(video)?fullscreenHost:document.documentElement;
     if(host.parentElement!==container)container.append(host);
     return video;
   }
@@ -98,6 +102,9 @@ function installAtmaVideoControls({accent,shineCSS='',label}={}) {
     event.preventDefault();event.stopPropagation();
     const target=window.__atmaMediaPage.pictureInPictureTarget();
     if(!target||target!==positionedVideo){schedule();return;}
+    const now=Date.now(),lastPress=presses.get(target);
+    if(lastPress&&lastPress.source===target.currentSrc&&now>=lastPress.time&&now-lastPress.time<450)return;
+    presses.set(target,{source:target.currentSrc,time:now});
     // Call before yielding so the browser retains the actual user activation.
     const operation=window.__atmaMediaPage.command({type:'pip'},target);
     Promise.resolve(operation).catch(()=>{}).finally(schedule);

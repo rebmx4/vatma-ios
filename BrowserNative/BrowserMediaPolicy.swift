@@ -4,6 +4,14 @@ import CoreFoundation
 enum BrowserMediaPolicy {
     static let commands: Set<String> = ["play", "pause", "toggle", "seek", "skip", "pip"]
 
+    static func enteringPiP(_ value: [String: Any]) -> Bool {
+        value["fullscreenHandoff"] as? Bool == true || value["pipPending"] as? Bool == true
+    }
+
+    static func usesSystemPlayer(_ value: [String: Any]) -> Bool {
+        value["pip"] as? Bool == true || value["fullscreen"] as? Bool == true || enteringPiP(value)
+    }
+
     static func number(_ value: Any?) -> Double? {
         guard let value = value as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID(), value.doubleValue.isFinite else { return nil }
         return value.doubleValue
@@ -34,6 +42,7 @@ enum BrowserMediaPolicy {
                 "pip": body["pip"] as? Bool == true, "pipAvailable": body["pipAvailable"] as? Bool == true,
                 "fullscreen": body["pip"] as? Bool != true && body["fullscreen"] as? Bool == true,
                 "fullscreenHandoff": body["fullscreenHandoff"] as? Bool == true,
+                "pipPending": body["pipPending"] as? Bool == true,
                 "pipHandoff": body["pipHandoff"] as? Bool == true,
                 "downloadable": body["downloadable"] as? Bool == true]
     }

@@ -189,7 +189,7 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate {
         guard webView !== ui else { return }
         continuity.committedNavigation(in: webView)
         pageTranslation.invalidate(webView)
-        media.setPageVisible(webView, visible: !webView.isHidden || (panel == "media" && webView === currentRenderer), force: true)
+        media.setPageVisible(webView, visible: isMediaPageVisible(webView), force: true)
         update(webView)
     }
 
@@ -200,7 +200,7 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate {
             publish()
         } else {
             reportPageDiagnostics("Site navigation finished", webView: webView)
-            media.setPageVisible(webView, visible: !webView.isHidden || (panel == "media" && webView === currentRenderer), force: true)
+            media.setPageVisible(webView, visible: isMediaPageVisible(webView), force: true)
             downloadTransitions.removeValue(forKey: ObjectIdentifier(webView))
             update(webView, loading: false)
             continuity.finishedNavigation(in: webView, navigation: navigation)

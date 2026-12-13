@@ -28,15 +28,21 @@ extension BrowserController {
             DispatchQueue.main.async { [weak self, weak page] in
                 guard let self, let page, self.currentRenderer === page,
                       self.webApp, self.panel == nil, self.addressEditingTabID == nil,
-                      page.scrollView.isDragging else { return }
+                      !self.currentPageIsLoading, !page.scrollView.isZooming,
+                      page.scrollView.isDragging || page.scrollView.isDecelerating else { return }
                 let scroll = page.scrollView
                 let top = -scroll.adjustedContentInset.top
                 let bottom = scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom
                 guard bottom > top else { return }
-                if self.shortcutToolbar.track(from: previous, to: current, top: top, bottom: bottom) {
-                    self.layoutShortcutToolbar()
-                }
+                self.trackToolbar(from: previous, to: current, top: top, bottom: bottom)
             }
+        }
+    }
+
+    func trackToolbar(from previous: CGFloat, to current: CGFloat, top: CGFloat, bottom: CGFloat) {
+        guard webApp else { return }
+        if shortcutToolbar.track(from: previous, to: current, top: top, bottom: bottom) {
+            layoutShortcutToolbar()
         }
     }
 
