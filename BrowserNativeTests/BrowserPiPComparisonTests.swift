@@ -79,6 +79,10 @@ extension BrowserRenderingTests {
             page.loadHTMLString(html, baseURL: URL(string: "https://m.youtube.com/"))
             try await waitFor("!!document.querySelector('video') && document.readyState !== 'loading'", in: page)
             page.navigationDelegate = test
+            if mode.hasPlayer {
+                // A parsed <video> is not playable until WebKit knows the metadata.
+                try await waitFor("document.querySelector('video')?.readyState>=1 && !!window.__atmaMediaPage", in: page)
+            }
             let actual = try await script("""
                 const handlers=window.webkit?.messageHandlers;
                 return {player:!!window.__atmaMediaPage, controls:!!window.__atmaVideoControls,
@@ -146,7 +150,13 @@ extension BrowserRenderingTests {
         XCTAssertTrue(page.configuration.websiteDataStore === original.configuration.websiteDataStore)
         let host = UINavigationController(rootViewController: test)
         host.modalPresentationStyle = .fullScreen
-        controller.present(host, animated: false)
+        test.loadViewIfNeeded()
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            controller.present(host, animated: false) { continuation.resume() }
+        }
+        XCTAssertTrue(controller.presentedViewController === host)
+        XCTAssertTrue(page.superview === test.view)
+        XCTAssertNotNil(page.window)
         XCTAssertNotNil(test.navigationItem.rightBarButtonItem)
         XCTAssertTrue(page.navigationDelegate === test)
         test.close()
@@ -164,5 +174,12 @@ extension BrowserRenderingTests {
         XCTAssertEqual(controller.model.history.entries(isPrivateDesktop: false).map(\.id), history)
         XCTAssertEqual(original.configuration.userContentController.userScripts.map(\.source), scripts)
         XCTAssertTrue(controller.uiStartup.supportReport()?.contains("PiP player +") == true)
+
+        let early = try XCTUnwrap(BrowserPiPComparison(browser: controller, mode: .player, ruleList: nil))
+        early.stop()
+        early.loadViewIfNeeded()
+        XCTAssertNil(early.page.superview)
+        XCTAssertNil(early.page.navigationDelegate)
+        XCTAssertTrue(early.page.configuration.userContentController.userScripts.isEmpty)
     }
 }
