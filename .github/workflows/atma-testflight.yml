@@ -52,7 +52,7 @@
       "steps": [
         {
           "name": "Require the approved ATMA PiP revision and its native test run",
-          "run": "test \"$SOURCE_REVISION\" = \"41d953272ea19313625e8c54b5565efbef63231e\"\ntest \"$VERIFIED_RUN_ID\" = \"49084848318\""
+          "run": "test \"$SOURCE_REVISION\" = \"3bbcafc444967bc35c0d7f3162816dbaa69037ed\"\ntest \"$VERIFIED_RUN_ID\" = \"49086515831\""
         },
         {
           "name": "Checkout requested source",
