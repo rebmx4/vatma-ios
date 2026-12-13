@@ -206,7 +206,7 @@ final class BrowserController: UIViewController {
             renderer.customUserAgent = userAgent
         }
         if let privateProfile { BrowserPageScripts.setPrivateIdentity(privateProfile, for: renderer) }
-        media.register(renderer, tabID: tab.id)
+        media.register(renderer, tab: tab)
         blocker.apply(to: renderer)
         renderers[tab.id] = renderer
         observeHistory(renderer, tabID: tab.id)

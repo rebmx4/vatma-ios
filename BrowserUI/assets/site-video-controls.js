@@ -70,7 +70,8 @@ function installAtmaVideoControls({accent,shineCSS='',label}={}) {
     }
     left=Math.max(0,Math.min(innerWidth-44,left));top=Math.max(0,Math.min(innerHeight-44,top));
     button.style.left=`${Math.round(left)}px`;button.style.top=`${Math.round(top)}px`;
-    const container=document.fullscreenElement||document.documentElement;
+    const fullscreenHost=document.fullscreenElement;
+    const container=fullscreenHost&&fullscreenHost.isConnected!==false?fullscreenHost:document.documentElement;
     if(host.parentElement!==container)container.append(host);
     return video;
   }

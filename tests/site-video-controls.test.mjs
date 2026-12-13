@@ -131,6 +131,35 @@ test('PiP repeatedly returns to the video even if only the stale fullscreen butt
  assert.equal(f.calls.length,20);
 });
 
+test('mobile YouTube restores one real button over the current video after native PiP returns',()=>{
+ const f=fixture({hostname:'m.youtube.com'}),{context,video}=f;
+ const {document}=context,button=f.button(),host=f.nodes.find(node=>node.id==='atma-video-controls');
+ delete context.__atmaMediaPage;
+ Object.assign(video,{webkitSupportsPresentationMode:()=>true,querySelectorAll:()=>[],getAttribute:()=>null});
+ const media=new URL('../BrowserUI/assets/site-media.js',import.meta.url);
+ vm.runInContext('('+fs.readFileSync(media,'utf8')+')()',context);
+ const fire=type=>{video.dispatchEvent(new Event(type));document.dispatchEvent(new Event(type));};
+ video.webkitPresentationMode='fullscreen';fire('webkitbeginfullscreen');
+ assert.equal(button.hidden,true);
+ video.webkitPresentationMode='picture-in-picture';fire('webkitpresentationmodechanged');
+ assert.equal(button.hidden,true);
+ document.pictureInPictureElement={isConnected:false};
+ document.fullscreenElement=document.createElement('section');
+ document.fullscreenElement.isConnected=false;
+ video.webkitPresentationMode='inline';fire('leavepictureinpicture');
+ assert.equal(button.hidden,false);
+ assert.equal(host.parentElement,document.documentElement);
+ assert.equal(button.style.left,'274px');
+ assert.equal(button.style.top,'186px');
+ assert.equal(f.nodes.filter(n=>n.tagName==='BUTTON').length,1);
+ video.webkitSetPresentationMode=mode=>{f.calls.push(mode);video.webkitPresentationMode=mode;};
+ button.dispatchEvent(new Event('click',{cancelable:true}));
+ assert.deepEqual(f.calls,['picture-in-picture']);
+ f.tick();
+ assert.equal(button.hidden,true);
+ assert.equal(video.paused,true);
+});
+
 test('native video controls get a nearby window button and reinstall does not duplicate controls',()=>{
  const f=fixture({fullscreen:false});assert.ok(f.button());assert.equal(f.button().hidden,false);
  const x=Number.parseFloat(f.button().style.left);assert.ok(x>=0&&x+44<=f.video.rect.right);
