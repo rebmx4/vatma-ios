@@ -40,6 +40,8 @@ final class BrowserMediaController: NSObject, WKScriptMessageHandler {
         "pip-target-hidden", "pip-target-active", "pip-target-unsupported",
         "pip-mode-conflict", "pip-mode-reconciled", "pip-request-coalesced",
         "pip-transition-pause", "pip-play-blocked",
+        "pip-inline-return", "pip-fullscreen-stale", "pip-transfer-settled",
+        "pip-transfer-wait", "pip-pause-event", "pip-native-play",
     ]
     private var observers: [NSObjectProtocol] = []
     var state: [String: Any] {
@@ -140,7 +142,8 @@ final class BrowserMediaController: NSObject, WKScriptMessageHandler {
         binding.lastTraceEvent = now
         let elapsed = Int((now - binding.traceStart) * 1000)
         binding.trace.append("Media +\(elapsed) ms: \(event)")
-        if binding.trace.count > 24 { binding.trace.removeFirst() }
+        // Keep both sides of a failed transition and the following retry.
+        if binding.trace.count > 48 { binding.trace.removeFirst() }
         didTrace?(view, binding.traceID, binding.trace)
     }
 
@@ -164,6 +167,10 @@ final class BrowserMediaController: NSObject, WKScriptMessageHandler {
         let command = try BrowserMediaPolicy.command(body)
         guard let view = owner else { throw BrowserFailure.invalid("Open a video and activate the player first.") }
         let type = command["type"] as? String
+        if type == "pause" { tracePresentation("native-pause-command") }
+        if type == "toggle" { tracePresentation("native-toggle-command") }
+        if type == "play" { tracePresentation("native-play-command") }
+        if type == "pip" { tracePresentation("native-pip-command") }
         if type == "pause" || type == "toggle" { pendingPlayGeneration = nil }
         let requestsPlay = type == "play" || (type == "toggle" && snapshot["paused"] as? Bool == true) || command["resume"] as? Bool == true
         let version = generation
@@ -283,7 +290,10 @@ final class BrowserMediaController: NSObject, WKScriptMessageHandler {
         observers.append(center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] notification in
             let disconnected = (notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt) == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue
             guard disconnected else { return }
-            Task { @MainActor in try? self?.command(["type": "pause"]) { _, _ in } }
+            Task { @MainActor in
+                self?.tracePresentation("native-audio-disconnected")
+                try? self?.command(["type": "pause"]) { _, _ in }
+            }
         })
     }
 
@@ -291,12 +301,14 @@ final class BrowserMediaController: NSObject, WKScriptMessageHandler {
         switch type {
         case .began:
             guard interruptedGeneration == nil, let view = owner, snapshot["available"] as? Bool == true else { return }
+            tracePresentation("native-interruption-began")
             interruptedGeneration = generation
             guard snapshot["paused"] as? Bool != true else { return }
             view.callAsyncJavaScript("window.__atmaMediaPage?.beginInterruption();", arguments: [:],
                                      in: nil, in: .page, completionHandler: nil)
         case .ended:
             guard interruptedGeneration == generation, let view = owner else { return }
+            tracePresentation("native-interruption-ended")
             let explicitlyRequested = pendingPlayGeneration == generation
             let version = generation
             interruptedGeneration = nil

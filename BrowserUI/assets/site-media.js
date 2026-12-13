@@ -5,6 +5,8 @@ function installAtmaMediaPage(options = {}) {
   let pipVideo = null, fullscreenVideo = null, pipHandoff = null, pipCloseTimer;
   let fullscreenExit = null, pendingPiP = null, transferPause = null;
   let pipTargetTrace, traceTargetUntil = 0, stalePiP = false, modeCheck, dismissedOwner;
+  let legacyPiP, staleFullscreen;
+  const pipTransitionMs=1800;
   let interruptedPlayback = null, recentYouTubeStart = null, playlistHandoff = null;
   const mediaSession=navigator.mediaSession;
   let siteHandlesSeek=false, handlesPiPSeek=false, setSeekHandler;
@@ -188,7 +190,19 @@ function installAtmaMediaPage(options = {}) {
       !(dismissedOwner?.video===video&&dismissedOwner.legacy));
   }
   function inFullscreen(video) {
-    return !inPiP(video)&&(video.webkitPresentationMode==='fullscreen'||video.webkitDisplayingFullscreen===true);
+    if(staleFullscreen?.video===video&&(!currentEntry(staleFullscreen)||!video.webkitDisplayingFullscreen||
+       video.webkitPresentationMode!=='inline'))staleFullscreen=null;
+    return !inPiP(video)&&(video.webkitPresentationMode==='fullscreen'||
+      video.webkitDisplayingFullscreen===true&&staleFullscreen?.video!==video);
+  }
+  function confirmedLegacyPiP(video) {
+    return pipVideo===video&&legacyPiP?.video===video&&currentEntry(legacyPiP);
+  }
+  function returnedInline(video) {
+    // A standard-only PiP can legitimately report an inline legacy mode.
+    // Require a real legacy PiP -> inline transition on this same source.
+    return confirmedLegacyPiP(video)&&video.webkitPresentationMode==='inline'&&
+      standardPiP()===video&&inlineVisible(video);
   }
   function matchesFullscreenExit(exit) {
     return exit.video.isConnected!==false&&!exit.video.ended&&exit.video.currentSrc===exit.source&&exit.url===location.href;
@@ -201,8 +215,9 @@ function installAtmaMediaPage(options = {}) {
     if(fullscreenExitVideo()===video)return;
     // The mobile YouTube player can return inline well before the system
     // announces PiP. Stay within the native host's two-second handoff.
-    const delay=youtube?1800:1200;
+    const delay=youtube?pipTransitionMs:1200;
     const exit=fullscreenExit={video,source:video.currentSrc,url:location.href,deadline:Date.now()+delay};
+    if(approved.has(video))enteringTransfer(video);
     updateSiteVisibility();
     // WebKit can report an inline frame between its two native presentations.
     setTimeout(()=>{
@@ -310,29 +325,73 @@ function installAtmaMediaPage(options = {}) {
     }
     video.pause();
   }
-  // A pause may arrive on either side of the native fullscreen -> PiP
-  // transition. Keep only a single, short-lived continuation for that same
-  // already playing YouTube item. ATMA never calls play() for this handoff.
+  // Only a previously playing item may continue its own transition. The
+  // browser never calls play() on its behalf or reopens a closed window.
+  function beginTransfer(video) {
+    transferPause=youtube&&approved.has(video)&&!video.paused
+      ?{video,source:video.currentSrc,url:location.href,gesture,deadline:Infinity}:null;
+  }
   function transferMatches(video) {
-    return transferPause?.video===video&&currentEntry(transferPause)&&transferPause.url===location.href&&
-      transferPause.gesture===gesture&&pageVisible&&!realHidden()&&!screenLocked&&!interruptedPlayback&&
-      !video.ended&&!video.error&&!video.disablePictureInPicture;
+    if(transferPause?.video!==video)return false;
+    if(!currentEntry(transferPause)||transferPause.url!==location.href||transferPause.gesture!==gesture||
+       !pageVisible||realHidden()||screenLocked||interruptedPlayback||video.ended||video.error||
+       video.disablePictureInPicture||Date.now()>transferPause.deadline){
+      transferPause=null;
+      return false;
+    }
+    return true;
+  }
+  function enteringTransfer(video) {
+    if(!transferMatches(video)||transferPause.entered)return;
+    // A pause long before the first PiP signal is a normal fullscreen pause.
+    // Once the transition has started, use player events, not elapsed time.
+    if(transferPause.beforeEntry!=null&&Date.now()-transferPause.beforeEntry>450){
+      transferPause=null;
+      return;
+    }
+    transferPause.entered=true;
+    transferPause.position=video.currentTime;
+    transferPause.advances=0;
+    // If the player stops reporting progress entirely, the same deadline as
+    // the native request bounds this one-shot permission.
+    transferPause.deadline=Date.now()+pipTransitionMs;
+  }
+  function settleTransfer(video,event) {
+    if(transferPause?.video!==video||!transferPause.entered||!inPiP(video))return;
+    if(video.paused&&event!=='seeked')return;
+    if(event==='timeupdate'){
+      // A single timeupdate can still be queued by the fullscreen player.
+      // Count distinct forward samples in PiP, not duplicate notifications.
+      if(video.seeking||!(video.currentTime>transferPause.position))return;
+      transferPause.position=video.currentTime;
+      if(++transferPause.advances<3)return;
+    }
+    transferPause=null;
+    tracePiP('pip-transfer-settled');
   }
   function didPause(video) {
     const pending=guardPauses.get(video),guarded=Boolean(pending?.length),intent=guarded?pending.shift():undefined;
     // Media events are queued. A guard pause from an older request must not
     // revoke a newer explicit Play; real system/site pauses still revoke it.
     const systemPause=interruptedPlayback?.video===video&&interruptedPlayback.gesture===gesture;
-    if(!guarded&&video.paused&&approved.has(video)&&transferMatches(video)&&
-       (fullscreenVideo===video||transferPause.enteredAt!=null&&Date.now()-transferPause.enteredAt<=250)){
-      transferPause.pausedAt=Date.now();
+    if(!guarded&&video.paused&&approved.has(video)&&
+       (fullscreenVideo===video||fullscreenExitVideo()===video||enteringPiP(video)||inPiP(video))){
+      tracePiP('pip-pause-event');
+      if(transferMatches(video)){
+        if(!transferPause.entered)transferPause.beforeEntry=Date.now();
+        transferPause.waiting=true;
+        tracePiP('pip-transfer-wait');
+      }
     }
     // WebKit may queue a pause before delivering the fullscreen exit event.
     if(!guarded&&fullscreenVideo===video&&approved.has(video)&&!video.ended&&!inFullscreen(video)&&!inPiP(video)){
       beginFullscreenExit(video);
     }
     const transitioning=!guarded&&!inPiP(video)&&!inFullscreen(video)&&fullscreenExitVideo()===video;
-    if(!systemPause&&!transitioning&&(!guarded||video.paused||intent===playIntents.get(video))){
+    // During the intermediate inline frame, keep only the bounded transfer
+    // permission. An unrestricted grant would survive even a source change.
+    if(!systemPause&&transitioning&&youtube)revoke(video);
+    else if(!systemPause&&!transitioning&&(!guarded||video.paused||intent===playIntents.get(video))){
       if(!guarded)rememberPlaylistEnd(video);
       // The pause may be delivered before the lock or visibility notification.
       // The inline startup retry must not undo a pause in the native player.
@@ -353,9 +412,11 @@ function installAtmaMediaPage(options = {}) {
     revoke(video);
     pauseFromGuard(video);
   }
-  function allowPlay(video) {
-    if(!approved.has(video)&&transferMatches(video)&&transferPause.pausedAt!=null&&
-       Date.now()-transferPause.pausedAt<=450&&(systemEntry()?.video===video||inPiP(video))){
+  function allowPlay(video,fromSite=false) {
+    if(fromSite&&!approved.has(video)&&transferMatches(video)&&transferPause.waiting&&
+       (enteringPiP(video)||inPiP(video)||transferPause.entered&&fullscreenExitVideo()===video)){
+      enteringTransfer(video);
+      if(!transferPause)return false;
       transferPause=null;
       tracePiP('pip-transition-pause');
       approve(video);
@@ -385,7 +446,11 @@ function installAtmaMediaPage(options = {}) {
     // Scripted calls are checked before WebKit receives them below.
     const systemControl=inPiP(video)||enteringPiP(video)||inFullscreen(video)||fullscreenExitVideo()===video||
       (screenLocked&&pipHandoff===video&&navigator.userActivation?.isActive===true);
-    if(!allowPlay(video) && playWrapped && event?.isTrusted && requested.has(video) && systemControl)approve(video);
+    if(!allowPlay(video) && playWrapped && event?.isTrusted && requested.has(video) && systemControl){
+      if(transferPause?.video===video)transferPause=null;
+      tracePiP('pip-native-play');
+      approve(video);
+    }
     if(!approved.has(video))pauseFromGuard(video);
   }
   const mediaPrototype=window.HTMLMediaElement?.prototype;
@@ -393,7 +458,7 @@ function installAtmaMediaPage(options = {}) {
   if(playDescriptor?.value)try{
     const originalPlay=playDescriptor.value;
     Object.defineProperty(mediaPrototype,'play',{...playDescriptor,value:function play(...args){
-      if(!allowPlay(this)){
+      if(!allowPlay(this,true)){
         if(requested.has(this)&&(inPiP(this)||enteringPiP(this)||fullscreenVideo===this||fullscreenExitVideo()===this))tracePiP('pip-play-blocked');
         return Promise.reject(new DOMException('Press Play to start this media.','NotAllowedError'));
       }
@@ -404,8 +469,14 @@ function installAtmaMediaPage(options = {}) {
     }});
     playWrapped=true;
   }catch{}
-  function presentationChanged(video) {
+  function presentationChanged(video,type) {
     if(video.isConnected===false)return;
+    if(type==='webkitbeginfullscreen')staleFullscreen=null;
+    else if((pipVideo===video||type==='webkitendfullscreen')&&video.webkitPresentationMode==='inline'&&
+            video.webkitDisplayingFullscreen===true&&!inPiP(video)&&staleFullscreen?.video!==video){
+      staleFullscreen={video,source:video.currentSrc};
+      tracePiP('pip-fullscreen-stale');
+    }
     const mode=inPiP(video)?'pip':inFullscreen(video)?'fullscreen':'inline';
     const previous=presentations.get(video)??'inline';
     // Ignore late reports from a superseded PiP element.
@@ -417,17 +488,19 @@ function installAtmaMediaPage(options = {}) {
     else if(mode!=='inline'&&fullscreenExit?.video===video)fullscreenExit=null;
     if(pipVideo===video&&mode!=='pip'){
       traceTargetUntil=Date.now()+3000;
+      legacyPiP=null;
       if(transferPause?.video===video)transferPause=null;
     }
     if(mode==='fullscreen'){
       fullscreenVideo=video;
-      if(previous!=='fullscreen'&&youtube&&approved.has(video)&&!video.paused)
-        transferPause={video,source:video.currentSrc,url:location.href,gesture};
+      if(previous!=='fullscreen')beginTransfer(video);
       if(pipVideo===video)pipVideo=null;
       clearPiPHandoff(video);
     }else if(fullscreenVideo===video)fullscreenVideo=null;
     if(mode==='pip'){
-      if(previous!=='pip'&&transferMatches(video))transferPause.enteredAt=Date.now();
+      if(video.webkitPresentationMode==='picture-in-picture')legacyPiP={video,source:video.currentSrc};
+      else if(type==='enterpictureinpicture'||pipVideo!==video)legacyPiP=null;
+      if(previous!=='pip')enteringTransfer(video);
       if(pipVideo!==video){pipTargetTrace='pip-target-active';tracePiP(pipTargetTrace);}
       if(recentYouTubeStart?.video===video)recentYouTubeStart=null;
       pipVideo=video;
@@ -475,13 +548,17 @@ function installAtmaMediaPage(options = {}) {
     // host can mistake the intermediate inline frame for a hidden page.
     const earlyEntry=enter&&!inPiP(video)&&(!pipVideo||pipVideo===video)&&!standardPiP();
     const check={video,source:video.currentSrc,enter};
-    if(earlyEntry)modeCheck=check;
-    presentationChanged(video);
+    if(earlyEntry){modeCheck=check;enteringTransfer(video);}
+    // The change event can precede the property update. A recheck is only
+    // relevant after this element has actually been seen in both APIs.
+    const inlineReturn=confirmedLegacyPiP(video)&&standardPiP()===video&&
+      (type==='webkitpresentationmodechanged'||type==='webkitendfullscreen'||type===undefined);
+    presentationChanged(video,type);
     // Safari can dispatch the event before its mode properties settle. Reconcile
     // only after rechecking this same player, without reopening PiP or playing it.
-    const pending=enter||leave?inPiP(video)!==enter:type==='webkitendfullscreen'&&inFullscreen(video);
+    const pending=enter||leave?inPiP(video)!==enter:inlineReturn||type==='webkitendfullscreen'&&inFullscreen(video);
     if(!pending||modeCheck?.video===video&&modeCheck!==check||pipVideo&&pipVideo!==video)return;
-    tracePiP('pip-mode-pending');
+    if(!inlineReturn||returnedInline(video))tracePiP('pip-mode-pending');
     modeCheck=check;
     // WebKit can deliver both event families before either property is
     // current. Re-read for a bounded window without ever requesting PiP.
@@ -495,13 +572,16 @@ function installAtmaMediaPage(options = {}) {
         if(enter)report(true);
         return;
       }
-      if(leave&&pipVideo===video&&inPiP(video)&&(!delays.length||
+      if(inlineReturn&&returnedInline(video)&&!delays.length){
+        dismissedOwner={video,source:check.source,standard:true,legacy:false};
+        tracePiP('pip-inline-return');
+      }else if(leave&&pipVideo===video&&inPiP(video)&&(!delays.length||
           video.webkitPresentationMode==='inline'&&!video.webkitDisplayingFullscreen)){
         tracePiP('pip-mode-conflict');
         dismissedOwner={video,source:check.source,standard:owner===video,legacy:video.webkitPresentationMode==='picture-in-picture'};
         tracePiP('pip-mode-reconciled');
       }
-      const unsettled=enter||leave?inPiP(video)!==enter:inFullscreen(video);
+      const unsettled=enter||leave?inPiP(video)!==enter:inlineReturn?returnedInline(video):inFullscreen(video);
       if(unsettled&&delays.length){setTimeout(settle,delays.shift());return;}
       modeCheck=null;
       presentationChanged(video);
@@ -560,18 +640,25 @@ function installAtmaMediaPage(options = {}) {
     watched.add(video);
     if(inPiP(video)||inFullscreen(video))presentationChanged(video);
     video.addEventListener('play',event=>{enforcePlay(video,event);report(true);});
+    video.addEventListener('playing',()=>settleTransfer(video,'playing'));
     video.addEventListener('pause',()=>didPause(video));
+    for(const event of ['loadstart','error','seeking','ended'])video.addEventListener(event,()=>{
+      if(transferPause?.video===video)transferPause=null;
+    });
     video.addEventListener('ended',()=>{
       // An earlier handler can already have loaded the next playlist video.
       if(video.ended){rememberPlaylistEnd(video);revoke(video);}
       report(true);
     });
     for (const event of ['loadedmetadata','durationchange','seeked','ratechange']) video.addEventListener(event,()=>{
+      if(event==='seeked')settleTransfer(video,event);
       if(video===pipVideo)updatePiPSeekHandler();
       report(true,event==='seeked'&&inPiP(video)?'pip-seeked':undefined);
     });
     video.addEventListener('emptied',()=>{
       if(transferPause?.video===video)transferPause=null;
+      if(legacyPiP?.video===video)legacyPiP=null;
+      if(staleFullscreen?.video===video)staleFullscreen=null;
       if(pipVideo===video||pendingPiP?.video===video||pipHandoff===video)tracePiP('pip-source-changed');
       if(pendingPiP?.video===video)pendingPiP.finish(new Error('Picture in Picture source changed.'));
       if(modeCheck?.video===video)modeCheck=null;
@@ -582,6 +669,7 @@ function installAtmaMediaPage(options = {}) {
     for (const event of ['webkitpresentationmodechanged','webkitbeginfullscreen','webkitendfullscreen','enterpictureinpicture','leavepictureinpicture']) video.addEventListener(event,()=>presentationEvent(video,event));
     if(!video.paused)enforcePlay(video);
     for(const event of ['progress','timeupdate'])video.addEventListener(event,()=>{
+      if(event==='timeupdate')settleTransfer(video,event);
       if(video===pipVideo)updatePiPSeekHandler();
       report();
     });
@@ -599,7 +687,12 @@ function installAtmaMediaPage(options = {}) {
       report(true,'pip-element-detached');
     }else if(pipVideo&&!inPiP(pipVideo)){
       presentationChanged(pipVideo);
-    }else if(pipVideo)updatePiPSeekHandler();
+    }else if(pipVideo){
+      if(!modeCheck&&returnedInline(pipVideo))presentationEvent(pipVideo);
+      else if(!confirmedLegacyPiP(pipVideo)&&pipVideo.webkitPresentationMode==='picture-in-picture')
+        legacyPiP={video:pipVideo,source:pipVideo.currentSrc};
+      updatePiPSeekHandler();
+    }
     report();
   }
   function setBackground(value) {
@@ -668,6 +761,8 @@ function installAtmaMediaPage(options = {}) {
     if(pendingPiP&&enteringPiP(pendingPiP.video))throw new Error('Picture in Picture is already opening.');
     pendingPiP?.finish(new Error('Picture in Picture request was replaced.'));
     watchMedia(video);
+    beginTransfer(video);
+    enteringTransfer(video);
     const promise=new Promise((resolve,reject)=>{
       const request={video,source:video.currentSrc,finish(error,event){
         if(pendingPiP!==request)return;
@@ -675,6 +770,7 @@ function installAtmaMediaPage(options = {}) {
         clearTimeout(timer);
         if(!error&&(video.isConnected===false||video.currentSrc!==request.source))error=new Error('Picture in Picture source changed.');
         if(error){
+          if(transferPause?.video===video)transferPause=null;
           if(!pageVisible&&currentEntry(request))stopWhenHidden(video);
           report(true,event);
           reject(error);
@@ -689,7 +785,7 @@ function installAtmaMediaPage(options = {}) {
           presentationChanged(video);
         }
         if(pendingPiP===request)request.finish(new Error('Picture in Picture did not open.'),'pip-request-timeout');
-      },1800);
+      },pipTransitionMs);
       report(true);
       try{
         if(video.webkitSupportsPresentationMode?.('picture-in-picture')&&video.webkitSetPresentationMode){
@@ -717,6 +813,7 @@ function installAtmaMediaPage(options = {}) {
         if (!Number.isFinite(video.duration)) throw new Error('Seeking is not available for this live stream.');
         const seconds=body.type==='skip'?video.currentTime+Math.max(-600,Math.min(600,body.seconds)):body.seconds;
         const position=seekPosition(video,seconds);
+        if(transferPause?.video===video)transferPause=null;
         if(body.type==='seek'&&body.preview===true&&typeof video.fastSeek==='function')video.fastSeek(position);
         else video.currentTime=position;
         if(body.type==='seek'&&body.resume===true&&!video.ended)await startPlayback(video);

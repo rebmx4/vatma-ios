@@ -104,6 +104,7 @@ case "${1:?Expected gate, prepare, smoke or archive}" in
           -only-testing:BrowserNativeTests/BrowserRenderingTests/testPlaybackContinuesAcrossPeriodicNativeMediaStateReports
           -only-testing:BrowserNativeTests/BrowserRenderingTests/testPiPTraceDoesNotReplacePlaybackStateOrAcceptArbitraryPageData
           -only-testing:BrowserNativeTests/BrowserRenderingTests/testDelayedPiPDismissalDoesNotKeepThePlayingVideoReserved
+          -only-testing:BrowserNativeTests/BrowserRenderingTests/testPiPReturnsToInlineWithoutLeaveWhenWebKitKeepsTheOldOwner
           -only-testing:BrowserNativeTests/BrowserRenderingTests/testPassiveInterruptionNoticeDoesNotManufactureAJavaScriptPause
           -only-testing:BrowserNativeTests/BrowserRenderingTests/testLeavingAnInlineVideoStopsItAndRejectsAnAutomaticRestart
           -only-testing:BrowserNativeTests/BrowserPrivacyTests/testPrivateDesktopHasSeparateTabsAndWebsiteDataInBothModes
@@ -120,7 +121,7 @@ case "${1:?Expected gate, prepare, smoke or archive}" in
         for name in testBundledContentRulesCompile testPrivateDesktopPreviewsStayInMemoryAndAreHiddenOnExit testIncognitoPreviewsNeverUseDiskInEitherWorkspace testPrivateDesktopHasSeparateTabsAndWebsiteDataInBothModes \
           testGlassPreservesTheExistingSystemAndExplicitThemeChoices testWebsiteScrollsUnderIslandAndCanExpandAgain testShortcutToolbarNeedsSustainedScrollAndIgnoresOverscroll \
           testBrowserChromeReservesWebsiteMenuSpaceWhileKeepingThePageBehindGlass testFullscreenAndPiPRequestsShareThePlaybackHandoff \
-          testDelayedPiPDismissalDoesNotKeepThePlayingVideoReserved \
+          testDelayedPiPDismissalDoesNotKeepThePlayingVideoReserved testPiPReturnsToInlineWithoutLeaveWhenWebKitKeepsTheOldOwner \
           testPlaybackContinuesAcrossPeriodicNativeMediaStateReports testPiPTraceDoesNotReplacePlaybackStateOrAcceptArbitraryPageData testPassiveInterruptionNoticeDoesNotManufactureAJavaScriptPause testLeavingAnInlineVideoStopsItAndRejectsAnAutomaticRestart; do
           # Concurrent simulator output can split a line. Check XCTest's result
           # bundle for the exact test and its status if the text match fails.

@@ -596,6 +596,70 @@ test('ordinary inline reports never override a live standard PiP owner without a
  assert.equal(api.state().pip,true);
 });
 
+test('a confirmed WebKit PiP to inline change releases the stale standard owner without a leave event',async()=>{
+ const f=setup({hostname:'m.youtube.com'}),{video,document,api}=f;
+ const fire=type=>video.dispatchEvent(new Event(type)),traces=[];
+ f.context.webkit={messageHandlers:{atmaMedia:{postMessage:m=>{if(m.pipTrace)traces.push(m.pipTrace);}}}};
+ await api.command({type:'play'});
+ video.webkitPresentationMode='fullscreen';fire('webkitbeginfullscreen');
+ document.pictureInPictureElement=video;video.webkitPresentationMode='picture-in-picture';fire('enterpictureinpicture');
+ video.webkitPresentationMode='inline';fire('webkitpresentationmodechanged');
+ for(let i=0;i<4;i++)f.drainTimers();
+ assert.equal(api.state().pip,false);
+ assert.equal(api.pictureInPictureTarget(),video);
+ assert.equal(traces.filter(t=>t==='pip-inline-return').length,1);
+ assert.equal(video.paused,false);
+ fire('enterpictureinpicture');
+ assert.equal(api.state().pip,true);
+ assert.equal(api.pictureInPictureTarget(),null);
+});
+
+test('a temporary inline mode, a new enter or a changed owner cannot dismiss a live PiP',()=>{
+ for(const event of ['reverted','reentered','owner']){
+  const f=setup(),{video,document,api}=f;
+  const fire=type=>video.dispatchEvent(new Event(type));
+  document.pictureInPictureElement=video;video.webkitPresentationMode='picture-in-picture';fire('enterpictureinpicture');
+  video.webkitPresentationMode='inline';fire('webkitpresentationmodechanged');
+  if(event==='reverted')video.webkitPresentationMode='picture-in-picture';
+  if(event==='reentered')fire('enterpictureinpicture');
+  if(event==='owner')document.pictureInPictureElement={isConnected:true,tagName:'VIDEO',webkitPresentationMode:'inline'};
+  for(let i=0;i<4;i++)f.drainTimers();
+  assert.equal(api.pictureInPictureTarget(),null,event);
+  assert.equal(api.element(),document.pictureInPictureElement);
+ }
+});
+
+test('WebKit may announce its return inline before the legacy mode property actually changes',()=>{
+ for(const type of ['webkitpresentationmodechanged','webkitendfullscreen']){
+  const f=setup(),{video,document,api}=f;
+  document.pictureInPictureElement=video;video.webkitPresentationMode='picture-in-picture';
+  video.dispatchEvent(new Event('enterpictureinpicture'));
+  video.dispatchEvent(new Event(type));
+  assert.equal(api.state().pip,true);
+  video.webkitPresentationMode='inline';
+  for(let i=0;i<4;i++)f.drainTimers();
+  assert.equal(api.pictureInPictureTarget(),video,type);
+ }
+});
+
+test('a stale fullscreen flag after an inline PiP return cannot hide the control or override a real new fullscreen',()=>{
+ for(const leave of [false,true]){
+  const f=setup({hostname:'m.youtube.com'}),{video,document,api}=f;
+  const fire=type=>video.dispatchEvent(new Event(type));
+  video.webkitDisplayingFullscreen=true;video.webkitPresentationMode='fullscreen';fire('webkitbeginfullscreen');
+  document.pictureInPictureElement=video;video.webkitPresentationMode='picture-in-picture';fire('enterpictureinpicture');
+  video.webkitPresentationMode='inline';
+  if(leave)document.pictureInPictureElement=null;
+  fire(leave?'leavepictureinpicture':'webkitpresentationmodechanged');
+  for(let i=0;i<4;i++)f.drainTimers();
+  assert.equal(api.state().fullscreen,false);
+  assert.equal(api.pictureInPictureTarget(),video);
+  fire('webkitbeginfullscreen');
+  assert.equal(api.state().fullscreen,true);
+  assert.equal(api.pictureInPictureTarget(),null);
+ }
+});
+
 test('a confirmed leave outlives stale standard, WebKit or both PiP properties until a fresh entry',async()=>{
  for(const stale of ['standard','legacy','both','lateInline']){
   const f=setup({hostname:'m.youtube.com'}),{document,api,video}=f;
@@ -711,6 +775,121 @@ test('a playing YouTube fullscreen transfer can accept one site continuation acr
   f.nativePause();
   await assert.rejects(video.play(),{name:'NotAllowedError'});
   assert.equal(video.currentTime,20);
+ }
+});
+
+test('PiP continuation depends on playback progress rather than 250 and 450 ms cutoffs',async()=>{
+ for(const origin of ['fullscreen','button'])for(const [pauseDelay,playDelay] of [[251,30],[30,451],[310,110],[575,610],[750,900]]){
+  const f=setup({hostname:'m.youtube.com'}),{api,document,video}=f,traces=[];
+  let now=4000;f.context.Date={now:()=>now};
+  f.context.webkit={messageHandlers:{atmaMedia:{postMessage:m=>{if(m.pipTrace)traces.push(m.pipTrace);}}}};
+  await api.command({type:'play'});
+  if(origin==='button')await api.command({type:'pip'});
+  else{
+   video.webkitPresentationMode='fullscreen';video.dispatchEvent(new Event('webkitbeginfullscreen'));
+   document.pictureInPictureElement=video;video.webkitPresentationMode='picture-in-picture';
+   video.dispatchEvent(new Event('enterpictureinpicture'));
+  }
+  for(const sample of [242,484])if(sample<pauseDelay){
+   video.currentTime=20+sample/1000;
+   for(let i=0;i<5;i++)video.dispatchEvent(new Event('timeupdate'));
+  }
+  const position=video.currentTime;
+  now+=pauseDelay;f.nativePause();
+  now+=playDelay;
+  assert.equal(video.paused,true);
+  await video.play();
+  assert.equal(video.paused,false);
+  assert.equal(video.currentTime,position);
+  assert.equal(traces.filter(t=>t==='pip-transfer-wait').length,1);
+  assert.equal(traces.filter(t=>t==='pip-pause-event').length,1);
+  assert.equal(traces.filter(t=>t==='pip-transition-pause').length,1);
+  f.nativePause();
+  await assert.rejects(video.play(),{name:'NotAllowedError'});
+  f.nativePlay();
+  assert.equal(video.paused,false);
+  assert.equal(traces.filter(t=>t==='pip-native-play').length,1);
+ }
+});
+
+test('after confirmed PiP playback a pause cannot be undone by the site, even in the first 250 ms',async()=>{
+ for(const origin of ['fullscreen','button'])for(const event of ['playing','timeupdate','seeked','explicit']){
+  const f=setup({hostname:'m.youtube.com'}),{api,video}=f;
+  await api.command({type:'play'});
+  if(origin==='button')await api.command({type:'pip'});
+  else{
+    video.webkitPresentationMode='fullscreen';video.dispatchEvent(new Event('webkitbeginfullscreen'));
+    video.webkitPresentationMode='picture-in-picture';video.dispatchEvent(new Event('enterpictureinpicture'));
+  }
+  if(event==='explicit')await api.command({type:'pause'});
+  else{
+    if(event==='timeupdate'){
+      for(let i=0;i<3;i++){video.currentTime+=0.1;video.dispatchEvent(new Event(event));}
+    }else video.dispatchEvent(new Event(event));
+    f.nativePause();
+  }
+  await assert.rejects(video.play(),{name:'NotAllowedError'});
+  assert.equal(video.paused,true);
+ }
+});
+
+test('a cancelled or expired transfer cannot restart a paused or reused player',async()=>{
+ for(const action of ['error','ended','seeking','seeked','loadstart','emptied','latePause','latePlay']){
+  const f=setup({hostname:'m.youtube.com'}),{api,video}=f;
+  let now=5000;f.context.Date={now:()=>now};
+  video.currentSrc='blob:reused-player';
+  await api.command({type:'play'});await api.command({type:'pip'});
+  if(action==='latePause')now+=60000;
+  f.nativePause();
+  if(action==='latePlay')now+=60000;
+  if(action==='ended')video.ended=true;
+  if(action==='error')video.error={code:3};
+  video.dispatchEvent(new Event(action));
+  video.error=null;video.ended=false;
+  await assert.rejects(video.play(),{name:'NotAllowedError'},action);
+  assert.equal(video.paused,true);
+ }
+});
+
+test('an intermediate inline pause has only one bounded continuation for the subsequent system PiP',async()=>{
+ for(const action of ['continue','late','reuse','explicit','source']){
+  const f=setup({hostname:'m.youtube.com'}),{api,video}=f;
+  let now=5000;f.context.Date={now:()=>now};
+  await api.command({type:'play'});
+  video.webkitPresentationMode='fullscreen';video.dispatchEvent(new Event('webkitbeginfullscreen'));
+  video.webkitPresentationMode='inline';video.dispatchEvent(new Event('webkitendfullscreen'));
+  now+=50;f.nativePause();
+  if(action==='explicit')await api.command({type:'pause'});
+  if(action==='source')video.currentSrc='blob:other';
+  if(action==='reuse')video.dispatchEvent(new Event('emptied'));
+  now+=650;video.webkitPresentationMode='picture-in-picture';video.dispatchEvent(new Event('enterpictureinpicture'));
+  now+=action==='late'?60000:510;
+  if(action==='continue'){
+   await video.play();
+   assert.equal(video.paused,false);
+   f.nativePause();
+  }
+  await assert.rejects(video.play(),{name:'NotAllowedError'},action);
+  assert.equal(video.paused,true);
+ }
+});
+
+test('after a missing leave a fresh standard owner is recognized even on the original node',async()=>{
+ const f=setup(),{api,video,document}=f;
+ const fire=type=>video.dispatchEvent(new Event(type));
+ for(let cycle=0;cycle<3;cycle++){
+  document.pictureInPictureElement=video;video.webkitPresentationMode='picture-in-picture';fire('enterpictureinpicture');
+  assert.equal(api.state().pip,true);
+  video.webkitPresentationMode='inline';fire('webkitpresentationmodechanged');
+  for(let i=0;i<4;i++)f.drainTimers();
+  assert.equal(api.pictureInPictureTarget(),video);
+  document.pictureInPictureElement=null;
+  assert.equal(api.state().pip,false);
+  document.pictureInPictureElement=video;
+  assert.equal(api.state().pip,true);
+  fire('enterpictureinpicture');
+  assert.equal(api.pictureInPictureTarget(),null);
+  await assert.rejects(api.command({type:'pip'}));
  }
 });
 

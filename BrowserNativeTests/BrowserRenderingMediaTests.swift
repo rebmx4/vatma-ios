@@ -3,6 +3,38 @@ import WebKit
 @testable import ATMA
 
 extension BrowserRenderingTests {
+    func testPiPReturnsToInlineWithoutLeaveWhenWebKitKeepsTheOldOwner() async throws {
+        let page = try await openVideo()
+        // The media and ATMA scripts are real. Only the presentation signals
+        // are simulated, including a missing leavepictureinpicture callback.
+        let result = try await script("""
+            const v=document.querySelector('video'), player=window.__atmaMediaPage;
+            const send=name=>v.dispatchEvent(new Event(name));
+            Object.defineProperty(v,'webkitSupportsPresentationMode',{configurable:true,value:()=>true});
+            Object.defineProperty(v,'webkitPresentationMode',{configurable:true,writable:true,value:'fullscreen'});
+            send('webkitbeginfullscreen');
+            Object.defineProperty(document,'pictureInPictureElement',{configurable:true,writable:true,value:v});
+            v.webkitPresentationMode='picture-in-picture';
+            send('webkitpresentationmodechanged');
+            send('enterpictureinpicture');
+            const entered=player.state().pip && !player.pictureInPictureTarget();
+            const start=v.currentTime;
+            v.webkitPresentationMode='inline';
+            send('webkitpresentationmodechanged');
+            await new Promise(resolve=>setTimeout(resolve,1500));
+            const ready=!player.state().pip && player.pictureInPictureTarget()===v;
+            const playing=!v.paused && v.currentTime>start;
+            delete document.pictureInPictureElement;
+            delete v.webkitPresentationMode;
+            delete v.webkitSupportsPresentationMode;
+            return {entered,ready,playing};
+            """, in: page)
+        let flags = try XCTUnwrap(result as? [String: Bool])
+        for flag in ["entered", "ready", "playing"] {
+            XCTAssertEqual(flags[flag], true, flag)
+        }
+    }
+
     func testDelayedPiPDismissalDoesNotKeepThePlayingVideoReserved() async throws {
         let page = try await openVideo()
         // A real playing MP4 and native bridge, but the order of AVKit events is
@@ -61,7 +93,12 @@ extension BrowserRenderingTests {
             const bridge = window.webkit.messageHandlers.atmaMedia;
             bridge.postMessage({version:1,pipTrace:'https://example.invalid/sensitive'});
             bridge.postMessage({version:1,pipTrace:'pip-target-blocked',available:false});
+            bridge.postMessage({version:1,pipTrace:'native-pause-command'});
             bridge.postMessage({version:1,pipTrace:'pip-entry-event'});
+            for(const pipTrace of ['pip-pause-event','pip-transfer-wait','pip-native-play',
+                'pip-transfer-settled','pip-inline-return','pip-fullscreen-stale']){
+                bridge.postMessage({version:1,pipTrace});
+            }
             bridge.postMessage({version:1,pipTrace:'pip-transition-pause'});
             bridge.postMessage({version:1,pipTrace:'pip-play-blocked'});
             bridge.postMessage({version:1,pipTrace:'pip-leave-event'});
@@ -71,7 +108,11 @@ extension BrowserRenderingTests {
         XCTAssertTrue(recorded.contains { $0.hasSuffix("pip-entry-event") })
         XCTAssertTrue(recorded.contains { $0.hasSuffix("pip-transition-pause") })
         XCTAssertTrue(recorded.contains { $0.hasSuffix("pip-play-blocked") })
-        XCTAssertFalse(recorded.contains { $0.contains("sensitive") || $0.contains("pip-target-blocked") })
+        for event in ["pip-pause-event", "pip-transfer-wait", "pip-native-play",
+                      "pip-transfer-settled", "pip-inline-return", "pip-fullscreen-stale"] {
+            XCTAssertTrue(recorded.contains { $0.hasSuffix(event) }, event)
+        }
+        XCTAssertFalse(recorded.contains { $0.contains("sensitive") || $0.contains("pip-target-blocked") || $0.contains("native-pause-command") })
         XCTAssertEqual(controller.media.state["available"] as? Bool, true)
         XCTAssertEqual(controller.media.state["paused"] as? Bool, false)
         XCTAssertEqual(controller.media.state["pip"] as? Bool, false)
