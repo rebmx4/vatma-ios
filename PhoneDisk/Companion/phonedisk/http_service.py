@@ -6,6 +6,7 @@ import logging
 import re
 import socket
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qsl, urlsplit
 
@@ -93,8 +94,34 @@ class Handler(BaseHTTPRequestHandler):
         try:
             self.drain_part()
             self.reply(status, {"error": code})
+            if self.command == "POST" and not self.json_read:
+                self.discard_late_json()
         except (ConnectionError, socket.timeout):
             pass
+
+    def discard_late_json(self):
+        # Closing TLS with an unread POST body can hide a 401 or 403 on
+        # Windows. Send the error first. Discard only a small, framed body
+        # and use one deadline even if it arrives in separate TLS records.
+        if self.headers.get_content_type() != "application/json":
+            return
+        try:
+            remaining = self.length(MAX_JSON)
+        except TransferError:
+            return
+        deadline = time.monotonic() + 0.1
+        try:
+            while remaining:
+                wait = deadline - time.monotonic()
+                if wait <= 0:
+                    break
+                self.connection.settimeout(wait)
+                block = self.rfile.read1(remaining)
+                if not block:
+                    break
+                remaining -= len(block)
+        except OSError:
+            pass  # reject() always closes the connection after this response.
 
     def length(self, maximum):
         headers = self.headers.get_all("Content-Length") or []
@@ -109,7 +136,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get_content_type() != "application/json":
             raise TransferError(415, "invalid-type")
         try:
-            return json.loads(self.rfile.read(self.length(MAX_JSON)), object_pairs_hook=json_unique)
+            data = self.rfile.read(self.length(MAX_JSON))
+            self.json_read = True
+            return json.loads(data, object_pairs_hook=json_unique)
         except (ValueError, UnicodeError) as error:
             raise TransferError(400, "invalid-json") from error
 
@@ -195,6 +224,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def dispatch(self):
         self.pending_part = 0
+        self.json_read = False
         if not self.server.slots.acquire(blocking=False):
             self.close_connection = True
             return self.reply(429, {"error": "busy"})
