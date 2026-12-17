@@ -2,6 +2,26 @@ import XCTest
 @testable import PhoneDisk
 
 final class DiskRouteTests: XCTestCase {
+    func testQueueFilterChecksLegacyAccessOncePerPass() {
+        var checks = 0
+        func hasLegacy() -> Bool { checks += 1; return true }
+        let mine = DiskJob(id: "a", name: "a", computerID: "mine")
+        let other = DiskJob(id: "b", name: "b", computerID: "other")
+        let old = DiskJob(id: "c", name: "c")
+        let paired = Transfers.computerFilter(computerID: "mine", hasLegacy: hasLegacy())
+        XCTAssertTrue(paired(mine))
+        XCTAssertFalse(paired(other))
+        XCTAssertFalse(paired(old))
+        XCTAssertEqual(checks, 0)
+        let legacy = Transfers.computerFilter(computerID: nil, hasLegacy: hasLegacy())
+        XCTAssertEqual(Array(repeating: old, count: 2_000).filter(legacy).count, 2_000)
+        XCTAssertFalse(legacy(mine))
+        XCTAssertEqual(checks, 1)
+        let disconnected = Transfers.computerFilter(computerID: nil, hasLegacy: false)
+        XCTAssertFalse(disconnected(old))
+        XCTAssertFalse(disconnected(mine))
+    }
+
     func testNamesPreserveExtensionsAndFitStaging() {
         let long = String(repeating: "Видео 🎬 ", count: 60) + "на телефон.project42"
         let safe = Transfers.safeFilename(long)

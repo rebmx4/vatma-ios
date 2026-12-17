@@ -195,27 +195,39 @@ final class Transfers: NSObject, ObservableObject, URLSessionDownloadDelegate {
     }
 
     static func belongsToCurrentComputer(_ job: DiskJob) -> Bool {
-        if let paired = PairedComputer.load() { return job.computerID == paired.id }
-        return PairedComputer.hasLegacyComputer && job.computerID == nil
+        currentComputerFilter()(job)
+    }
+
+    // Snapshot the identity once per synchronous pass, never across an await.
+    static func currentComputerFilter() -> (DiskJob) -> Bool {
+        computerFilter(computerID: PairedComputer.load()?.id, hasLegacy: PairedComputer.hasLegacyComputer)
+    }
+
+    static func computerFilter(computerID: String?, hasLegacy: @autoclosure () -> Bool) -> (DiskJob) -> Bool {
+        if let computerID { return { $0.computerID == computerID } }
+        guard hasLegacy() else { return { _ in false } }
+        return { $0.computerID == nil }
     }
 
     func recover() {
         Task { @MainActor in
             await restoreTasks()
-            for job in jobs where Self.belongsToCurrentComputer(job) && !active.contains(job.id) &&
-                TransferRecovery.eligibleForRecovery(job, retryPending: retrying[job.id] != nil) {
-                start(job.id)
-            }
+            startRecoverableTransfers()
         }
     }
 
     @MainActor func refreshQueue() async {
         await restoreTasks()
-        for job in jobs where Self.belongsToCurrentComputer(job) && !active.contains(job.id) &&
-            TransferRecovery.eligibleForRecovery(job, retryPending: retrying[job.id] != nil) {
+        startRecoverableTransfers()
+        try? await scan(prepareOriginals:false)
+    }
+
+    @MainActor private func startRecoverableTransfers() {
+        let belongs = Self.currentComputerFilter()
+        for job in jobs where !active.contains(job.id) &&
+            TransferRecovery.eligibleForRecovery(job, retryPending: retrying[job.id] != nil) && belongs(job) {
             start(job.id)
         }
-        try? await scan(prepareOriginals:false)
     }
 
     @MainActor private func restoreTasks() async {
@@ -225,16 +237,38 @@ final class Transfers: NSObject, ObservableObject, URLSessionDownloadDelegate {
         active.formUnion(restored)
         let pending = await resumable.recover()
         active.formUnion(pending)
+        recoverLegacyPublications()
         if !pending.isEmpty { resumable.checkStalledRoutes() }
         for job in jobs where job.isStopped && active.contains(job.id) {
             cancelDownloadTasks(job.id)
         }
     }
 
+    @MainActor private func recoverLegacyPublications() {
+        let belongs = Self.currentComputerFilter()
+        for job in jobs where job.localName != nil && belongs(job) && !stopping.contains(job.id) && retrying[job.id] == nil {
+            guard let recovery = TransferRecovery.legacyPublication(job, in: Self.documents, active: active.contains(job.id)),
+                  !resumable.contains(job.id) else { continue }
+            switch recovery {
+            case .complete:
+                done(job.id)
+            case .retry:
+                guard let index = jobs.firstIndex(where: { $0.id == job.id }) else { continue }
+                try? FileManager.default.removeItem(at: resumeFile(job.id))
+                var queue = jobs
+                queue[index].localName = nil
+                queue[index].progress = 0
+                queue[index].phase = "Сохранённый файл недоступен. Повторите скачивание."
+                _ = applyQueueChange(queue)
+            }
+        }
+    }
+
     @MainActor func routeChanged() {
         // A freshly verified route can wake a network wait immediately, but
         // it must not bypass a busy server's Retry-After or a manual stop.
-        for job in jobs where Self.belongsToCurrentComputer(job) && job.asset == nil && job.phase == "Ожидание сети" {
+        let belongs = Self.currentComputerFilter()
+        for job in jobs where job.asset == nil && job.phase == "Ожидание сети" && belongs(job) {
             retrying.removeValue(forKey:job.id)?.cancel()
             retries.removeValue(forKey:job.id)
         }
@@ -453,9 +487,10 @@ final class Transfers: NSObject, ObservableObject, URLSessionDownloadDelegate {
     // Open the queue for either a newly accepted download or an existing item.
     func enqueueDownload(_ url:URL,_ name:String?) -> Bool {
         guard let location = Self.downloadLocation(url) else { return false }
+        let belongs = Self.currentComputerFilter()
         let existing = jobs.contains { job in
-            guard Self.belongsToCurrentComputer(job), !job.isFinished, job.hiddenFromQueue != true,
-                  let previousURL = job.downloadURL, let previous = Self.downloadLocation(previousURL) else { return false }
+            guard !job.isFinished, job.hiddenFromQueue != true, let previousURL = job.downloadURL,
+                  belongs(job), let previous = Self.downloadLocation(previousURL) else { return false }
             return previous.source == location.source && previous.path == location.path
         }
         if existing { return true }
@@ -568,8 +603,7 @@ final class Transfers: NSObject, ObservableObject, URLSessionDownloadDelegate {
         do {
             try Task.checkCancellation()
             if try await resumable.finishLocalDownload(job) {
-                update(id){$0.localName=String(id.prefix(8))+"-"+job.name}
-                done(id)
+                done(id, localName: TransferRecovery.downloadName(job))
                 return
             }
             let route = try await DiskRoutes.shared.resolve()
@@ -583,8 +617,8 @@ final class Transfers: NSObject, ObservableObject, URLSessionDownloadDelegate {
                     guard capability != nil else { throw DiskFailure.response(503) }
                     if try await resumable.advance(job,route:route) {
                         guard isRunnable(id) else { throw CancellationError() }
-                        if job.downloadURL != nil { update(id){$0.localName=String(id.prefix(8))+"-"+job.name} }
-                        done(id)
+                        let localName = job.downloadURL.map { _ in TransferRecovery.downloadName(job) }
+                        done(id, localName: localName)
                     }
                     return
                 }
@@ -662,10 +696,11 @@ final class Transfers: NSObject, ObservableObject, URLSessionDownloadDelegate {
         }
     }
 
-    private func done(_ id:String) {
+    private func done(_ id:String, localName: String? = nil) {
         markInactive(id)
         guard let index = jobs.firstIndex(where:{$0.id == id}), !jobs[index].isFinished else { return }
         var queue = jobs
+        if let localName { queue[index].localName = localName }
         queue[index].phase = "Готово"
         queue[index].progress = 1
         guard applyQueueChange(queue) else { return }
@@ -818,7 +853,7 @@ final class Transfers: NSObject, ObservableObject, URLSessionDownloadDelegate {
         guard let id=downloadTask.taskDescription,let job=jobs.first(where:{$0.id==id}),
               !job.isStopped,!job.isFinished,
               let reply=downloadTask.response as? HTTPURLResponse,(200..<300).contains(reply.statusCode),Self.sameHost(reply.url) else { return }
-        let name=String(id.prefix(8))+"-"+job.name
+        let name = TransferRecovery.downloadName(job)
         do {
             try FileManager.default.moveItem(at:location,to:Self.documents.appendingPathComponent(name))
             update(id){$0.localName=name}
@@ -880,8 +915,9 @@ final class Transfers: NSObject, ObservableObject, URLSessionDownloadDelegate {
     }
 
     private var pendingBackgroundJobs: [DiskJob] {
-        jobs.filter { job in
-            Self.belongsToCurrentComputer(job) && TransferRecovery.eligibleForRecovery(job, retryPending: false)
+        let belongs = Self.currentComputerFilter()
+        return jobs.filter { job in
+            TransferRecovery.eligibleForRecovery(job, retryPending: false) && belongs(job)
         }
     }
 
@@ -980,15 +1016,16 @@ final class Transfers: NSObject, ObservableObject, URLSessionDownloadDelegate {
             session.getAllTasks { continuation.resume(returning:$0.compactMap(\.taskDescription)) }
         }
         active.formUnion(taskIDs)
+        let belongs = Self.currentComputerFilter()
         var remaining=Self.automaticTransferLimit - jobs.filter {
-            Self.belongsToCurrentComputer($0) && $0.asset != nil && $0.phase != "Готово" && active.contains($0.id)
+            $0.asset != nil && $0.phase != "Готово" && active.contains($0.id) && belongs($0)
         }.count
         func current() -> Bool {
             defaults.bool(forKey:"photo-auto") && backupSettingsRevision == revision && route.companionID == PairedComputer.load()?.id
         }
 
         let previous = jobs.reversed().filter { job in
-            guard Self.belongsToCurrentComputer(job), job.asset != nil, !job.isFinished, !job.isStopped,
+            guard job.asset != nil, !job.isFinished, !job.isStopped, belongs(job),
                   !active.contains(job.id), retrying[job.id] == nil, let target=job.destination
             else { return false }
             return destinations.contains { $0.source == target.source && $0.path == target.path }

@@ -814,10 +814,12 @@ struct DiskScreen: View {
     }
 
     private var visibleTransfers: [DiskJob] {
-        transfers.jobs.filter { Transfers.belongsToCurrentComputer($0) && $0.hiddenFromQueue != true && transferDirection.includes($0) }
+        let belongs = Transfers.currentComputerFilter()
+        return transfers.jobs.filter { $0.hiddenFromQueue != true && transferDirection.includes($0) && belongs($0) }
     }
 
     private var queue: some View {
+        let visibleTransfers = self.visibleTransfers
         let removal = visibleTransfers.filter { transfersToRemove.contains($0.id) }
         return VStack(alignment: .leading, spacing: 2) {
             Text("Передача")
@@ -875,7 +877,8 @@ struct DiskScreen: View {
     }
 
     private var transferControls: some View {
-        VStack(alignment: .trailing, spacing: 4) {
+        let disableSelection = !selectingTransfers && visibleTransfers.isEmpty
+        return VStack(alignment: .trailing, spacing: 4) {
             if selectingTransfers { transferSelectionBar }
             HStack(spacing: 7) {
                 HStack(spacing: 0) {
@@ -914,8 +917,8 @@ struct DiskScreen: View {
                         if selectingTransfers { clearTransferSelection() }
                         else { selectingTransfers = true }
                     }
-                    .disabled(!selectingTransfers && visibleTransfers.isEmpty)
-                    .opacity(!selectingTransfers && visibleTransfers.isEmpty ? 0.4 : 1)
+                    .disabled(disableSelection)
+                    .opacity(disableSelection ? 0.4 : 1)
                 }
                 .padding(.horizontal, 2)
                 .frame(minHeight: 48)

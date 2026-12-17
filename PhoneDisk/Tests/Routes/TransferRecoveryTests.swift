@@ -78,6 +78,57 @@ final class TransferRecoveryTests: XCTestCase {
         }
     }
 
+    func testLegacyPublicationRecoversOnlyAnInactiveCurrentDownload() throws {
+        let documents = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: documents, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: documents) }
+        var job = DiskJob(id: "123456789012", name: "sample.bin", downloadURL: URL(string: "https://example.test/file"),
+                          phase: "Скачивание", localName: "12345678-sample.bin")
+        let file = documents.appendingPathComponent("12345678-sample.bin")
+        let bytes = Data([1, 2, 3])
+        try bytes.write(to: file)
+        XCTAssertEqual(TransferRecovery.legacyPublication(job, in: documents, active: false), .complete)
+        XCTAssertNil(TransferRecovery.legacyPublication(job, in: documents, active: true))
+        for phase in [DiskJob.stopped, DiskJob.verificationInterrupted, "Готово", "Ошибка", "Проверка файла"] {
+            job.phase = phase
+            XCTAssertNil(TransferRecovery.legacyPublication(job, in: documents, active: false))
+        }
+        job.phase = "Скачивание"
+        job.hiddenFromQueue = true
+        XCTAssertNil(TransferRecovery.legacyPublication(job, in: documents, active: false))
+        job.hiddenFromQueue = false
+        job.computerID = "other-computer"
+        XCTAssertNil(TransferRecovery.legacyPublication(job, in: documents, active: false))
+        job.computerID = nil
+        job.localName = nil
+        XCTAssertNil(TransferRecovery.legacyPublication(job, in: documents, active: false))
+        XCTAssertEqual(try Data(contentsOf: file), bytes)
+    }
+
+    func testLegacyPublicationRequiresTheExactRegularFileInDocuments() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let documents = directory.appendingPathComponent("Documents", isDirectory: true)
+        try FileManager.default.createDirectory(at: documents, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let outside = directory.appendingPathComponent("outside.bin")
+        try Data([42]).write(to: outside)
+        var job = DiskJob(id: "123456789012", name: "sample.bin", downloadURL: URL(string: "https://example.test/file"),
+                          phase: "Скачивание", localName: "12345678-sample.bin")
+        let file = documents.appendingPathComponent("12345678-sample.bin")
+        XCTAssertEqual(TransferRecovery.legacyPublication(job, in: documents, active: false), .retry)
+        try FileManager.default.createSymbolicLink(at: file, withDestinationURL: outside)
+        XCTAssertEqual(TransferRecovery.legacyPublication(job, in: documents, active: false), .retry)
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+        XCTAssertEqual(TransferRecovery.legacyPublication(job, in: documents, active: false), .retry)
+        job.localName = "../outside.bin"
+        XCTAssertEqual(TransferRecovery.legacyPublication(job, in: documents, active: false), .retry)
+        job.name = "child/../../outside.bin"
+        job.localName = "12345678-child/../../outside.bin"
+        XCTAssertEqual(TransferRecovery.legacyPublication(job, in: documents, active: false), .retry)
+        XCTAssertEqual(try Data(contentsOf: outside), Data([42]))
+    }
+
     func testTimingTracksRouteChangesAndRetriesButNotEveryChunk() {
         var timing = DownloadTiming()
         XCTAssertNil(timing.transferDuration)

@@ -8,6 +8,11 @@ enum TransferRecovery {
         case retry(after: Int)
     }
 
+    enum LegacyPublication: Equatable {
+        case complete
+        case retry
+    }
+
     static func action(network: URLError.Code?, status: Int?, attempt: Int,
                        hasRoute: Bool, automatic: Bool, canRenew: Bool,
                        retryAfter: Int? = nil) -> Action {
@@ -52,6 +57,30 @@ enum TransferRecovery {
         return [DiskJob.waiting, "Подготовка", "Выгрузка", "Проверка на ПК", "Восстанавливаю соединение",
                 "Ожидание сети", "Обновление входа", "Ожидание выбранного диска", "Уточнение версии файла",
                 "ПК занят. Повторю автоматически", "Ожидание службы передачи на ПК"].contains(job.phase)
+    }
+
+    static func downloadName(_ job: DiskJob) -> String {
+        String(job.id.prefix(8)) + "-" + job.name
+    }
+
+    static func legacyPublication(_ job: DiskJob, in documents: URL, active: Bool) -> LegacyPublication? {
+        guard !active, job.computerID == nil, job.asset == nil, job.hiddenFromQueue != true,
+              job.destination == nil, job.downloadURL != nil, job.phase == "Скачивание", let name = job.localName else { return nil }
+        guard name.utf8.elementsEqual(downloadName(job).utf8), !name.contains("/"), !name.contains("\\"),
+              !name.utf8.contains(0) else { return .retry }
+        let file = documents.appendingPathComponent(name, isDirectory: false)
+        let manager = FileManager.default
+        do {
+            // File attributes describe the directory entry itself, including symlinks.
+            let parent = try manager.attributesOfItem(atPath: documents.path)
+            guard parent[.type] as? FileAttributeType == .typeDirectory else { return .retry }
+            let attributes = try manager.attributesOfItem(atPath: file.path)
+            return attributes[.type] as? FileAttributeType == .typeRegular ? .complete : .retry
+        } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
+            return .retry
+        } catch {
+            return nil
+        }
     }
 
     /// A URLSession completion alone doesn't mean a file was committed.
