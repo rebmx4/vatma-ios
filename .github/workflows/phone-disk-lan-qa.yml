@@ -2,7 +2,7 @@ name: PhoneDisk routing QA
 
 on:
   push:
-    branches: [phone-disk/lan-priority]
+    branches: [phone-disk/lan-priority, phone-disk/prism-qa-20261217]
     paths:
       - "PhoneDisk/**"
       - ".github/workflows/phone-disk-lan-qa.yml"
@@ -52,12 +52,30 @@ jobs:
           xcrun simctl boot "$device" || true
           xcrun simctl bootstatus "$device" -b
           xcrun simctl keychain "$device" add-root-cert "$smoke/ca.crt"
-          python3 PhoneDisk/Tests/fixture.py "$smoke/upload.txt" "$smoke/server.crt" "$smoke/server.key" &
-          fixture=$!
-          trap 'kill "$fixture" 2>/dev/null || true' EXIT
-          curl --fail --silent --retry 8 --retry-connrefused --cacert "$smoke/ca.crt" https://127.0.0.1:18878/ > /dev/null
+          start_fixture() {
+            python3 PhoneDisk/Tests/fixture.py "$smoke/upload.txt" "$smoke/server.crt" "$smoke/server.key" "$@" &
+            fixture=$!
+            curl --fail --silent --retry 8 --retry-connrefused --cacert "$smoke/ca.crt" https://127.0.0.1:18878/ > /dev/null
+          }
+          stop_fixture() {
+            if [[ -n "${fixture:-}" ]]; then
+              kill "$fixture" 2>/dev/null || true
+              wait "$fixture" 2>/dev/null || true
+              fixture=""
+            fi
+          }
+          trap stop_fixture EXIT
+          start_fixture --v2-downloads
+          test_filters=(-only-testing:PhoneDiskUITests/TransferSmoke/testStopRetryAndRemoveDownload)
+          test_filters+=(-only-testing:PhoneDiskRouteTests)
           xcodebuild test -project PhoneDisk/PhoneDisk.xcodeproj -scheme PhoneDisk \
             -configuration Debug -destination "id=$device" -parallel-testing-enabled NO \
-            -derivedDataPath "$smoke/build" -only-testing:PhoneDiskRouteTests -only-testing:PhoneDiskUITests/TransferSmoke/testUploadDownloadAndPersistentQueue \
+            -derivedDataPath "$smoke/build" "${test_filters[@]}" CODE_SIGNING_ALLOWED=NO
+          stop_fixture
+          xcrun simctl uninstall "$device" "ru.atma.phonedisk"
+          start_fixture
+          xcodebuild test -project PhoneDisk/PhoneDisk.xcodeproj -scheme PhoneDisk \
+            -configuration Debug -destination "id=$device" -parallel-testing-enabled NO \
+            -derivedDataPath "$smoke/build" -only-testing:PhoneDiskUITests/TransferSmoke/testUploadDownloadAndPersistentQueue \
             CODE_SIGNING_ALLOWED=NO
           python3 -c 'from pathlib import Path; import sys; assert Path(sys.argv[1]).read_bytes() == b"PhoneDisk fixture bytes\n"' "$smoke/upload.txt"

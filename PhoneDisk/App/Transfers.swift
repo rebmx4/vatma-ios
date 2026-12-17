@@ -28,6 +28,22 @@ enum DiskFailure: LocalizedError {
 
 struct BackupDeferred: Error {}
 
+/// Preserve server back-pressure without changing the error seen by older endpoints.
+struct TransferBusy: LocalizedError {
+    let status: Int
+    let delay: Int
+    var errorDescription: String? { DiskFailure.response(status).errorDescription }
+
+    static func failure(_ response: HTTPURLResponse) -> Error {
+        let status = response.statusCode
+        if (status == 429 || status == 503),
+           let seconds = TransferRecovery.retryAfter(response.value(forHTTPHeaderField: "Retry-After")) {
+            return TransferBusy(status: status, delay: seconds)
+        }
+        return DiskFailure.response(status)
+    }
+}
+
 final class Transfers: NSObject, ObservableObject, URLSessionDownloadDelegate {
     static let shared = Transfers()
     static let base: URL = {
@@ -145,7 +161,10 @@ final class Transfers: NSObject, ObservableObject, URLSessionDownloadDelegate {
     }
 
     private func isRunnable(_ id:String) -> Bool {
-        jobs.contains { $0.id == id && Self.belongsToCurrentComputer($0) && !$0.isStopped && !$0.isFinished }
+        jobs.contains {
+            $0.id == id && !$0.isStopped && !$0.isFinished && !$0.canRetryDownload &&
+                $0.hiddenFromQueue != true && Self.belongsToCurrentComputer($0)
+        }
     }
 
     static func hasPriorityDownload(in jobs: [DiskJob], computerID: String?) -> Bool {
@@ -183,7 +202,8 @@ final class Transfers: NSObject, ObservableObject, URLSessionDownloadDelegate {
     func recover() {
         Task { @MainActor in
             await restoreTasks()
-            for job in jobs where Self.belongsToCurrentComputer(job) && job.asset == nil && !job.isFinished && !job.isStopped && !active.contains(job.id) {
+            for job in jobs where Self.belongsToCurrentComputer(job) && !active.contains(job.id) &&
+                TransferRecovery.eligibleForRecovery(job, retryPending: retrying[job.id] != nil) {
                 start(job.id)
             }
         }
@@ -191,7 +211,8 @@ final class Transfers: NSObject, ObservableObject, URLSessionDownloadDelegate {
 
     @MainActor func refreshQueue() async {
         await restoreTasks()
-        for job in jobs where Self.belongsToCurrentComputer(job) && job.asset == nil && !job.isStopped && !job.isFinished && !active.contains(job.id) && retrying[job.id] == nil {
+        for job in jobs where Self.belongsToCurrentComputer(job) && !active.contains(job.id) &&
+            TransferRecovery.eligibleForRecovery(job, retryPending: retrying[job.id] != nil) {
             start(job.id)
         }
         try? await scan(prepareOriginals:false)
@@ -211,6 +232,12 @@ final class Transfers: NSObject, ObservableObject, URLSessionDownloadDelegate {
     }
 
     @MainActor func routeChanged() {
+        // A freshly verified route can wake a network wait immediately, but
+        // it must not bypass a busy server's Retry-After or a manual stop.
+        for job in jobs where Self.belongsToCurrentComputer(job) && job.asset == nil && job.phase == "Ожидание сети" {
+            retrying.removeValue(forKey:job.id)?.cancel()
+            retries.removeValue(forKey:job.id)
+        }
         recover()
         syncDiagnostics()
     }
@@ -533,8 +560,7 @@ final class Transfers: NSObject, ObservableObject, URLSessionDownloadDelegate {
     }
 
     @MainActor private func beginTransfer(_ id:String) async {
-        guard !active.contains(id),let job=jobs.first(where:{$0.id==id}),Self.belongsToCurrentComputer(job),
-              !job.isFinished,!job.isStopped else { return }
+        guard !active.contains(id), isRunnable(id), let job=jobs.first(where:{$0.id==id}) else { return }
         if job.asset != nil && downloadHasPriority { deferBackup(id); return }
         active.insert(id)
         update(id){$0.phase=job.downloadURL == nil ? "Подготовка" : "Подготовка файла"}
@@ -650,6 +676,7 @@ final class Transfers: NSObject, ObservableObject, URLSessionDownloadDelegate {
             reading.confirmed = reading.total
             reading.inFlight = 0
             reading.bytesPerSecond = 0
+            reading.activeRequests = 0
             readings[id] = reading
         }
         try? FileManager.default.removeItem(at:stage(id))
@@ -711,25 +738,39 @@ final class Transfers: NSObject, ObservableObject, URLSessionDownloadDelegate {
     @MainActor private func waitForTransfer(_ id: String, _ error: Error) {
         markInactive(id)
         guard isRunnable(id) else { return }
-        if var reading = readings[id] { reading.bytesPerSecond = 0; reading.inFlight = 0; readings[id] = reading }
+        if var reading = readings[id] {
+            reading.bytesPerSecond = 0
+            reading.inFlight = 0
+            reading.activeRequests = 0
+            readings[id] = reading
+        }
         if case DiskFailure.verificationInterrupted = error {
             update(id) { $0.phase = DiskJob.verificationInterrupted }
             resumeBackupsAfterDownload()
             syncDiagnostics()
             return
         }
+        guard let job = jobs.first(where: { $0.id == id }) else { return }
         let number = retries[id,default:0]
+        let busy = error as? TransferBusy
         let errorCode: Int?
-        if case DiskFailure.response(let code) = error { errorCode = code } else { errorCode = nil }
+        if case DiskFailure.response(let code) = error { errorCode = code } else { errorCode = busy?.status }
         let networkError = error as? URLError
-        let retryNetwork = networkError.map { [.timedOut, .networkConnectionLost, .notConnectedToInternet,
-            .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed, .dataNotAllowed].contains($0.code) } ?? false
-        let retryLogin = errorCode == 401 && number == 0 && PairedComputer.load() == nil
-        let transient = retryNetwork || retryLogin || errorCode.map { [408,412,416,429,502,503,504].contains($0) } == true
-        let automaticDiskWait = errorCode == 404 && jobs.contains { $0.id == id && $0.asset != nil }
-        DiskDiagnostics.shared.record(.transferFailed, code: errorCode ?? (error as NSError).code)
+        let action = TransferRecovery.action(network: networkError?.code, status: errorCode, attempt: number,
+            hasRoute: DiskRoutes.shared.selected != nil || Self.base.host == "127.0.0.1",
+            automatic: job.asset != nil, canRenew: job.computerID == nil, retryAfter: busy?.delay)
+        DiskDiagnostics.shared.record(.transferFailed, code: errorCode ?? (error as NSError).code, jobID: id,
+                                      retries: number, confirmedBytes: readings[id]?.confirmed,
+                                      computerID: job.computerID ?? "legacy")
         syncDiagnostics()
-        guard (transient || automaticDiskWait), number < 6 else { failed(id,error.localizedDescription); return }
+        if action == .awaitRoute {
+            retrying.removeValue(forKey:id)?.cancel()
+            retries.removeValue(forKey:id)
+            update(id) { $0.phase = "Ожидание сети" }
+            Self.schedule()
+            return
+        }
+        guard case .retry(let delay) = action else { failed(id,error.localizedDescription); return }
         retries[id] = number + 1
         let status: String
         switch errorCode {
@@ -744,9 +785,15 @@ final class Transfers: NSObject, ObservableObject, URLSessionDownloadDelegate {
         Self.schedule()
         retrying[id]?.cancel()
         retrying[id] = Task { @MainActor [weak self] in
-            do { try await Task.sleep(for:.seconds(min(30,1 << number))) } catch { return }
-            guard let self else { return }
+            do { try await Task.sleep(for:.seconds(delay)) } catch { return }
+            guard let self, !Task.isCancelled else { return }
             self.retrying.removeValue(forKey:id)
+            guard self.isRunnable(id) else { return }
+            if job.downloadURL != nil, !self.active.contains(id) {
+                DiskDiagnostics.shared.record(.downloadRetry, code: errorCode ?? (error as NSError).code,
+                    jobID: id, retries: number + 1, confirmedBytes: self.readings[id]?.confirmed,
+                    computerID: job.computerID ?? "legacy")
+            }
             if self.jobs.first(where:{ $0.id == id })?.asset != nil {
                 await self.resumePart(id,nil)
             } else {
@@ -834,9 +881,7 @@ final class Transfers: NSObject, ObservableObject, URLSessionDownloadDelegate {
 
     private var pendingBackgroundJobs: [DiskJob] {
         jobs.filter { job in
-            Self.belongsToCurrentComputer(job) && job.asset == nil && !job.isStopped && !job.isFinished && job.hiddenFromQueue != true &&
-            [DiskJob.waiting,"Подготовка","Подготовка файла","Скачивание","Выгрузка","Проверка файла",
-             "Ожидание сети","Восстанавливаю соединение"].contains(job.phase)
+            Self.belongsToCurrentComputer(job) && TransferRecovery.eligibleForRecovery(job, retryPending: false)
         }
     }
 

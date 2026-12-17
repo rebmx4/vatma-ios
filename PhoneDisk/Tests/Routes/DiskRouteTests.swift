@@ -26,6 +26,24 @@ final class DiskRouteTests: XCTestCase {
         }
     }
 
+    func testVerifiedCapabilitiesNeverCrossComputersOrRoutes() throws {
+        let id = String(repeating: "2", count: 32)
+        let lan = try XCTUnwrap(DiskRoute.companion(id: id, host: "192.168.0.20", port: 18119))
+        let other = try XCTUnwrap(DiskRoute.companion(id: id, host: "192.168.0.30", port: 18119))
+        let remote = try XCTUnwrap(DiskRoute.companion(id: id, host: "100.70.1.8", port: 18119))
+        let local = DiskCapabilities(version: 2, serverId: id, lan: true, autoFinishUploads: true)
+        let tailnet = DiskCapabilities(version: 2, serverId: id, lan: false)
+        XCTAssertTrue(local.reusable(on: lan, selected: lan, serverID: id, age: .seconds(9)))
+        XCTAssertFalse(local.reusable(on: lan, selected: lan, serverID: id, age: .seconds(10)))
+        XCTAssertFalse(local.reusable(on: lan, selected: other, serverID: id, age: .zero))
+        XCTAssertFalse(local.reusable(on: lan, selected: nil, serverID: id, age: .zero))
+        XCTAssertFalse(local.reusable(on: lan, selected: lan, serverID: "another", age: .zero))
+        XCTAssertFalse(local.reusable(on: remote, selected: remote, serverID: id, age: .zero))
+        XCTAssertTrue(tailnet.reusable(on: remote, selected: remote, serverID: id, age: .seconds(2)))
+        XCTAssertFalse(tailnet.reusable(on: remote, selected: remote, serverID: id, age: .seconds(3)))
+        XCTAssertFalse(tailnet.reusable(on: .internet, selected: .internet, serverID: id, age: .zero))
+    }
+
     @MainActor func testHealthyLANDoesNotProbeTailscale() async throws {
         let lan = try XCTUnwrap(DiskRoute.local("10.250.21.246", port: 18113))
         let tailnet = try XCTUnwrap(DiskRoute.tailnetRoute("100.71.20.3", port: 18113))

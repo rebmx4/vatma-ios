@@ -1012,7 +1012,7 @@ struct DiskScreen: View {
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
                         .truncationMode(.middle)
-                    Text(transfers.stopping.contains(job.id) ? "Останавливаю…" : job.phase)
+                    Text(transferPhase(job))
                         .font(.caption)
                         .foregroundStyle(DiskPalette.muted)
                 }
@@ -1032,6 +1032,17 @@ struct DiskScreen: View {
             if !job.isFinished {
                 transferDetails(job)
             }
+        }
+    }
+
+    private func transferPhase(_ job: DiskJob) -> String {
+        if transfers.stopping.contains(job.id) { return "Останавливаю…" }
+        switch job.phase {
+        case "Подготовка файла": return "Подготавливаю скачивание"
+        case "Подготовка": return "Подготавливаю выгрузку"
+        case "Проверка файла": return "Проверяю SHA‑256 на iPhone"
+        case DiskJob.afterDownload: return "Автокопия ждёт завершения скачивания"
+        default: return job.phase
         }
     }
 
@@ -1165,33 +1176,64 @@ struct DiskScreen: View {
     private func transferDetails(_ job: DiskJob) -> some View {
         let reading = transfers.readings[job.id]
         let total = reading?.total ?? 0
-        let count = min(total, reading?.visibleBytes ?? 0)
-        let progress = total > 0 ? Double(count) / Double(total) : job.progress
-        let size = ByteCountFormatter.string(fromByteCount: count, countStyle: .file)
-        let totalSize = ByteCountFormatter.string(fromByteCount: total, countStyle: .file)
-        let speed = reading?.bytesPerSecond ?? 0
-        let left = total - count
-        var route = reading?.connection ?? "Маршрут · —"
-        if speed > 0 && left > 0 {
-            let seconds = Int(min(86400 * 7, ceil(Double(left) / speed)))
-            let eta = Duration.seconds(seconds).formatted(.units(allowed: [.hours, .minutes, .seconds],
-                                                                 width: .abbreviated, maximumUnitCount: 2))
-            route += " · \(eta)"
-        }
-        let rate = speed > 0 ? (speed / 1_000_000).formatted(.number.precision(.fractionLength(2))) : "—"
+        let active = !transfers.stopping.contains(job.id) && ["Скачивание", "Выгрузка"].contains(job.phase)
+        let requests = active ? reading?.activeRequests ?? 0 : 0
+        let count = max(0, min(total, (requests > 0 ? reading?.visibleBytes : reading?.confirmed) ?? 0))
+        let progress = total > 0 ? Double(count) / Double(total) : min(1, max(0, job.progress))
+        let speed = requests > 0 ? reading?.bytesPerSecond ?? 0 : 0
+        let showSpeed = speed.isFinite && speed > 0
+        let hasProgress = (active && total > 0) || progress > 0
+        let waitingForWork = ["Подготовка", "Подготовка файла", "Проверка файла", "Проверка на ПК"].contains(job.phase)
         return VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(total > 0 ? "\(Int(100 * progress))% · \(size) из \(totalSize)" : "—% · —")
-                Spacer(minLength: 3)
-                Text("\(rate) МБ/с")
-                    .fixedSize(horizontal: true, vertical: false)
+            if hasProgress {
+                let percent = "\(Int(100 * progress))%"
+                let size = ByteCountFormatter.string(fromByteCount: count, countStyle: .file)
+                let totalSize = ByteCountFormatter.string(fromByteCount: total, countStyle: .file)
+                let amount = total > 0 ? "\(percent) · \(size) из \(totalSize)" : percent
+                if showSpeed {
+                    let rate = (speed / 1_000_000).formatted(.number.precision(.fractionLength(2)))
+                    ViewThatFits(in: .horizontal) {
+                        HStack {
+                            Text(amount).fixedSize()
+                            Spacer(minLength: 8)
+                            Text("\(rate) МБ/с").fixedSize()
+                        }
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(amount)
+                            Text("\(rate) МБ/с")
+                        }
+                    }
+                } else {
+                    Text(amount)
+                }
             }
-            ProgressView(value: progress).tint(DiskPalette.accent)
-            Text(route)
+            if waitingForWork || (active && total == 0 && progress == 0) {
+                ProgressView().tint(DiskPalette.accent)
+            } else if hasProgress {
+                ProgressView(value: progress).tint(DiskPalette.accent)
+            }
+            if requests > 0, let reading {
+                Text("\(reading.connection) · \(transferRequestCount(requests))")
+                if showSpeed && total > count {
+                    let seconds = Int(min(86400 * 7, ceil(Double(total - count) / speed)))
+                    let time = Duration.seconds(seconds).formatted(.units(allowed: [.hours, .minutes, .seconds],
+                                                                          width: .abbreviated, maximumUnitCount: 2))
+                    Text("Осталось \(time)")
+                }
+            }
         }
         .font(.caption)
         .foregroundStyle(DiskPalette.muted)
         .monospacedDigit()
-        .lineLimit(1)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func transferRequestCount(_ count: Int) -> String {
+        if (11...14).contains(count % 100) { return "\(count) запросов" }
+        switch count % 10 {
+        case 1: return "\(count) запрос"
+        case 2...4: return "\(count) запроса"
+        default: return "\(count) запросов"
+        }
     }
 }

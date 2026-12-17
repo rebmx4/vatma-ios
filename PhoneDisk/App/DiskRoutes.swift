@@ -132,6 +132,11 @@ struct DiskCapabilities: Decodable {
     var serverId: String
     var lan: Bool
     var autoFinishUploads: Bool?
+
+    func reusable(on route: DiskRoute, selected: DiskRoute?, serverID: String?, age: Duration) -> Bool {
+        route.address != nil && route == selected && version == 2 && serverId == serverID &&
+            route.isLocal == lan && age >= .zero && age < .seconds(route.isLocal ? 10 : 3)
+    }
 }
 
 struct DiskRouteAdvertisement: Decodable {
@@ -192,6 +197,7 @@ final class DiskRoutes: NSObject, ObservableObject, URLSessionTaskDelegate {
     private var generation = 0
     private let clock = ContinuousClock()
     private var verifiedAt: ContinuousClock.Instant?
+    private var verifiedCapabilities: DiskCapabilities?
     private let serverKey = "phone-disk-server-identity"
     private let localKey = "phone-disk-last-local-route"
 
@@ -292,6 +298,7 @@ final class DiskRoutes: NSObject, ObservableObject, URLSessionTaskDelegate {
         guard monitor != nil else { return }
         generation += 1
         verifiedAt = nil
+        verifiedCapabilities = nil
         selection?.cancel()
         selection = nil
         _ = select()
@@ -303,9 +310,11 @@ final class DiskRoutes: NSObject, ObservableObject, URLSessionTaskDelegate {
         recheck = nil
         let revision = generation
         let task = Task<DiskRoute?, Never> { @MainActor in
-            let route = await reachableRoute()
+            let verified = await reachableRoute()
             guard !Task.isCancelled, generation == revision else { return nil }
+            let route = verified?.route
             verifiedAt = route == nil ? nil : clock.now
+            verifiedCapabilities = verified?.capabilities
             selection = nil
             if selected != route { selected = route }
             if let route { updateTailnet(from: route) }
@@ -344,7 +353,7 @@ final class DiskRoutes: NSObject, ObservableObject, URLSessionTaskDelegate {
         }
     }
 
-    @MainActor private func reachableRoute() async -> DiskRoute? {
+    @MainActor private func reachableRoute() async -> (route: DiskRoute, capabilities: DiskCapabilities)? {
         let paired = PairedComputer.load()
         guard paired != nil || PairedComputer.hasLegacyComputer else { return nil }
         var local: [DiskRoute] = []
@@ -377,21 +386,25 @@ final class DiskRoutes: NSObject, ObservableObject, URLSessionTaskDelegate {
         }
         if let verified, verified != fallback, !fallbacks.contains(verified) { fallbacks.append(verified) }
         if let fallback { fallbacks.append(fallback) }
+        var accepted: DiskCapabilities?
         let route = await Self.firstReachable(local: Array(local.prefix(3)), fallbacks: fallbacks) { route in
             // Check TLS and the expected PC before sending a bearer token. A known
             // address must still reach the sign-in screen after a token expires.
-            guard (try? await self.capabilities(route)) != nil else { return false }
+            guard let result = try? await self.fetchCapabilities(route) else { return false }
             if route.isTailnet, route != fallback, route != verified, let discovery {
                 guard let result = try? await self.advertisement(on: route, discovery: discovery),
                       result.tailnetRoute(for: discovery.serverID, via: route) == route else { return false }
             }
+            accepted = result
             return true
         }
+        guard !Task.isCancelled else { return nil }
         if let route, route.isLocal { UserDefaults.standard.set(route.identifier, forKey: localKey) }
         if let route, route.isTailnet, route != fallback, let discovery {
             UserDefaults.standard.set(route.identifier, forKey: discovery.storageKey + ".verified")
         }
-        return route
+        guard let route, let accepted else { return nil }
+        return (route, accepted)
     }
 
     @MainActor static func firstReachable(local: [DiskRoute], fallbacks: [DiskRoute],
@@ -470,6 +483,22 @@ final class DiskRoutes: NSObject, ObservableObject, URLSessionTaskDelegate {
     }
 
     @MainActor func capabilities(_ route: DiskRoute) async throws -> DiskCapabilities? {
+        // A successful route probe already obtained this response. Reuse it
+        // for transfers on exactly that PC until the route needs revalidation.
+        if selection == nil, let verifiedAt, let verifiedCapabilities {
+            let computer = PairedComputer.load()
+            let expectedID = computer?.id ?? (PairedComputer.hasLegacyComputer ?
+                UserDefaults.standard.string(forKey: serverKey) : nil)
+            if computer?.id == route.companionID,
+               verifiedCapabilities.reusable(on: route, selected: selected, serverID: expectedID,
+                                              age: verifiedAt.duration(to: clock.now)) {
+                return verifiedCapabilities
+            }
+        }
+        return try await fetchCapabilities(route)
+    }
+
+    @MainActor private func fetchCapabilities(_ route: DiskRoute) async throws -> DiskCapabilities? {
         let url = Transfers.address("/api/v2/capabilities")
         let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: route == .internet ? 10 : 2)
         let (data, response) = try await self.data(request, route: route)

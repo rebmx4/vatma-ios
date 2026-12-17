@@ -1,3 +1,4 @@
+import CryptoKit
 import XCTest
 @testable import PhoneDisk
 
@@ -5,12 +6,29 @@ final class DownloadSchedulingTests: XCTestCase {
     private let size: Int64 = 268_713_087
     private let checkpoint: Int64 = 67_108_864
 
-    func testOneBackgroundRequestForTheWholeLANFile() {
+    func testOrdinaryLANFilesStillUseOneBackgroundRequest() {
         var receipt = TransferReceipt(size: size, sha256: "version", partSize: checkpoint)
         ResumableTransfers.planDownload(&receipt, tailnet: false)
         XCTAssertEqual(ResumableTransfers.downloadRange(receipt, tailnet: false), "bytes=0-")
         XCTAssertEqual(ResumableTransfers.downloadEnd(receipt, tailnet: false), size)
         XCTAssertEqual(ResumableTransfers.downloadEnd(receipt, tailnet: false, legacy: true), checkpoint)
+        receipt.size = 2 * 1024 * 1024 * 1024
+        ResumableTransfers.planDownload(&receipt, tailnet: false)
+        XCTAssertEqual(ResumableTransfers.downloadRange(receipt, tailnet: false), "bytes=0-")
+    }
+
+    func testLargeFileUsesLastConfirmedOffsetAcrossBothRouteChanges() {
+        var receipt = TransferReceipt(size: 3_000_000_000, sha256: "version", partSize: checkpoint)
+        ResumableTransfers.planDownload(&receipt, tailnet: false)
+        XCTAssertEqual(ResumableTransfers.downloadRange(receipt, tailnet: false), "bytes=0-536870911")
+        receipt.confirmed = ResumableTransfers.downloadEnd(receipt, tailnet: false)
+        ResumableTransfers.planDownload(&receipt, tailnet: true)
+        XCTAssertEqual(ResumableTransfers.downloadRange(receipt, tailnet: true), "bytes=536870912-553648127")
+        receipt.confirmed = ResumableTransfers.downloadEnd(receipt, tailnet: true)
+        ResumableTransfers.planDownload(&receipt, tailnet: false)
+        XCTAssertEqual(ResumableTransfers.downloadRange(receipt, tailnet: false), "bytes=553648128-1090519039")
+        receipt.confirmed = receipt.size - 1
+        XCTAssertEqual(ResumableTransfers.downloadRange(receipt, tailnet: false), "bytes=2999999999-2999999999")
     }
 
     func testOldReceiptAndInflightPartKeepTheirConfirmedData() throws {
@@ -41,6 +59,107 @@ final class DownloadSchedulingTests: XCTestCase {
         receipt.confirmed = 4 * checkpoint
         XCTAssertEqual(ResumableTransfers.downloadRange(receipt, tailnet: false), "bytes=268435456-268713086")
         XCTAssertEqual(ResumableTransfers.downloadEnd(receipt, tailnet: false), size)
+    }
+
+    func testNativeResumeRequiresTheOriginalURLCredentialVersionAndRange() throws {
+        let lan = try XCTUnwrap(URL(string: "https://192.168.1.10:18117/api/v2/file?source=photos-c&path=/movie.mov"))
+        let tailnet = try XCTUnwrap(URL(string: "https://100.98.0.10:18117/api/v2/file?source=photos-c&path=/movie.mov"))
+        var receipt = TransferReceipt(size: size, sha256: "version", partSize: checkpoint,
+                                      confirmed: checkpoint, etag: "\"version\"")
+        ResumableTransfers.planDownload(&receipt, tailnet: false)
+        let authorization = "Bearer original"
+        let fingerprint = SHA256.hash(data: Data(authorization.utf8)).map { String(format:"%02x", Int($0)) }.joined()
+        let resume = ResumableTransfers.DownloadResume(url: lan, etag: "\"version\"", start: checkpoint,
+            range: "bytes=67108864-", authorization: fingerprint, data: Data([1]))
+        var request = URLRequest(url: lan)
+        request.setValue(authorization, forHTTPHeaderField: "Authorization")
+        XCTAssertTrue(resume.matches(request, receipt: receipt, tailnet: false))
+        XCTAssertFalse(resume.matches(request, receipt: receipt, tailnet: true))
+        request.url = tailnet
+        XCTAssertFalse(resume.matches(request, receipt: receipt, tailnet: true))
+        request.url = lan
+        request.setValue("Bearer different", forHTTPHeaderField: "Authorization")
+        XCTAssertFalse(resume.matches(request, receipt: receipt, tailnet: false))
+        request.setValue(authorization, forHTTPHeaderField: "Authorization")
+        receipt.confirmed += 1
+        XCTAssertFalse(resume.matches(request, receipt: receipt, tailnet: false))
+        receipt.confirmed = checkpoint
+        receipt.etag = "\"new-version\""
+        XCTAssertFalse(resume.matches(request, receipt: receipt, tailnet: false))
+    }
+
+    func testChangedObjectCannotReuseAReceiptOrAppendAResponse() throws {
+        let stored = TransferReceipt(size: 10, sha256: "old", partSize: 5, confirmed: 5, etag: "\"old\"")
+        var advertised = TransferReceipt(size: 10, sha256: "old", partSize: 4, etag: "\"old\"")
+        XCTAssertTrue(stored.matchesDownload(advertised))
+        advertised.size = 11
+        XCTAssertFalse(stored.matchesDownload(advertised))
+        advertised.size = 10
+        advertised.sha256 = "changed"
+        XCTAssertFalse(stored.matchesDownload(advertised))
+        advertised.etag = "\"changed\""
+        XCTAssertFalse(stored.matchesDownload(advertised))
+        let changed = try response(206, headers: ["ETag": "\"changed\"", "Content-Range": "bytes 5-9/10"])
+        XCTAssertThrowsError(try ResumableTransfers.validateDownloadResponse(changed, receipt: stored, end: 10, resumed: false)) {
+            guard case DiskFailure.response(412) = $0 else { return XCTFail("Expected version mismatch, got \($0)") }
+        }
+    }
+
+    func testOnlyExpectedHTTPResponsesCanAdvanceAnOffset() throws {
+        var receipt = TransferReceipt(size: 10, sha256: "file", partSize: 5, confirmed: 5, etag: "\"file\"")
+        let valid = try response(206, headers: ["ETag": "\"file\"", "Content-Range": "bytes 5-9/10"])
+        XCTAssertNoThrow(try ResumableTransfers.validateDownloadResponse(valid, receipt: receipt, end: 10, resumed: false))
+        let shifted = try response(206, headers: ["ETag": "\"file\"", "Content-Range": "bytes 7-9/10"])
+        XCTAssertThrowsError(try ResumableTransfers.validateDownloadResponse(shifted, receipt: receipt, end: 10, resumed: false))
+        XCTAssertNoThrow(try ResumableTransfers.validateDownloadResponse(shifted, receipt: receipt, end: 10, resumed: true))
+        let wrongSize = try response(206, headers: ["ETag": "\"file\"", "Content-Range": "bytes 5-9/11"])
+        XCTAssertThrowsError(try ResumableTransfers.validateDownloadResponse(wrongSize, receipt: receipt, end: 10, resumed: true))
+        let wrongMetadata = try response(206, headers: ["ETag": "\"file\"", "Content-Range": "bytes 5-9/10", "X-File-Size": "11"])
+        XCTAssertThrowsError(try ResumableTransfers.validateDownloadResponse(wrongMetadata, receipt: receipt, end: 10, resumed: false))
+        let invalidRange = try response(416, headers: ["ETag": "\"file\"", "Content-Range": "bytes */10"])
+        XCTAssertThrowsError(try ResumableTransfers.validateDownloadResponse(invalidRange, receipt: receipt, end: 10, resumed: false)) {
+            guard case DiskFailure.response(416) = $0 else { return XCTFail("Expected HTTP 416, got \($0)") }
+        }
+        let whole = try response(200, headers: ["ETag": "\"file\""])
+        XCTAssertThrowsError(try ResumableTransfers.validateDownloadResponse(whole, receipt: receipt, end: 10, resumed: false))
+        receipt.confirmed = 0
+        XCTAssertThrowsError(try ResumableTransfers.validateDownloadResponse(whole, receipt: receipt, end: 5, resumed: false))
+        XCTAssertNoThrow(try ResumableTransfers.validateDownloadResponse(whole, receipt: receipt, end: 10, resumed: false))
+    }
+
+    func testRecoveryTrimsUncommittedBytesAndRestartsIfCommittedBytesAreMissing() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let partial = directory.appendingPathComponent("partial")
+        let range = directory.appendingPathComponent("range")
+        let ledger = try TransferLedger(directory)
+        let id = "download"
+        var receipt = TransferReceipt(size: 4, sha256: "file", partSize: 2, confirmed: 2, etag: "\"file\"")
+        try ledger.write(id, receipt)
+        try Data([1, 2, 99]).write(to: partial)
+        try ResumableTransfers.recoverDownloadProgress(&receipt, at: partial)
+        XCTAssertEqual(try Data(contentsOf: partial), Data([1, 2]))
+        XCTAssertEqual(receipt.confirmed, 2)
+        try Data([3]).write(to: range)
+        XCTAssertThrowsError(try ResumableTransfers.prepareDownloadWrite(from: range, to: partial, start: 2, end: 4))
+        XCTAssertEqual(try Data(contentsOf: partial), Data([1, 2]))
+        try Data([3, 4]).write(to: range)
+        try ResumableTransfers.prepareDownloadWrite(from: range, to: partial, start: 2, end: 4)
+        XCTAssertEqual(try ledger.read(id)?.confirmed, 2)
+        XCTAssertEqual(try Data(contentsOf: partial), Data([1, 2, 3, 4]))
+        receipt = try XCTUnwrap(ledger.read(id))
+        try ResumableTransfers.recoverDownloadProgress(&receipt, at: partial)
+        XCTAssertEqual(try Data(contentsOf: partial), Data([1, 2]))
+        try Data([1]).write(to: partial)
+        try ResumableTransfers.recoverDownloadProgress(&receipt, at: partial)
+        XCTAssertEqual(receipt.confirmed, 0)
+        XCTAssertEqual(try Data(contentsOf: partial), Data())
+    }
+
+    private func response(_ status: Int, headers: [String: String]) throws -> HTTPURLResponse {
+        let url = try XCTUnwrap(URL(string: "https://example.test/api/v2/file"))
+        return try XCTUnwrap(HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers))
     }
 
     func testBackupsWaitForLastManualDownloadOnSameComputerOnly() throws {

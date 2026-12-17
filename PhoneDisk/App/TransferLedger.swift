@@ -12,6 +12,10 @@ struct TransferReceipt: Codable {
     var boundedDownload: Bool?
     var needsBoundedRetry: Bool?
     var verificationInProgress: Bool?
+
+    func matchesDownload(_ other: TransferReceipt) -> Bool {
+        etag != nil && etag == other.etag && sha256 == other.sha256 && size == other.size
+    }
 }
 
 final class TransferLedger {
