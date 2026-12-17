@@ -267,7 +267,9 @@ final class ResumableTransfers: NSObject, URLSessionDownloadDelegate {
                     let data: Data? = await withCheckedContinuation { continuation in
                         download.cancel(byProducingResumeData: { continuation.resume(returning:$0) })
                     }
-                    if let data, let slice = Slice(task) { saveResume(data,task,slice) }
+                    if let data, let slice = Slice(task), let route = route(for:session) {
+                        saveResume(data,task,slice,route:route)
+                    }
                 } else { task.cancel() }
             }
         }
@@ -632,6 +634,9 @@ final class ResumableTransfers: NSObject, URLSessionDownloadDelegate {
         if resume == nil {
             Self.planDownload(&receipt, tailnet: transferRoute.isTailnet)
             try ledger.write(job.id, receipt)
+        } else if transferRoute.isTailnet, receipt.needsBoundedRetry == true {
+            receipt.needsBoundedRetry = nil
+            try ledger.write(job.id, receipt)
         }
         request.setValue(Self.downloadRange(receipt, tailnet: transferRoute.isTailnet),forHTTPHeaderField:"Range")
         request.setValue(etag,forHTTPHeaderField:"If-Range")
@@ -656,12 +661,19 @@ final class ResumableTransfers: NSObject, URLSessionDownloadDelegate {
     }
 
     static func planDownload(_ receipt: inout TransferReceipt, tailnet: Bool) {
-        // Background wakeups throttle successive tasks. Keep ordinary LAN
-        // transfers in one request and checkpoint very large files.
-        let largeLANFile = !tailnet && receipt.size > 2 * 1024 * 1024 * 1024
+        // Successive background tasks can be delayed. Checkpoint LAN only
+        // after a failed request that the daemon cannot resume.
+        if tailnet { receipt.needsBoundedRetry = nil }
         receipt.partSize = downloadBlockSize(tailnet: tailnet)
-        receipt.boundedDownload = tailnet || largeLANFile || receipt.needsBoundedRetry == true
-        if largeLANFile && receipt.needsBoundedRetry != true { receipt.partSize = 512 * 1024 * 1024 }
+        receipt.boundedDownload = tailnet || receipt.needsBoundedRetry == true
+        if receipt.needsBoundedRetry == true, receipt.size > 2 * 1024 * 1024 * 1024 {
+            receipt.partSize = 512 * 1024 * 1024
+        }
+    }
+
+    static func confirmDownloadProgress(_ receipt: inout TransferReceipt, end: Int64) {
+        receipt.confirmed = end
+        receipt.needsBoundedRetry = nil
     }
 
     static func downloadEnd(_ receipt: TransferReceipt, tailnet: Bool, legacy: Bool = false) -> Int64 {
@@ -678,6 +690,10 @@ final class ResumableTransfers: NSObject, URLSessionDownloadDelegate {
     static func downloadBlockSize(tailnet: Bool) -> Int64 {
         // More frequent checkpoints over a potentially metered remote link.
         (tailnet ? 16 : 64) * 1024 * 1024
+    }
+
+    enum DownloadPayloadError: Error {
+        case invalidResume
     }
 
     static func recoverDownloadProgress(_ receipt: inout TransferReceipt, at partial: URL) throws {
@@ -707,7 +723,10 @@ final class ResumableTransfers: NSObject, URLSessionDownloadDelegate {
               reply.value(forHTTPHeaderField:"X-File-Size").map({ Int64($0) == receipt.size }) != false
         else { throw DiskFailure.response(412) }
         if reply.statusCode == 200 {
-            guard start == 0, end == receipt.size else { throw DiskFailure.response(412) }
+            guard start == 0, end == receipt.size else {
+                if resumed { throw DownloadPayloadError.invalidResume }
+                throw DiskFailure.response(412)
+            }
             return
         }
         let replyRange = reply.value(forHTTPHeaderField:"Content-Range") ?? ""
@@ -716,23 +735,25 @@ final class ResumableTransfers: NSObject, URLSessionDownloadDelegate {
         if replyRange == prefix + String(start) + suffix { return }
         // A resumed task can report the last segment's range while delivering
         // the whole requested interval. The staged file must still have its full length.
-        guard resumed, replyRange.hasPrefix(prefix), replyRange.hasSuffix(suffix),
+        guard resumed else { throw DiskFailure.rejected }
+        guard replyRange.hasPrefix(prefix), replyRange.hasSuffix(suffix),
               let resumedStart = Int64(replyRange.dropFirst(prefix.count).dropLast(suffix.count)),
-              resumedStart >= start, resumedStart < end else { throw DiskFailure.rejected }
+              resumedStart >= start, resumedStart < end else { throw DownloadPayloadError.invalidResume }
     }
 
-    static func prepareDownloadWrite(from range: URL, to partial: URL, start: Int64, end: Int64) throws {
+    static func prepareDownloadWrite(from range: URL, to partial: URL, start: Int64, end: Int64, resumed: Bool = false) throws {
         try Task.checkCancellation()
+        let lengthError: Error = resumed ? DownloadPayloadError.invalidResume : DiskFailure.rejected
         if start == 0 {
             let file = try FileHandle(forWritingTo:range)
             defer { try? file.close() }
-            guard try file.seekToEnd() == UInt64(end) else { throw DiskFailure.rejected }
+            guard try file.seekToEnd() == UInt64(end) else { throw lengthError }
             try file.synchronize()
             return
         }
         let input = try FileHandle(forReadingFrom:range)
         defer { try? input.close() }
-        guard try input.seekToEnd() == UInt64(end - start) else { throw DiskFailure.rejected }
+        guard try input.seekToEnd() == UInt64(end - start) else { throw lengthError }
         try input.seek(toOffset:0)
         let output = try FileHandle(forWritingTo:partial)
         defer { try? output.close() }
@@ -742,7 +763,7 @@ final class ResumableTransfers: NSObject, URLSessionDownloadDelegate {
             try Task.checkCancellation()
             let count = Int(min(remaining, 1024 * 1024))
             let written = try autoreleasepool {
-                guard let bytes = try input.read(upToCount:count), !bytes.isEmpty else { throw DiskFailure.rejected }
+                guard let bytes = try input.read(upToCount:count), !bytes.isEmpty else { throw lengthError }
                 try output.write(contentsOf:bytes)
                 return bytes.count
             }
@@ -861,7 +882,7 @@ final class ResumableTransfers: NSObject, URLSessionDownloadDelegate {
             try FileManager.default.setAttributes([.protectionKey:FileProtectionType.completeUntilFirstUserAuthentication],
                                                   ofItemAtPath:staged.path)
             let operation = Task.detached(priority:.utility) {
-                try Self.prepareDownloadWrite(from:staged,to:partial,start:slice.start,end:end)
+                try Self.prepareDownloadWrite(from:staged,to:partial,start:slice.start,end:end,resumed:slice.resumed)
             }
             downloadWrites[key] = DownloadWrite(receipt:receipt,end:end,operation:operation)
         } catch { downloadErrors[key] = error }
@@ -874,7 +895,7 @@ final class ResumableTransfers: NSObject, URLSessionDownloadDelegate {
             _ = try FileManager.default.replaceItemAt(incoming(slice.id),withItemAt:stagedRange(slice.id),
                                                       backupItemName:nil,options:.usingNewMetadataOnly)
         }
-        receipt.confirmed = pending.end
+        Self.confirmDownloadProgress(&receipt, end:pending.end)
         try ledger.write(slice.id,receipt)
         if pending.end == receipt.size {
             let timing = downloadTimings.removeValue(forKey:slice.id)
@@ -946,16 +967,6 @@ final class ResumableTransfers: NSObject, URLSessionDownloadDelegate {
                 result = URLError(.networkConnectionLost)
             }
         }
-        if !routeCancellation, task is URLSessionDownloadTask, let error = error as? URLError, isRunnable?(slice.id) == true {
-            // A failing resume response must be discarded, even if Foundation returns it again.
-            if !slice.resumed, let blob = (error as NSError).userInfo[NSURLSessionDownloadTaskResumeData] as? Data {
-                saveResume(blob,task,slice)
-            } else if error.code != .cancelled, let ledger, var receipt = try? ledger.read(slice.id) {
-                // On routes where iOS cannot supply resume data, checkpoint smaller ranges.
-                receipt.needsBoundedRetry = true
-                try? ledger.write(slice.id,receipt)
-            }
-        }
         if let reply = task.response as? HTTPURLResponse {
             if !route.acceptsBackgroundURL(reply.url) { result = DiskFailure.rejected }
             else if !(200..<300).contains(reply.statusCode) {
@@ -968,6 +979,23 @@ final class ResumableTransfers: NSObject, URLSessionDownloadDelegate {
                 // Keep this part visible until the next manifest replaces local estimates.
                 bytesInFlight[slice.id,default:[:]][key] = min(receipt.partSize,receipt.size-slice.start*receipt.partSize)
                 report(slice.id,receipt,route)
+            }
+        }
+        if !routeCancellation, task is URLSessionDownloadTask, isRunnable?(slice.id) == true {
+            if error == nil, slice.resumed, result is DownloadPayloadError {
+                // The same blob cannot safely reconstruct this range. Retry one
+                // fresh request from the committed offset via the normal backoff.
+                try? FileManager.default.removeItem(at:resumeFile(slice.id))
+                result = URLError(.networkConnectionLost)
+            }
+            if let failure = result as? URLError, failure.code != .cancelled {
+                let blob = (error as NSError?)?.userInfo[NSURLSessionDownloadTaskResumeData] as? Data
+                let saved = !slice.resumed && (blob.map { saveResume($0,task,slice,route:route) } ?? false)
+                if route.isLocal, !saved, let ledger, var receipt = try? ledger.read(slice.id),
+                   receipt.confirmed == slice.start {
+                    receipt.needsBoundedRetry = true
+                    try? ledger.write(slice.id,receipt)
+                }
             }
         }
         if let error = error as? URLError, error.code != .cancelled, isRunnable?(slice.id) != false {
@@ -999,15 +1027,23 @@ final class ResumableTransfers: NSObject, URLSessionDownloadDelegate {
         }
     }
 
-    private func saveResume(_ blob: Data,_ task: URLSessionTask,_ slice: Slice) {
+    @discardableResult
+    private func saveResume(_ blob: Data,_ task: URLSessionTask,_ slice: Slice,route: DiskRoute) -> Bool {
         guard let request = task.originalRequest, let url = request.url,
               let receipt = try? ledger?.read(slice.id), let etag = receipt.etag,
               receipt.confirmed == slice.start,
-              request.value(forHTTPHeaderField:"If-Range") == etag else { return }
+              route.acceptsBackgroundURL(url),
+              request.value(forHTTPHeaderField:"If-Range") == etag,
+              let authorization = request.value(forHTTPHeaderField:"Authorization") else { return false }
         let value = DownloadResume(url:url,etag:etag,start:slice.start,range:request.value(forHTTPHeaderField:"Range"),
-            authorization:request.value(forHTTPHeaderField:"Authorization").map(Self.authorizationFingerprint),data:blob)
-        if let data = try? PropertyListEncoder().encode(value) {
-            try? data.write(to:resumeFile(slice.id),options:[.atomic,.completeFileProtectionUntilFirstUserAuthentication])
+            authorization:Self.authorizationFingerprint(authorization),data:blob)
+        guard value.matches(request, receipt:receipt, tailnet:route.isTailnet) else { return false }
+        do {
+            try PropertyListEncoder().encode(value).write(to:resumeFile(slice.id),
+                options:[.atomic,.completeFileProtectionUntilFirstUserAuthentication])
+            return true
+        } catch {
+            return false
         }
     }
 
