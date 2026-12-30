@@ -1,4 +1,8 @@
 export default {
+  "Поисковая система": "Mecanismo de busca",
+  "Аккаунт": "Conta",
+  "Редактировать": "Editar",
+  "Язык": "Idioma",
   "Стеклянная тема": "Tema de vidro",
   "Аккаунт ATMA": "Conta ATMA",
   "Переместить": "Mover",

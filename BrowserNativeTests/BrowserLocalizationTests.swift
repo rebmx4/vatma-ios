@@ -61,8 +61,17 @@ final class BrowserLocalizationTests: XCTestCase {
         defer { fixture.close() }
         _ = try await fixture.start()
         let ui = try XCTUnwrap(fixture.controller.ui)
-        _ = try await fixture.rpc("panel", body: ["panel": "appearance"])
+        _ = try await fixture.rpc("panel", body: ["panel": "settings"])
         try await fixture.wait("!!document.getElementById('interface-language')", in: ui)
+
+        let layout = try await fixture.script("""
+            const cards = Array.from(document.querySelectorAll('#sheet-content > .setting-card'));
+            return cards.map(card => Array.from(card.children, row =>
+                row.id || row.querySelector('select')?.id).join(',')).join('|');
+            """, in: ui, arguments: [:]) as? String
+        XCTAssertEqual(layout, "settings-new-tab,open-appearance,search-engine,open-atma-account,settings-edit|" +
+            "open-incognito,open-private-desktop|open-history,open-downloads,open-cookies-settings|" +
+            "open-support,interface-language,open-about,open-privacy")
 
         let languages = [
             ("en", "Home"), ("es", "Inicio"), ("de", "Startseite"), ("fr", "Accueil"), ("pt-BR", "Início"),

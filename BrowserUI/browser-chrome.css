@@ -211,11 +211,11 @@ body[data-theme] .overlay:is([data-panel=edit],[data-panel=add]) .sheet {
 }
 body[data-theme] .overlay[data-panel=private-device] .sheet { width:calc(100% - 24px) }
 body[data-theme] .overlay[data-panel=private-device] .sheet-header h1 { font-size:calc(17px * var(--text-scale,1)) }
-body[data-theme] .overlay[data-panel=desktop-menu] .sheet {
-  width:min(290px,calc(100% - 24px)); margin:12px 12px max(12px,env(safe-area-inset-bottom)) auto;
-}
-body[data-theme] .overlay[data-panel=desktop-menu] .setting-row { border:0; border-radius:14px; background:transparent; min-height:44px }
-body[data-theme] .overlay[data-panel=desktop-menu] .setting-row:active { background:var(--chrome-active) }
+body[data-theme] .overlay[data-panel=settings] .setting-row > svg { flex:none }
+body[data-theme] .overlay[data-panel=settings] .setting-row > span { min-width:0; overflow-wrap:anywhere }
+body[data-theme] .overlay[data-panel=settings] .setting-row:has(> .setting-choice) { position:relative }
+body[data-theme] .overlay[data-panel=settings] .setting-choice { max-width:45% }
+body[data-theme] .overlay[data-panel=settings] .setting-choice::after { content:""; position:absolute; inset:0 }
 body[data-theme] #private-device-filter { border-radius:999px; color:var(--chrome-text); background:var(--chrome-glass) }
 body[data-theme] .overlay[data-panel=private-device] :is(.model-list,.model-row) { background:transparent; color:var(--chrome-text); border:0 }
 body[data-theme] .overlay[data-panel=private-device] .model-row.selected { background:var(--chrome-active); border-radius:14px }

@@ -81,7 +81,6 @@ body[data-theme] :is(.settings-picker, .shortcut-popup-card) {
   backdrop-filter: var(--glass-filter);
 }
 body[data-theme] #overlay[data-panel=history] #sheet { border-radius: 30px 30px 0 0 }
-body[data-theme] #overlay[data-panel=desktop-menu] #sheet,
 body[data-theme] .shortcut-popup-card { border-radius: 25px }
 body[data-theme] .sheet-handle { background: var(--chrome-muted); opacity: .58 }
 body[data-theme] .overlay .sheet-header .sheet-close {
@@ -115,15 +114,6 @@ body[data-theme] .sheet :is(.field input,.model-search,#private-device-filter) {
   box-shadow: var(--glass-inner);
 }
 body[data-theme] .sheet .model-search.downloads-search { border-radius: 999px }
-body[data-theme] .sheet .setting-row:has(> #interface-language) {
-  border-radius: 19px;
-  border-color: transparent;
-  box-shadow: var(--glass-inner);
-}
-body[data-theme] .sheet .setting-row #interface-language {
-  color: var(--chrome-text);
-  background: transparent;
-}
 body[data-theme] .sheet :is(.field input,.model-search input,#private-device-filter)::placeholder {
   color: var(--glass-placeholder);
   opacity: 1;

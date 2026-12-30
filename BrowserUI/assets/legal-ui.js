@@ -39,12 +39,18 @@ function renderPiPGuard(details,t,diagnostics,canTestPiP,guard){
  row.append(title,toggle);details.append(row,hint,error);
 }
 
-function renderPiPTest(article,t,diagnostics,canTestPiP,pipGuard){
+function renderPiPTest(article,t,diagnostics,canTestPiP,pipGuard,openMedia){
  const details=document.createElement('details');
  details.id='support-pip-test';details.className='support-diagnostics';details.style.marginTop='10px';
  const summary=document.createElement('summary');
  summary.id='pip-test-title';summary.textContent=t('Проверка PiP');
  details.append(summary);
+ if(openMedia){
+  const media=document.createElement('button');media.type='button';media.className='setting-row';
+  media.textContent=t('Медиаплеер');
+  media.addEventListener('click',()=>{if(canTestPiP())openMedia();});
+  details.append(media);
+ }
  renderPiPGuard(details,t,diagnostics,canTestPiP,pipGuard);
  const comparison=document.createElement('h4');comparison.id='pip-comparison-title';
  comparison.style.cssText='border-top:1px solid var(--appearance-line);padding-top:14px;margin:14px 0 0;line-height:1.35';
@@ -89,7 +95,7 @@ function renderPiPTest(article,t,diagnostics,canTestPiP,pipGuard){
 }
 
 // Bundled and public pages use the same copy, including when the device is offline.
-export function renderLegalInfo(container,{kind='privacy',language='ru',t=value=>value,onOpen,diagnostics,canTestPiP,pipGuard={}}={}){
+export function renderLegalInfo(container,{kind='privacy',language='ru',t=value=>value,onOpen,diagnostics,canTestPiP,pipGuard={},openMedia}={}){
  const locale=language==='ru'?'ru':'en',copy=legal.locales[locale];
  const article=document.createElement('article');
  article.lang=language;article.style.padding='4px 4px 24px';article.style.lineHeight='1.55';
@@ -125,7 +131,7 @@ export function renderLegalInfo(container,{kind='privacy',language='ru',t=value=
      :t('Сбоев пока не записано.');
    }catch{if(details.isConnected)note.textContent=t('Не удалось загрузить журнал.');}
   });
-  if(kind==='support'&&canTestPiP?.())renderPiPTest(article,t,diagnostics,canTestPiP,pipGuard);
+  if(kind==='support'&&canTestPiP?.())renderPiPTest(article,t,diagnostics,canTestPiP,pipGuard,openMedia);
  }
  for(const section of copy[kind]){
   const heading=documentText('h3',section.title);heading.style.marginTop='24px';
