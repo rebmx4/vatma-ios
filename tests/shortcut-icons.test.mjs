@@ -41,11 +41,17 @@ test('quick add resolves a durable website icon before storing the shortcut',asy
   assert.equal(f.context.pendingShortcutHighlights.get('public').id,f.context.apps[0].id);
   assert.deepEqual(f.effects,[['icon','https://example.com/account'],['save','data:image/png;base64,site-icon']]);
 });
-test('quick add of a messaging site saves without interrupting browsing or enabling the count',async()=>{
+test('quick add enables a supported public shortcut count without prompting for notifications',async()=>{
   const f=setup();f.context.state.url='https://m.vk.ru/feed';f.context.api=async()=>({url:f.context.state.url,title:'ВКонтакте',iconUrl:''});
   await f.context.saveCurrentSite();
-  assert.equal(f.context.apps[0].messageNotifications,false);
+  assert.equal(f.context.apps[0].messageNotifications,true);
   assert.deepEqual(f.effects,[['icon','https://m.vk.ru/feed'],['save','data:image/png;base64,site-icon']]);
+});
+test('pinning from an incognito session never opts a site into message counts',async()=>{
+  const f=setup();f.context.state.url='https://www.avito.ru/';f.context.state.privateBrowsing=true;
+  f.context.api=async()=>({url:f.context.state.url,title:'Avito'});
+  await f.context.saveCurrentSite();
+  assert.equal(f.context.apps[0].messageNotifications,false);
 });
 test('manual creation saves the simple message-count choice',async()=>{
   const f=setup();f.context.renderAppForm();

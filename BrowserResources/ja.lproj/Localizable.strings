@@ -25,3 +25,4 @@
 "pageRecovery.message" = "現在のページを開き直すことができます。";
 "pageRecovery.wait" = "待機";
 "pageRecovery.restore" = "タブを復元";
+"messages.new" = "新着メッセージ";

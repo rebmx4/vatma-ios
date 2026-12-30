@@ -35,7 +35,7 @@ final class BrowserLocalizationTests: XCTestCase {
                     "externalLink.unavailable", "pageRecovery.title", "pageRecovery.message", "pageRecovery.wait",
                     "pageRecovery.restore", "startup.hint", "startup.loading", "startup.reopening", "startup.tryAgain",
                     "startup.unavailable", "startup.copyReport", "startup.copied", "startup.reportUnavailable",
-                    "video.pictureInPicture"]
+                    "video.pictureInPicture", "messages.new"]
         for language in BrowserLocalization.languages {
             let localization = BrowserLocalization(language: language)
             let path = try XCTUnwrap(Bundle.main.path(forResource: language, ofType: "lproj"))
@@ -70,7 +70,7 @@ final class BrowserLocalizationTests: XCTestCase {
                 row.id || row.querySelector('select')?.id).join(',')).join('|');
             """, in: ui, arguments: [:]) as? String
         XCTAssertEqual(layout, "settings-new-tab,open-appearance,search-engine,open-atma-account,settings-edit|" +
-            "open-incognito,open-private-desktop|open-history,open-downloads,open-cookies-settings|" +
+            "open-incognito,open-private-desktop|open-history,open-downloads,open-notifications,open-cookies-settings|" +
             "open-support,interface-language,open-about,open-privacy")
 
         let languages = [

@@ -77,7 +77,7 @@ export default {
           "title": "Как проверить наши заявления",
           "paragraphs": [
             "Исходный код ATMA и история изменений доступны в публичном репозитории github.com/rebmx4/vatma-ios. Номер проверенной версии, исходный commit и результаты сборки фиксируются в материалах выпуска. Это позволяет сопоставить заявленные возможности с исходниками; открытый код сам по себе не является независимым аудитом безопасности.",
-            "Уведомления сайтов пока не подключены. Если для них появится серверная обработка технических идентификаторов или ключей доступа, её условия будут отдельно раскрыты до включения функции."
+            "Пока вы пользуетесь ATMA, браузер может получить число непрочитанных с открытых страниц Авито и ВКонтакте. В общий счётчик каждый сервис входит один раз. Инкогнито и приватный стол исключены. ATMA обрабатывает числа на устройстве, не читает текст переписки и не отправляет счётчики на свой сервер. Фоновые уведомления от сайтов не поступают."
           ]
         }
       ],
@@ -103,7 +103,7 @@ export default {
         {
           "title": "Уведомления сайтов",
           "paragraphs": [
-            "Уведомления сайтов и счётчики непрочитанных сообщений на ярлыках в текущей версии не поддерживаются. Ярлыки ATMA находятся внутри браузера и не устанавливают отдельные приложения iOS."
+            "В разделе «Уведомления» в настройках ATMA можно настроить счётчики на ярлыках Авито и ВКонтакте, общий счётчик на иконке ATMA и уведомления о новых сообщениях. При этом сайт должен показывать число сообщений в открытой обычной вкладке. С разрешения iOS значок ATMA сохраняет последнее полученное общее число после сворачивания, а при росте счётчика в активном приложении появляется локальный баннер без текста переписки. Ярлыки ATMA находятся внутри браузера и не устанавливают отдельные приложения iOS."
           ]
         },
         {
@@ -231,7 +231,7 @@ export default {
           "title": "How to verify these statements",
           "paragraphs": [
             "ATMA source code and change history are public at github.com/rebmx4/vatma-ios. Release records identify the tested version, source commit and build results. This helps compare statements with source code; open source is not itself an independent security audit.",
-            "Website notifications are not connected yet. Any future server processing of technical identifiers or access tokens will be disclosed before that feature is enabled."
+            "While ATMA is active, it can read the unread counts displayed by Avito and VK in open regular tabs. Each service counts once. Incognito tabs and the private desktop are excluded. ATMA processes counts on your device without reading conversations or sending counts to its server. Websites cannot send background notifications through ATMA."
           ]
         }
       ],
@@ -257,7 +257,7 @@ export default {
         {
           "title": "Website notifications",
           "paragraphs": [
-            "Website notifications and unread-message badges on shortcuts are not supported in the current version. ATMA shortcuts stay inside the browser; they do not install separate iOS apps."
+            "In ATMA Settings under Notifications, you can configure badges on Avito and VK shortcuts, a total badge on the ATMA icon, and new-message notifications. The website must display a message count in an open regular tab. With iOS permission, the ATMA icon retains the last received total when you leave the app, and an increase in the count while ATMA is active can trigger a local banner without conversation text. ATMA shortcuts stay inside the browser; they do not install separate iOS apps."
           ]
         },
         {

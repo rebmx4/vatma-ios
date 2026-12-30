@@ -1,31 +1,13 @@
 import UIKit
 import WebKit
 
-@main
-final class AppDelegate: UIResponder, UIApplicationDelegate {
-    var window: UIWindow?
-
-    func application(_ app: UIApplication, open url: URL, options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
-        GoogleAccount.handleCallback(url)
-    }
-
-    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
-        let window = UIWindow(frame: UIScreen.main.bounds)
-        let browser = BrowserController()
-        window.rootViewController = browser
-        self.window = window
-        window.makeKeyAndVisible()
-        browser.refreshNativeBackdrop()
-        browser.updateNotice = BrowserAppUpdateNotice(window: window)
-        return true
-    }
-}
-
 @MainActor
 final class BrowserController: UIViewController {
     let model: BrowserModel
     let server: LocalUIServer
     lazy var uiStartup = BrowserUIStartup(browser: self)
+    lazy var unread = BrowserUnread(browser: self)
+    let messageNotifications = BrowserMessageNotifications()
     lazy var continuity = BrowserContinuity(browser: self)
     lazy var pageRecovery = BrowserPageRecovery(browser: self)
     let blocker = SiteBlocker()
@@ -59,6 +41,7 @@ final class BrowserController: UIViewController {
     var tabPreviewDocuments: [String: Int] = [:]
     private var lastLayoutDiagnostic = ""
     private var stateSequence = 0
+    private var unreadWasPrivate = false
     var lastUIAction = "none"
     var nativeTheme = "auto"
     var currentNavigations: [ObjectIdentifier: WKNavigation] = [:]
@@ -197,7 +180,7 @@ final class BrowserController: UIViewController {
         if let mobile = privateProfile?["mobile"] as? Bool {
             config.defaultWebpagePreferences.preferredContentMode = mobile ? .mobile : .desktop
         } else { config.defaultWebpagePreferences.preferredContentMode = .recommended }
-        // Website content receives only a bounded media-state handler, never UI RPC.
+        // UI RPC is never exposed to websites. Unread signals use an isolated content world.
         let renderer = WKWebView(frame: .zero, configuration: config)
         renderer.accessibilityIdentifier = "atma.site." + tab.id
         renderer.navigationDelegate = self
@@ -209,6 +192,9 @@ final class BrowserController: UIViewController {
         }
         if let privateProfile { BrowserPageScripts.setPrivateIdentity(privateProfile, for: renderer) }
         media.register(renderer, tab: tab)
+        if !tab.isPrivate && !tab.isPrivateDesktop {
+            renderer.configuration.userContentController.add(unread, contentWorld: .defaultClient, name: "atmaUnread")
+        }
         blocker.apply(to: renderer)
         renderers[tab.id] = renderer
         observeHistory(renderer, tabID: tab.id)
@@ -307,6 +293,8 @@ final class BrowserController: UIViewController {
         historyObservations.removeValue(forKey: id)?.forEach { $0.invalidate() }
         invalidatePreview(for: id)
         if let renderer = renderers.removeValue(forKey: id) {
+            renderer.configuration.userContentController.removeScriptMessageHandler(forName: "atmaUnread", contentWorld: .defaultClient)
+            unread.forget(id)
             pageTranslation.invalidate(renderer)
             blocker.forget(renderer)
             media.unregister(renderer)
@@ -352,8 +340,9 @@ final class BrowserController: UIViewController {
                                  "pageTranslation": BrowserPageTranslation.available,
                                  "fullFingerprintEmulation": false, "localeEmulation": false,
                                  "timezoneEmulation": false, "sync": false, "push": false,
-                                 "messageBadges": true,
+                                 "messageBadges": true, "messageNotifications": true,
                                  "translation": false, "googleAccount": false, "probe": false],
+                "messagePreferences": messageNotifications.preferences,
                 "searchEngine": model.preferences.searchEngine, "locale": Locale.autoupdatingCurrent.identifier.replacingOccurrences(of: "_", with: "-"),
                 "preferredLanguages": Locale.preferredLanguages,
                 "timezone": TimeZone.autoupdatingCurrent.identifier, "profiles": model.profiles,
@@ -364,6 +353,12 @@ final class BrowserController: UIViewController {
     }
 
     func publish() {
+        let isPrivate = model.active.isPrivate || model.active.isPrivateDesktop
+        if isPrivate != unreadWasPrivate {
+            unreadWasPrivate = isPrivate
+            unread.interruptObservation()
+            if !isPrivate { unread.requestRefresh() }
+        }
         guard ui != nil, ui.url?.host == "127.0.0.1", ui.url?.port == Int(server.port) else { return }
         refreshDocumentControls()
         let snapshot = state()

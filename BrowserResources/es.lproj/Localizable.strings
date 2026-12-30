@@ -25,3 +25,4 @@
 "pageRecovery.message" = "Puedes volver a abrir esta página.";
 "pageRecovery.wait" = "Esperar";
 "pageRecovery.restore" = "Recuperar pestaña";
+"messages.new" = "Mensaje nuevo";

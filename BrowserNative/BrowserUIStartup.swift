@@ -275,6 +275,7 @@ final class BrowserUIStartup: NSObject {
     }
 
     @objc private func leavingForeground(_ notification: Notification) {
+        browser.unread.interruptObservation()
         browser.continuity.captureFrame()
     }
 
@@ -293,6 +294,11 @@ final class BrowserUIStartup: NSObject {
             watchNavigation()
             browser.continuity.restoreInterruptedPage()
             browser.syncCurrentPageOnResume()
+            browser.unread.requestRefresh()
+            Task { [weak browser = self.browser] in
+                guard let browser else { return }
+                if await browser.messageNotifications.reconcilePermission() { browser.publish() }
+            }
         }
     }
 

@@ -25,3 +25,4 @@
 "pageRecovery.message" = "你可以重新打开当前网页。";
 "pageRecovery.wait" = "等待";
 "pageRecovery.restore" = "恢复标签页";
+"messages.new" = "新消息";

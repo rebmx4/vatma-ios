@@ -25,3 +25,4 @@
 "pageRecovery.message" = "Você pode reabrir a página atual.";
 "pageRecovery.wait" = "Aguardar";
 "pageRecovery.restore" = "Recuperar aba";
+"messages.new" = "Nova mensagem";

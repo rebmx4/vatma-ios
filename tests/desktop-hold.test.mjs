@@ -7,8 +7,12 @@ function tileFixture({editing=true,app={id:'custom-image',name:'Saved website',t
  const source=fs.readFileSync(new URL('../BrowserUI/app.js',import.meta.url),'utf8');
  class Element{constructor(){this.dataset={};this.events=new Map();this.children=[];this.style={setProperty(){}};this.classList={toggle(){}};}setAttribute(){}addEventListener(name,handler){this.events.set(name,handler);}append(...children){this.children.push(...children);}}
  const opened=[];
+ const viewport={scrollLeft:0,clientWidth:360,children:[{}, {}, {}],attributes:new Set(),
+  toggleAttribute(){},setAttribute(name){this.attributes.add(name);},removeAttribute(name){this.attributes.delete(name);},
+  scrollTo({left}){this.scrollLeft=left;}};
  const page={Element,document:{events:new Map(),addEventListener(name,handler){this.events.set(name,handler);},createElement:()=>new Element(),body:{setPointerCapture(){}}},gesture:null,editing,suppressClickUntil:0,DESKTOP_HOLD_MS:Number(source.match(/DESKTOP_HOLD_MS\s*=\s*(\d+)/)[1]),
-  $:()=>({scrollLeft:0,toggleAttribute(){}}),isFolder:()=>false,usesTranslatedShortcutLabel:()=>false,appLabel:app=>app.name,brand:()=>'',watchShortcutArtwork(){},paintShortcutIcon(){},icon:()=>'',setTimeout:()=>1,navigator:{},shortcutMessageCount:()=>0,messageCounts:{},
+  $:()=>viewport,isFolder:()=>false,usesTranslatedShortcutLabel:()=>false,appLabel:app=>app.name,brand:()=>'',watchShortcutArtwork(){},paintShortcutIcon(){},icon:()=>'',setTimeout:()=>1,navigator:{},shortcutMessageCount:()=>0,messageCounts:{},
+  showDesktopPage:index=>{viewport.scrollLeft=index*viewport.clientWidth;},hasPrivateWorkspace:()=>false,panel:null,
   poolFor:()=>[app],findEntry:(apps,id)=>({entry:apps.find(app=>app.id===id)}),activate:app=>opened.push(app.id),
   clearTimeout(){},clearHover(){},removeEntry(){},updatePool(){},freezeSlots(){},gridMetrics:()=>({columns:4}),reducedMotion:{matches:true}};
  vm.createContext(page);
@@ -21,7 +25,7 @@ function tileFixture({editing=true,app={id:'custom-image',name:'Saved website',t
  vm.runInContext(source.slice(itemBegin,itemEnd)+source.slice(holdBegin,holdEnd)+source.slice(swipeBegin,swipeEnd)+source.slice(releaseBegin,releaseEnd),page);
  const item=page.createItem(app,null,0,scope);
  const event=target=>({button:0,pointerId:1,clientX:20,clientY:30,target:{closest:selector=>selector===target?{}:null},preventDefault(){}});
- return{page,item,event,opened};
+ return{page,item,event,opened,viewport};
 }
 test('the remove control never starts the icon hold or drag session',()=>{
  const f=tileFixture();f.item.events.get('pointerdown')(f.event('.app-remove'));assert.equal(f.page.gesture,null);
@@ -50,6 +54,57 @@ test('holding, cancelling, or moving away does not launch a shortcut',async()=>{
  press();await f.page.endGesture(f.event('.app-tile'),true);
  press();await f.page.endGesture({...f.event(),clientX:40});
  assert.deepEqual(f.opened,[]);
+});
+test('the first horizontal swipe movement follows the finger and a short release turns a page in either direction',async()=>{
+ const f=tileFixture({editing:false});
+ for(const [start,dx,destination] of [[0,-46,1],[1,46,0]]){
+  f.viewport.scrollLeft=start*360;
+  const down={...f.event('.app-tile'),pointerType:'touch',timeStamp:100};
+  f.page.beginGesture(down,{id:'custom-image'},null);
+  const move={...down,clientX:down.clientX+dx,timeStamp:200};
+  f.page.moveIconPage(f.page.gesture,move);
+  assert.equal(f.viewport.scrollLeft,start*360-dx);
+  assert.ok(f.viewport.attributes.has('data-icon-swipe'));
+  await f.page.endGesture(move);
+  assert.equal(f.viewport.scrollLeft,destination*360);
+  assert.equal(f.viewport.attributes.has('data-icon-swipe'),false);
+ }
+ assert.deepEqual(f.opened,[]);
+});
+test('a quick swipe recognized only on release turns a page, while a cancelled swipe returns',async()=>{
+ const f=tileFixture({editing:false});
+ const down={...f.event('.app-tile'),pointerType:'touch',timeStamp:100};
+ f.page.beginGesture(down,{id:'custom-image'},null);
+ await f.page.endGesture({...down,clientX:-3,timeStamp:145});
+ assert.equal(f.viewport.scrollLeft,360);
+ f.page.beginGesture(down,{id:'custom-image'},null);
+ const move={...down,clientX:-80,timeStamp:250};
+ f.page.moveIconPage(f.page.gesture,move);
+ await f.page.endGesture(move,true);
+ assert.equal(f.viewport.scrollLeft,360);
+ assert.equal(f.viewport.attributes.has('data-icon-swipe'),false);
+ assert.deepEqual(f.opened,[]);
+});
+test('private swipe exits only on a completed gesture and the dock stays fixed',async()=>{
+ const f=tileFixture({editing:false,scope:'private'});
+ let locked=0;
+ Object.assign(f.page,{hasPrivateWorkspace:()=>true,privatePageStart:1,desktopPage:1,lockVault:()=>locked++});
+ const down={...f.event('.app-tile'),pointerType:'touch',timeStamp:100};
+ const move={...down,clientX:100,timeStamp:200};
+ f.viewport.scrollLeft=360;
+ f.page.beginGesture(down,{id:'custom-image'},null,'private');
+ f.page.moveIconPage(f.page.gesture,move);
+ assert.equal(f.viewport.scrollLeft,360);
+ await f.page.endGesture(move,true);
+ assert.equal(locked,0);
+ f.page.beginGesture(down,{id:'custom-image'},null,'private');
+ await f.page.endGesture(move);
+ assert.equal(locked,1);
+ assert.equal(f.page.desktopPage,0);
+ f.page.beginGesture({...down,target:{closest:selector=>selector==='.desktop-dock'?{}:null}},{id:'custom-image'},null,'private');
+ await f.page.endGesture(move);
+ assert.equal(locked,1);
+ assert.equal(f.viewport.scrollLeft,360);
 });
 test('a 350 ms hold opens the folder icon menu on release; a 750 ms hold edits directly',async()=>{
  const f=tileFixture({editing:false,app:{id:'custom-image',url:'https://example.com',name:'Saved website'}});

@@ -25,3 +25,4 @@
 "pageRecovery.message" = "Vous pouvez rouvrir la page actuelle.";
 "pageRecovery.wait" = "Attendre";
 "pageRecovery.restore" = "Récupérer l’onglet";
+"messages.new" = "Nouveau message";

@@ -75,6 +75,7 @@ const paths = {
   'file-archive': '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M12 4v3h2m-2 3h2m-2 3h2"/><path d="M11 16h4v2h-4Z"/>',
   globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c-5 5-5 13 0 18m0-18c5 5 5 13 0 18"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v.4"/>',
+  bell: '<path d="M18 9a6 6 0 0 0-12 0c0 5-2 6-2 7h16c0-1-2-2-2-7ZM10 20a2 2 0 0 0 4 0"/>',
   play: '<rect x="2" y="4" width="20" height="16" rx="3"/><path d="m10 9 5 3-5 3Z" fill="currentColor"/>',
   incognito: '<path d="M2 10h20M5.5 10l2.1-6h8.8l2.1 6"/><circle cx="7.4" cy="16.4" r="3.4"/><circle cx="16.6" cy="16.4" r="3.4"/><path d="M10.8 16h2.4"/>',
   lock: '<rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/>',
@@ -122,7 +123,7 @@ for(const system of SYSTEM_APPS)if(!flattenApps(apps).some(app=>app.id===system.
 }
 try{localStorage.setItem('atma-preview-apps',JSON.stringify(apps));}catch{}
 let state, profiles = [], panel = null, editing = false, busy = false;
-let messageCounts={},messagePollBusy=false,messagePollTimer;
+let messageCounts={},messagePollBusy=false,messagePollTimer,messagePollAgain=false;
 let stateActionVersion=0;
 let shortcutLaunchVersion=0;
 let appEditorVersion=0;
@@ -495,7 +496,8 @@ async function saveCurrentSite(target) {
     if(!canSave()||normalizedSiteUrl(site.url)!==url||savedSite(url,scope))return;
     const iconUrl=await resolveShortcutIcon(site);
     if(!canSave()||savedSite(url,scope))return;
-    const entry={id:`custom-${crypto.randomUUID()}`,name:site.siteName||site.title||new URL(url).hostname,url,iconUrl,color:'#337b96',custom:true,messageNotifications:false};
+    const entry={id:`custom-${crypto.randomUUID()}`,name:site.siteName||site.title||new URL(url).hostname,url,iconUrl,color:'#337b96',custom:true,
+      messageNotifications:scope==='public'&&!target.incognito&&Boolean(messageProvider(url))};
     const previous=poolFor(scope),items=freezeSlots(freezeSlots([...previous,entry],4),6);
     try{
       await updatePool(scope,items);
@@ -528,6 +530,8 @@ function consume(next) {
   if(previousMode===undefined&&next.privateDesktop===true&&!vaultKey&&document.body.dataset.runtime==='ios')return;
   const changedWorkspace=Boolean(state?.privateDesktop)!==Boolean(next.privateDesktop);
   const privacyChanged=state?.privateBrowsing!==next.privateBrowsing||state?.privateDesktop!==next.privateDesktop;
+  const notificationSettingsChanged=panel==='notifications'&&
+    JSON.stringify(state?.messagePreferences)!==JSON.stringify(next.messagePreferences);
   const downloadsChanged=state?.downloadsVersion!==next.downloadsVersion;
   const previousTranslation=state?.translationStatus;
   const translationChanged=previousMode!==next.mode||previousTranslation!==next.translationStatus||state?.translationOffered!==next.translationOffered;
@@ -608,6 +612,7 @@ function consume(next) {
     panel = next.panel;
     renderPanel();
   } else if(panel==='support'&&(privacyChanged||languageChanged))renderPanel();
+  else if(panel==='notifications'&&(privacyChanged||languageChanged||notificationSettingsChanged))renderPanel();
   else if(panel==='files'&&downloadsChanged&&$('file-list'))renderFiles(true);
   if(panel==='support'){
     const guard=$('pip-fullscreen-guard');
@@ -624,8 +629,8 @@ function consume(next) {
   }
   if(panel==='tabs')renderTabs();
   updateQuickAdd();
-  if(changedWorkspace){messageCounts={};renderToolbarMessageBadge();}
-  if(next.capabilities?.messageBadges&&(changedWorkspace||changedTab||previousMode!==next.mode||previousLoading&&!next.loading))scheduleMessageBadgePoll();
+  if((privacyChanged||next.messagePreferences?.shortcuts===false)&&Object.keys(messageCounts).length)paintMessageCounts({});
+  if(next.capabilities?.messageBadges&&(privacyChanged||changedTab||previousMode!==next.mode||previousLoading&&!next.loading))scheduleMessageBadgePoll();
 }
 // Scroll updates and full snapshots arrive independently. Only the newest
 // revision can move the bar. Taps stay disabled between the two endpoints.
@@ -648,26 +653,63 @@ function applyToolbarProgress(progress,revision,changedTab=false){
   button.inert=value!==1;
   button.setAttribute('aria-expanded',String(value!==1));
 }
-function scheduleMessageBadgePoll(){clearTimeout(messagePollTimer);messagePollTimer=setTimeout(pollMessageBadges,1200);}
+function scheduleMessageBadgePoll(){
+  clearTimeout(messagePollTimer);
+  messagePollTimer=setTimeout(pollMessageBadges,80);
+}
+function getMessagePreferences(){
+  return state?.messagePreferences??{shortcuts:localStorage.getItem('atma-shortcut-counts')!=='off',appIcon:false,alerts:false};
+}
+async function setMessagePreference(key,value){
+  if(state?.capabilities?.messageNotifications){
+    const result=await api('message-preference',{key,value});
+    if(!result?.accepted)return false;
+    state.messagePreferences=result.preferences;
+  }else{
+    if(key!=='shortcuts')return false;
+    localStorage.setItem('atma-shortcut-counts',value?'on':'off');
+  }
+  if(key==='shortcuts'&&!value)paintMessageCounts({});
+  scheduleMessageBadgePoll();
+  return true;
+}
+function paintMessageCounts(next){
+  if(JSON.stringify(next)===JSON.stringify(messageCounts))return;
+  messageCounts=next;
+  renderToolbarMessageBadge();
+  paintShortcutCounts();
+}
+function paintShortcutCounts(){
+  // Replacing the grid mid-gesture loses pointer capture and resets the page offset.
+  for(const item of document.querySelectorAll('.app-item[data-scope="public"]:not(.drag-ghost)')){
+    const app=findEntry(apps,item.dataset.app)?.entry, tile=item.querySelector('.app-tile');
+    if(!app||!tile)continue;
+    const unread=shortcutMessageCount(app,'public',messageCounts);
+    if(unread||item.querySelector('.message-badge'))paintShortcutCount(item,tile,app,unread);
+  }
+}
 function renderToolbarMessageBadge(){
   const button=$('go-home'),total=Object.values(messageCounts).reduce((sum,count)=>sum+count,0);
   button.querySelector('.toolbar-message-badge')?.remove();
-  button.setAttribute('aria-label',total?`Рабочий стол, ${total} непрочитанных`:'Рабочий стол');
+  button.setAttribute('aria-label',localization.t('Рабочий стол')+(total?', '+localization.t('Непрочитанных — {count}',{count:total}):''));
   if(total>0){const badge=document.createElement('span');badge.className='toolbar-message-badge';badge.textContent=badgeLabel(total);badge.setAttribute('aria-hidden','true');button.append(badge);}
 }
 async function pollMessageBadges(){
-  if(messagePollBusy||document.hidden||state?.privateDesktop||state?.privateBrowsing||!state?.capabilities?.messageBadges)return;
-  const providers=enabledMessageProviders(apps);
-  if(!providers.length){if(Object.keys(messageCounts).length){messageCounts={};renderToolbarMessageBadge();renderApps();if(panel==='folder')renderFolder();}return;}
+  if(document.hidden||state?.privateDesktop||state?.privateBrowsing||!state?.capabilities?.messageBadges)return;
+  if(messagePollBusy){messagePollAgain=true;return;}
+  const providers=Object.values(getMessagePreferences()).some(Boolean)?enabledMessageProviders(apps):[];
   messagePollBusy=true;
   try{
     const response=await api('message-badges',{providers});
-    if(state?.privateDesktop||state?.privateBrowsing||providers.join(',')!==enabledMessageProviders(apps).join(','))return;
+    if(document.hidden||state?.privateDesktop||state?.privateBrowsing||!getMessagePreferences().shortcuts)return;
+    if(providers.join(',')!==enabledMessageProviders(apps).join(',')){messagePollAgain=true;return;}
     const next={};
     for(const provider of providers){const count=response?.counts?.[provider];if(Number.isSafeInteger(count)&&count>=0&&count<=999)next[provider]=count;}
-    const changed=JSON.stringify(messageCounts)!==JSON.stringify(next);messageCounts=next;
-    if(changed){renderToolbarMessageBadge();renderApps();if(panel==='folder')renderFolder();}
-  }catch{}finally{messagePollBusy=false;}
+    paintMessageCounts(next);
+  }catch{}finally{
+    messagePollBusy=false;
+    if(messagePollAgain){messagePollAgain=false;scheduleMessageBadgePoll();}
+  }
 }
 async function newBrowserTab(){
  setEditing(false);
@@ -795,7 +837,7 @@ function createItem(app, parentId = null, index = 0, scope='public', quickAccess
   const label = document.createElement('span'); label.className = 'app-name'; label.textContent = app.name;if(!usesTranslatedShortcutLabel(app))label.dataset.noTranslate='';
   item.append(tile, label);
   const unread=shortcutMessageCount(app,scope,messageCounts);
-  if(unread>0){const badge=document.createElement('span');badge.className='message-badge';badge.textContent=badgeLabel(unread);badge.setAttribute('aria-hidden','true');item.append(badge);tile.setAttribute('aria-label',`${tile.getAttribute('aria-label')}, ${unread} непрочитанных`);}
+  if(unread>0)paintShortcutCount(item,tile,app,unread);
   if (!quickAccess&&app.type!=='system') {
     const remove = document.createElement('button'); remove.className = 'app-remove'; remove.innerHTML=icon('minus');
     remove.setAttribute('aria-label', isFolder(app) ? `Расформировать ${app.name}` : `Удалить ${app.name}`);
@@ -810,6 +852,14 @@ function createItem(app, parentId = null, index = 0, scope='public', quickAccess
     item.append(remove);
   }
   return item;
+}
+function paintShortcutCount(item,tile,app,unread){
+  let badge=item.querySelector('.message-badge');
+  if(unread){
+    if(!badge){badge=document.createElement('span');badge.className='message-badge';badge.setAttribute('aria-hidden','true');item.append(badge);}
+    badge.textContent=badgeLabel(unread);
+  }else badge?.remove();
+  tile.setAttribute('aria-label',localization.t('Открыть {name}',{name:appLabel(app)})+(unread?', '+localization.t('Непрочитанных — {count}',{count:unread}):''));
 }
 function activate(app,scope='public') {
   if (isFolder(app)) openFolder(app.id,scope);
@@ -1078,12 +1128,24 @@ function toggleDesktopAlignment(){
 }
 $('apps').addEventListener('pointerdown',event=>{
   const page=event.target.closest('.desktop-page');
-  blankPointer=!editing&&!panel&&!gesture&&page?.dataset.scope==='public'&&!event.target.closest('.app-item')
-    ?{id:event.pointerId,x:event.clientX,y:event.clientY,page:page.dataset.page}:null;
+  if(!event.isPrimary)return;
+  blankPointer=event.button===0&&!editing&&!panel&&!gesture&&page&&!event.target.closest('.app-item,button,input')
+    ?{pointerId:event.pointerId,pointerType:event.pointerType,x:event.clientX,y:event.clientY,page:page.dataset.page,
+      scope:page.dataset.scope,startedAt:event.timeStamp,holdSlop:event.pointerType==='touch'?13:7,
+      viewport:$('apps'),scrollStart:$('apps').scrollLeft}:null;
 });
+function beginBlankSwipe(event){
+  if(!blankPointer||event.pointerId!==blankPointer.pointerId||editing||panel||gesture)return;
+  if(!canSwipeIconPage(blankPointer,event))return;
+  gesture=blankPointer;blankPointer=null;lastBlankTap=null;
+  moveIconPage(gesture,event);
+}
+$('apps').addEventListener('pointermove',beginBlankSwipe);
+$('apps').addEventListener('pointercancel',()=>{blankPointer=null;});
 $('apps').addEventListener('pointerup',event=>{
+  beginBlankSwipe(event);
   const start=blankPointer;blankPointer=null;
-  if(!start||event.pointerId!==start.id||gesture||Math.hypot(event.clientX-start.x,event.clientY-start.y)>12)return;
+  if(start?.scope!=='public'||event.pointerId!==start.pointerId||gesture||Math.hypot(event.clientX-start.x,event.clientY-start.y)>12)return;
   const now=Date.now();
   if(lastBlankTap&&lastBlankTap.page===start.page&&now-lastBlankTap.time<380&&Math.hypot(event.clientX-lastBlankTap.x,event.clientY-lastBlankTap.y)<40){
     lastBlankTap=null;toggleDesktopAlignment();
@@ -1237,21 +1299,58 @@ function swipeDesktopDragPage(current,event) {
   swipe.turned=true;
   turnDesktopDragPage(current,dx<0?1:-1);
 }
+function canSwipeIconPage(current,event) {
+  const dx=event.clientX-current.x,dy=event.clientY-current.y;
+  return !current.wasEditing&&!current.held&&!current.active&&!current.fromDock&&
+    Math.abs(dx)>current.holdSlop&&Math.abs(dx)>Math.abs(dy);
+}
+function moveIconPage(current,event) {
+  if(!current.swipe){
+    current.swipe=true;
+    clearTimeout(current.hold);
+    current.viewport.setAttribute('data-icon-swipe','');
+    capturePointer(current);
+  }
+  event.preventDefault();
+  const {viewport}=current;
+  const left=current.scrollStart-(event.clientX-current.x);
+  const minimum=!current.parentId&&current.scope==='private'&&hasPrivateWorkspace()
+    ?privatePageStart*viewport.clientWidth:0;
+  viewport.scrollLeft=Math.max(minimum,left);
+}
+function finishIconPage(current,event,cancelled) {
+  const {viewport}=current,width=viewport.clientWidth;
+  const start=width?Math.round(current.scrollStart/width):0;
+  const dx=event.clientX-current.x;
+  const elapsed=Math.max(1,event.timeStamp-current.startedAt);
+  const fast=Math.abs(dx)>=18&&Math.abs(dx)/elapsed>=0.3;
+  const direction=!cancelled&&(Math.abs(dx)>=35||fast)?Math.sign(-dx):0;
+  const target=start+direction;
+  const page=Math.max(0,Math.min(target,viewport.children.length-1));
+  viewport.removeAttribute('data-icon-swipe');
+  if(current.parentId){
+    viewport.scrollTo({left:page*width,behavior:cancelled||reducedMotion.matches?'instant':'smooth'});
+  }else if(!cancelled&&current.scope==='private'&&hasPrivateWorkspace()&&page<privatePageStart){
+    desktopPage=page;
+    lockVault();
+  }else showDesktopPage(page,cancelled);
+}
 document.addEventListener('pointermove', event => {
   const current=gesture;
   if(!current)return;
   if(event.pointerId===current.pageSwipe?.pointerId){swipeDesktopDragPage(current,event);return;}
   if(event.pointerId!==current.pointerId)return;
   const distance = Math.hypot(event.clientX-current.x, event.clientY-current.y);
-  if(current.swipe){event.preventDefault();current.viewport.scrollLeft=current.scrollStart-(event.clientX-current.x);return;}
+  if(current.swipe){moveIconPage(current,event);return;}
   if (!current.active && distance > current.holdSlop) {
     if (!editing) {
       clearTimeout(current.hold);
       const canSwipe=panel==='folder'?Boolean(current.parentId):!panel&&!current.fromDock;
-      if(canSwipe&&Math.abs(event.clientX-current.x)>Math.abs(event.clientY-current.y)){
-        current.swipe=true;capturePointer(current);event.preventDefault();
-        if(current.parentId)current.viewport.setAttribute('data-icon-swipe','');
-      }else gesture=null;
+      if(canSwipe&&canSwipeIconPage(current,event)){
+        moveIconPage(current,event);
+      }else if(!canSwipe||Math.abs(event.clientY-current.y)>current.holdSlop*1.5){
+        gesture=null;
+      }
       return;
     }
     if(!startDesktopDrag(current))return;
@@ -1368,6 +1467,8 @@ async function endGesture(event, cancelled = false) {
     return;
   }
   if(event.pointerId!==current.pointerId)return;
+  if(!cancelled&&!editing&&!current.swipe&&canSwipeIconPage(current,event)&&
+      (current.parentId?panel==='folder':!panel))moveIconPage(current,event);
   const heldFor=event.timeStamp-current.startedAt;
   if(!cancelled&&!current.active&&!current.swipe&&Math.hypot(event.clientX-current.x,event.clientY-current.y)<=current.holdSlop){
     // Use the actual touch duration when WebKit delivers a delayed timer or pointer-up.
@@ -1392,15 +1493,7 @@ async function endGesture(event, cancelled = false) {
   try { document.body.releasePointerCapture(current.pointerId); } catch {}
   if(current.swipe){
     gesture=null;suppressClickUntil=Date.now()+350;
-    const {viewport}=current,width=viewport.clientWidth;
-    const start=Math.round(current.scrollStart/width);
-    const target=Math.round(viewport.scrollLeft/width);
-    if(current.parentId){
-      const distance=event.clientX-current.x;
-      const page=cancelled?start:target===start&&Math.abs(distance)>=35?start-Math.sign(distance):target;
-      viewport.removeAttribute('data-icon-swipe');
-      viewport.scrollTo({left:page*width,behavior:reducedMotion.matches?'instant':'smooth'});
-    }else showDesktopPage(target);
+    finishIconPage(current,event,cancelled);
     return;
   }
   if (current.active) {
@@ -1598,12 +1691,13 @@ function renderPanel() {
   $('overlay').hidden = !panel;
   $('sheet-content').replaceChildren();
   if (!panel) return;
-  const titles = {tabs:'Вкладки', history:'История', 'tab-history':'История вкладки', settings: 'Настройки', cookies:'Куки', 'private-device':'Устройство инкогнито', wallpaper: 'Обои', appearance:'Оформление', 'app-icon':'Иконка приложения', add: 'Новое веб-приложение', edit: 'Веб-приложение', privacy:'Политика конфиденциальности',support:'Поддержка',about: window.webkit?.messageHandlers?.atma?'О браузере':'О предпросмотре' };
+  const titles = {tabs:'Вкладки', history:'История', 'tab-history':'История вкладки', settings: 'Настройки', notifications:'Уведомления', cookies:'Куки', 'private-device':'Устройство инкогнито', wallpaper: 'Обои', appearance:'Оформление', 'app-icon':'Иконка приложения', add: 'Новое веб-приложение', edit: 'Веб-приложение', privacy:'Политика конфиденциальности',support:'Поддержка',about: window.webkit?.messageHandlers?.atma?'О браузере':'О предпросмотре' };
   $('sheet-title').textContent = titles[panel] || 'ATMA';
   if(panel==='media')$('sheet-title').textContent='Медиаплеер';
   if(panel==='pin')renderPIN();
   else if (panel === 'folder') { renderFolder(); if(!wasFolder) requestAnimationFrame(()=>{if(panel==='folder')animateFolder(true);}); }
   else if (panel === 'settings') renderSettings();
+  else if (panel === 'notifications') renderNotificationSettings();
   else if(panel==='privacy'||panel==='support')renderLegalInfo($('sheet-content'),{
     kind:panel,language:localization.language,t:localization.t,
     diagnostics:panel==='support'&&document.body.dataset.runtime==='ios'?api:null,
@@ -1932,6 +2026,7 @@ function renderSettings() {
   const data=group();
   row(data,'open-history','История','history',openBrowserHistory);
   row(data,'open-downloads','Загрузки','download',()=>setPanel('files'));
+  row(data,'open-notifications','Уведомления','bell',()=>setPanel('notifications'));
   if(document.body.dataset.runtime==='ios'&&state?.mode==='browse'&&/^https?:\/\//i.test(state.url??'')){
     data.append(settingButton(state?.canDownloadPDF?'Скачать PDF':'Скачать по этому адресу','download',async()=>{
       try{await api('download-current');if(panel==='settings')await setPanel(null);}
@@ -1955,6 +2050,82 @@ function renderSettings() {
   row(info,'open-about',window.webkit?.messageHandlers?.atma?'О браузере':'О предпросмотре','info',()=>setPanel('about'));
   row(info,'open-privacy','Политика конфиденциальности','lock',()=>setPanel('privacy'));
   settingsPickers(root);
+}
+function renderNotificationSettings() {
+  const root=$('sheet-content');
+  const card=document.createElement('div');card.className='setting-card notification-settings';
+  const status=document.createElement('p');status.className='sheet-note notification-status';status.setAttribute('role','status');
+  const nativeAvailable=state?.capabilities?.messageNotifications===true;
+  const controls=new Map();
+  for(const [key,label] of [['shortcuts','Счётчики на ярлыках'],['appIcon','Общий счётчик на иконке ATMA'],['alerts','Уведомлять о новых сообщениях']]){
+    const row=document.createElement('label');row.className='setting-row notification-switch';
+    const text=document.createElement('span');text.textContent=label;
+    const toggle=document.createElement('input');toggle.type='checkbox';toggle.setAttribute('role','switch');
+    row.append(text,toggle);card.append(row);controls.set(key,toggle);
+  }
+  function refresh(busy=false){
+    const preferences=getMessagePreferences();
+    for(const [key,toggle] of controls){
+      toggle.checked=preferences[key];
+      toggle.disabled=busy||(key!=='shortcuts'&&!nativeAvailable);
+    }
+  }
+  for(const [key,toggle] of controls){
+    toggle.addEventListener('change',async()=>{
+      const requested=toggle.checked;
+      refresh(true);toggle.checked=requested;status.textContent='';
+      try{
+        if(!await setMessagePreference(key,requested)){
+          status.textContent=key==='shortcuts'||!requested?'Не удалось сохранить настройку.':'Разрешите уведомления ATMA в настройках iOS и повторите попытку.';
+        }
+      }catch{
+        status.textContent='Не удалось сохранить настройку.';
+      }finally{
+        refresh();
+      }
+    });
+  }
+  const note=document.createElement('p');note.className='sheet-note';
+  note.textContent='Счётчики обновляются, пока ATMA открыт и сайт показывает число сообщений. После сворачивания на иконке остаётся последнее полученное число. ATMA не читает переписку.';
+  const perSite=document.createElement('p');perSite.className='sheet-note';
+  perSite.textContent='Счётчики по сайтам';
+  root.append(appearanceBack('Настройки','settings'),card,status,note);
+  // Include previously pinned shortcuts, whose old quick-add default was off.
+  if(!state?.privateDesktop&&!state?.privateBrowsing){
+    const sites=document.createElement('div');sites.className='setting-card notification-sites';
+    const shortcutsFor=provider=>flattenApps(apps).filter(app=>app.type!=='system'&&messageProvider(app.url)===provider);
+    for(const [provider,name] of [['vk','ВКонтакте'],['avito','Авито']]){
+      const shortcuts=shortcutsFor(provider);
+      if(!shortcuts.length)continue;
+      const row=document.createElement('label');row.className='setting-row notification-switch';
+      const text=document.createElement('span');text.textContent=localization.t(name);
+      const toggle=document.createElement('input');toggle.type='checkbox';toggle.setAttribute('role','switch');
+      toggle.checked=shortcuts.some(messagesEnabled);
+      toggle.addEventListener('change',async()=>{
+        if(state?.privateDesktop||state?.privateBrowsing)return;
+        const current=shortcutsFor(provider);
+        const before=current.map(item=>item.messageNotifications);
+        for(const item of current)item.messageNotifications=toggle.checked;
+        try{
+          await saveApps('public',{layoutChanged:false,render:false});
+          paintShortcutCounts();
+        }catch{
+          current.forEach((item,index)=>{item.messageNotifications=before[index];});
+          toggle.checked=current.some(messagesEnabled);
+          status.textContent='Не удалось сохранить настройку.';
+        }
+      });
+      row.append(text,toggle);sites.append(row);
+    }
+    if(sites.childElementCount)root.append(perSite,sites);
+  }
+  if(!nativeAvailable){
+    const unavailable=document.createElement('p');unavailable.className='sheet-note';
+    unavailable.textContent='Уведомления и счётчик на иконке ATMA недоступны в этой версии.';
+    status.after(unavailable);
+  }
+  refresh();
+  root.scrollTop=0;
 }
 function setWallpaperImage(target,source) {
   const current=target.querySelector('.wallpaper-image');
@@ -2347,6 +2518,7 @@ function lockVault() {
     $('address').dispatchEvent(new Event('input',{bubbles:true}));
   }
   if(gesture?.scope==='private'){
+    gesture.viewport?.removeAttribute('data-icon-swipe');
     clearTimeout(gesture.hold);clearTimeout(gesture.hoverTimer);clearTimeout(gesture.pageTimer);clearTimeout(gesture.pageSettleTimer);
     setDesktopGrab(gesture,false);gesture.ghost?.remove();gesture=null;
   }
@@ -2620,7 +2792,8 @@ async function start() {
     finally{setTimeout(poll,1000);}
   };
   setTimeout(poll,1000);
-  setInterval(pollMessageBadges,30000);
+  window.atmaMessageBadgesChanged=scheduleMessageBadgePoll;
+  setInterval(pollMessageBadges,10000);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)scheduleMessageBadgePoll();});
 }
 start();

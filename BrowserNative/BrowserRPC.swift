@@ -86,6 +86,18 @@ extension BrowserController: WKScriptMessageHandlerWithReply {
             reply(true, nil)
             uiStartup.receiveReady(attemptID: attemptID, stylesReady: stylesReady)
             return
+        case "message-preference":
+            guard panel == "notifications", let key = body["key"] as? String,
+                  ["appIcon", "alerts", "shortcuts"].contains(key), let value = body["value"] as? Bool else {
+                throw BrowserFailure.invalid("Invalid notification preference.")
+            }
+            Task { [weak self] in
+                guard let self else { reply(nil, "Browser closed."); return }
+                let accepted = await self.messageNotifications.setPreference(key, enabled: value)
+                reply(["accepted": accepted, "preferences": self.messageNotifications.preferences], nil)
+                self.publish()
+            }
+            return
         case "message-badges":
             guard let requested = body["providers"] as? [String], requested.count <= 2,
                   requested.allSatisfy({ ["vk", "avito"].contains($0) }) else {
@@ -93,7 +105,7 @@ extension BrowserController: WKScriptMessageHandlerWithReply {
             }
             Task { [weak self] in
                 guard let self else { reply(nil, "Browser closed."); return }
-                let counts = await BrowserUnread.counts(in: self, providers: Set(requested))
+                let counts = await self.unread.counts(providers: Set(requested))
                 reply(["counts": counts], nil)
             }
             return

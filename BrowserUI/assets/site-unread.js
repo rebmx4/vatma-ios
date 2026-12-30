@@ -1,55 +1,112 @@
 (() => {
-  const host = location.hostname.toLowerCase();
-  const provider = ['vk.com', 'vk.ru'].some(domain => host === domain || host.endsWith(`.${domain}`)) ? 'vk'
-    : host === 'avito.ru' || host.endsWith('.avito.ru') ? 'avito' : null;
-  if (!provider || !document.querySelectorAll) return null;
+  const providerOf = host => /(^|\.)vk\.(com|ru)$/i.test(host) ? 'vk'
+    : /(^|\.)avito\.ru$/i.test(host) ? 'avito' : null;
+  const provider = providerOf(location.hostname);
+  if (location.protocol !== 'https:' || !provider || !document.querySelectorAll) return null;
 
-  const messagePath = provider === 'vk'
-    ? /^\/(?:im|mail|messenger)(?:\/|$)/i
-    : /(?:^|\/)messenger(?:\/|$)|(?:^|\/)messages(?:\/|$)/i;
+  // Read only the site's message navigation controls. Ignore thread links and previews.
+  const path = provider === 'vk' ? /^\/(?:im|mail|messenger)\/?$/i : /^\/(?:profile\/)?(?:messenger|messages)\/?$/i;
+  const nav = 'header, nav, aside, footer, [role="navigation"], [role="tablist"]';
+  const candidates = [
+    'a[href*="/im"]', 'a[href*="/mail"]', 'a[href*="messenger"]', 'a[href*="messages"]',
+    'button[aria-label]', '[role="button"][aria-label]', '[role="tab"][aria-label]',
+    '[data-marker*="messenger" i]', '[data-marker*="messages" i]', '[data-testid*="messenger" i]',
+    '[data-testid*="messages" i]'
+  ].join(',');
+  const message = /сообщен|мессенджер|messages?|messenger|inbox/i;
+  const counter = /counter|badge|unread|(?:^|[-_/ ])count|непрочит|(?:^|[-_/ ])(?:dot|indicator|loading|skeleton)/i;
+  const marker = node => [node.getAttribute('data-testid'), node.getAttribute('data-marker'),
+    typeof node.className === 'string' ? node.className : ''].join(' ');
   const number = value => {
-    const match = String(value || '').trim().match(/^(\d{1,3})\+?$/);
-    return match ? Math.min(999, Number(match[1])) : null;
+    const match = String(value ?? '').trim().match(/^\(?(\d{1,3})\+?\)?$/);
+    return match ? Number(match[1]) : null;
   };
-  const unreadLabel = value => {
-    const label = String(value || '').toLowerCase();
-    if (!/(?:unread|new messages|непрочит|новых сообщен)/i.test(label)) return null;
-    const match = label.match(/(?:^|\D)(\d{1,3})\+?(?:\D|$)/);
-    return match ? Math.min(999, Number(match[1])) : null;
+  const labelled = value => {
+    const text = String(value || '').trim();
+    if (text.length > 85 || !/(?:unread|непрочит|сообщен|messages?|мессенджер|messenger)/i.test(text)) return null;
+    const matches = text.match(/\d+/g);
+    return matches?.length === 1 ? number(matches[0]) : null;
   };
-  let found = false;
-  const counts = [];
-  const candidates = 'a[href*="/im"], a[href*="/mail"], a[href*="messenger"], a[href*="messages"]';
-  for (const link of Array.from(document.querySelectorAll(candidates)).slice(0, 100)) {
-    let target;
-    try { target = new URL(link.getAttribute('href'), location.href); } catch { continue; }
-    if (target.hostname.toLowerCase() !== host || !messagePath.test(target.pathname)) continue;
-    if (provider === 'vk' && target.searchParams.has('sel')) continue;
-    if (provider === 'avito' && /(?:chat|dialog)/i.test(target.search)) continue;
-    const children = Array.from(link.querySelectorAll('[aria-label], [class], [data-testid]')).slice(0, 35);
-    const isNavigation = Boolean(link.closest('header, nav, aside, [role="navigation"]'));
-    const marked = children.filter(node => {
-      const marker = `${typeof node.className === 'string' ? node.className : ''} ${node.getAttribute('data-testid') || ''} ${node.getAttribute('aria-label') || ''}`;
-      return /(?:counter|badge|unread|count|непрочит)/i.test(marker);
-    });
-    if (!isNavigation && !marked.length) continue;
-    found = true;
-    const labels = [link.getAttribute('aria-label'), ...marked.map(node => node.getAttribute('aria-label'))];
-    for (const label of labels) {
-      const value = unreadLabel(label);
-      if (value !== null) counts.push(value);
-    }
-    for (const node of marked) {
-      const value = number(node.textContent);
-      if (value !== null) counts.push(value);
-    }
-    if (!marked.length) {
+  const plainMessage = /^(?:сообщения|мессенджер|messages|messenger|inbox)$/i;
+  const conversation = '[role="log"], [data-marker*="conversation" i], [data-testid*="conversation" i], [class*="message-body" i], [class*="message-text" i], [class*="chat-item" i]';
+  const context = /thread|dialog|conversation|preview|message[-_ ]?(?:text|body|item)|chat[-_ ]?(?:item|row|message)/i;
+  function read() {
+    const counts = [];
+    let clear = false, unknown = false;
+    for (const link of document.querySelectorAll(candidates)) {
+      const href = link.getAttribute('href');
+      const label = link.getAttribute('aria-label') || '';
+      const stamp = marker(link);
+      if (!link.closest(nav) || link.closest(conversation) || context.test(stamp)) continue;
+      if (href) {
+        let target;
+        try { target = new URL(href, location.href); } catch { continue; }
+        if (target.protocol !== 'https:' || providerOf(target.hostname) !== provider || !path.test(target.pathname)) continue;
+        if (/(?:^|[?&#])(?:sel|peer|chat|dialog|conversation|thread|channel)(?:_?id)?[=/]/i.test(target.search + target.hash)) continue;
+      } else {
+        if (!message.test(label + ' ' + stamp)) continue;
+        if (!label && !counter.test(stamp) && !link.matches?.('button,[role="button"],[role="tab"],[role="link"]') &&
+            !/(?:header|navbar|navigation|tabbar|menu)[-_/]/i.test(stamp)) continue;
+      }
+      if (link.closest('[hidden], [aria-hidden="true"]') || link.hidden) continue;
+      if (link.closest('[aria-busy="true"]') || link.getAttribute('aria-busy') === 'true') {
+        unknown = true;
+        continue;
+      }
+      const marked = Array.from(link.querySelectorAll('[aria-label], [class], [data-testid], [data-marker]'))
+        .slice(0, 40).filter(node => !node.hidden && counter.test(marker(node) + ' ' + (node.getAttribute('aria-label') || '')));
+      // A partial navigation render can coexist with an apparently empty duplicate control.
+      const local = [];
+      const add = n => { if (n !== null) local.push(n); };
+      add(labelled(label));
+      for (const node of marked) {
+        add(labelled(node.getAttribute('aria-label')));
+        add(number(node.textContent));
+      }
+      if (counter.test(stamp)) add(number(link.textContent));
       const text = String(link.textContent || '').trim();
-      if (text.length <= 40 && /(?:сообщения|мессенджер|messages)/i.test(text)) {
-        const match = text.match(/(?:^|\D)(\d{1,3})\+?\s*$/);
-        if (match) counts.push(Math.min(999, Number(match[1])));
+      if (!marked.length && text.length <= 50 && message.test(text)) add(labelled(text));
+      if (local.some(n => n > 0)) {
+        counts.push(...local);
+      } else if (marked.some(node => number(node.textContent) === null && labelled(node.getAttribute('aria-label')) === null) ||
+          (!local.length && counter.test(stamp)) ||
+          (!marked.length && text && !plainMessage.test(text) && !local.length)) {
+        unknown = true;
+      } else if (local.length || plainMessage.test(label) || plainMessage.test(text)) {
+        clear = true;
+      } else {
+        unknown = true;
       }
     }
+    return counts.length ? Math.max(...counts) : clear && !unknown ? 0 : null;
   }
-  return found ? { provider, count: counts.length ? Math.max(...counts) : 0 } : null;
+  const count = read();
+  const bridge = globalThis.webkit?.messageHandlers?.atmaUnread;
+  if (bridge && typeof MutationObserver === 'function' && !globalThis.__atmaStopUnread) {
+    let previous = count, timer = null;
+    const observer = new MutationObserver(records => {
+      if (timer !== null) return;
+      // Coalesce navigation re-renders without inspecting unrelated message bodies.
+      if (!records.some(({target, type, addedNodes}) => {
+        const node = target.nodeType === 1 ? target : target.parentElement;
+        return node?.closest(nav + ',' + candidates) ||
+          (type === 'childList' && Array.from(addedNodes).some(el => el.matches?.(nav + ',' + candidates)));
+      })) return;
+      timer = setTimeout(() => {
+        timer = null;
+        const next = read();
+        if (next === previous) return;
+        previous = next;
+        bridge.postMessage('changed');
+      }, 200);
+    });
+    observer.observe(document, {subtree:true, childList:true, characterData:true, attributes:true,
+      attributeFilter:['aria-label','data-marker','data-testid','class','href','aria-hidden','hidden','aria-busy']});
+    globalThis.__atmaStopUnread = () => {
+      observer.disconnect();
+      clearTimeout(timer);
+      delete globalThis.__atmaStopUnread;
+    };
+  }
+  return count === null ? null : {provider, count};
 })()

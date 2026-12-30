@@ -229,6 +229,8 @@ def validate(root=ROOT):
                                 "AVFoundation", "MediaPlayer", "NaturalLanguage", "SwiftUI", "Translation"}
                     if path == root / "BrowserNative/ATMAAccount.swift":
                         approved.update({"AuthenticationServices", "GoogleSignIn", "GoogleSignInSwift"})
+                    if path in (root / "BrowserNative/AppDelegate.swift", root / "BrowserNative/BrowserMessageNotifications.swift"):
+                        approved.add("UserNotifications")
                     require(imports <= approved, "Native code may import only approved modules")
             require(path.suffix.lower() not in (".dylib", ".a", ".framework", ".xcframework"), "Embedded SDK binary is not an allowed product input")
             scanned += 1
