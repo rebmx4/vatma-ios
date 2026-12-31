@@ -45,6 +45,7 @@ test('quick add enables a supported public shortcut count without prompting for 
   const f=setup();f.context.state.url='https://m.vk.ru/feed';f.context.api=async()=>({url:f.context.state.url,title:'ВКонтакте',iconUrl:''});
   await f.context.saveCurrentSite();
   assert.equal(f.context.apps[0].messageNotifications,true);
+  assert.equal(f.context.apps[0].messageNotificationsChoice,true);
   assert.deepEqual(f.effects,[['icon','https://m.vk.ru/feed'],['save','data:image/png;base64,site-icon']]);
 });
 test('pinning from an incognito session never opts a site into message counts',async()=>{
@@ -52,6 +53,17 @@ test('pinning from an incognito session never opts a site into message counts',a
   f.context.api=async()=>({url:f.context.state.url,title:'Avito'});
   await f.context.saveCurrentSite();
   assert.equal(f.context.apps[0].messageNotifications,false);
+  assert.equal(f.context.apps[0].messageNotificationsChoice,true);
+});
+
+test('quick add respects a previously disabled provider in a folder',async()=>{
+  const f=setup();
+  f.context.apps.push({id:'folder',children:[{id:'old-vk',custom:true,url:'https://vk.com/',messageNotifications:false,messageNotificationsChoice:true}]});
+  f.context.state.url='https://m.vk.ru/feed';
+  f.context.api=async()=>({url:f.context.state.url,title:'VK'});
+  await f.context.saveCurrentSite();
+  assert.equal(f.apps[1].messageNotifications,false);
+  assert.equal(f.apps[1].messageNotificationsChoice,true);
 });
 test('manual creation saves the simple message-count choice',async()=>{
   const f=setup();f.context.renderAppForm();

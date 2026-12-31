@@ -3,6 +3,13 @@ import XCTest
 
 @MainActor
 final class BrowserMessageNotificationTests: XCTestCase {
+    func testOnlyLiveTabsMayOwnTheUnreadCount() {
+        XCTAssertEqual(BrowserUnread.sourceID(active: "visible", latest: "other", available: ["visible", "other"]), "visible")
+        XCTAssertEqual(BrowserUnread.sourceID(active: "loading", latest: "other", available: ["other"]), "other")
+        XCTAssertNil(BrowserUnread.sourceID(active: nil, latest: "unloaded", available: ["other"]))
+        XCTAssertNil(BrowserUnread.sourceID(active: "closed", latest: "unloaded", available: []))
+    }
+
     func testAlertsRequireAnIncreaseAfterAnObservedBaseline() {
         let threeEach = ["avito": 3, "vk": 3]
         XCTAssertEqual(BrowserMessageNotifications.increased(threeEach, from: [:]), [])

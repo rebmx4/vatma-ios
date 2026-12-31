@@ -105,8 +105,8 @@ extension BrowserController: WKScriptMessageHandlerWithReply {
             }
             Task { [weak self] in
                 guard let self else { reply(nil, "Browser closed."); return }
-                let counts = await self.unread.counts(providers: Set(requested))
-                reply(["counts": counts], nil)
+                let reading = await self.unread.readings(providers: Set(requested))
+                reply(["counts": reading.counts, "statuses": reading.statuses], nil)
             }
             return
         case "media/state": reply(media.state, nil); return

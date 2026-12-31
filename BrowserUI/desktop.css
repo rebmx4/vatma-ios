@@ -516,8 +516,10 @@ body[data-wallpaper=solid] .desktop-controls {
 .folder-drag-exit .scrim { opacity: 0; transition: opacity 220ms ease-out; }
 .folder-page .app-item { -webkit-touch-callout: none; touch-action: none; }
 .home .desktop-pages[data-icon-swipe], .folder-pages[data-icon-swipe] { scroll-snap-type: none; }
-/* Keep vertical page scrolling, but use one horizontal threshold on tiles and gaps. */
-body:not(.editing) .home .desktop-page { touch-action: pan-y; }
+/* The desktop gesture owns both axes so WebKit cannot cancel diagonal swipes. */
+body:not(.editing):not([data-desktop-search]) .home,
+body:not(.editing) .home .desktop-pages,
+body:not(.editing) .home .desktop-page,
 body:not(.editing) .home .desktop-page .app-item { touch-action: none; }
 .folder-heading #folder-name { -webkit-user-select: text; user-select: text; }
 .folder-heading #folder-action {

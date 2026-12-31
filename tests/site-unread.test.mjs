@@ -44,6 +44,18 @@ test('returns unknown for an unsupported host or absent message navigation', () 
   assert.equal(detect('https://m.vk.com/feed', [link({href: '/notifications', badge: 7})]), null);
 });
 
+test('only the root messaging link may supply a bare numeric count', () => {
+  const url='https://m.vk.ru/';
+  assert.equal(detect(url,[link({href:'/im',text:'3'})]).count,3);
+  const nested=link({ariaLabel:'Сообщения 19',text:'19'});
+  const closest=nested.closest;
+  nested.closest=selector=>selector==='a[href]'?link({href:'/im?sel=123'}):closest(selector);
+  assert.equal(detect(url,[nested]),null);
+  const container=link({href:'/im',text:'23'});
+  container.querySelector=()=>({});
+  assert.equal(detect(url,[container]),null);
+});
+
 test('zero means the message navigation exists with no badge', () => {
   const value = detect('https://vk.com/', [link({href: '/im'})]);
   assert.equal(value.count, 0);
@@ -122,4 +134,26 @@ test('ignores root messenger links and buttons embedded in the conversation', ()
   }
   assert.equal(detect(url, [ordinaryLink, chatLink, chatButton]), null);
   assert.equal(detect(url, [ordinaryLink, chatLink, chatButton, link({href: '/profile/messenger', badge: 2})]).count, 2);
+});
+
+test('reads structural mobile messenger entries and their numeric counters', () => {
+  const markerControl = link({href:null, text:'', badge:12});
+  markerControl.getAttribute = key => key === 'data-marker' ? 'bottom-menu/messenger' : null;
+  const vkControl = link({href:null,text:'',badge:0});
+  vkControl.getAttribute = key => key === 'data-testid' ? 'tabbar/messages' : null;
+  assert.equal(detect('https://m.avito.ru/', [markerControl]).count, 12);
+  assert.equal(detect('https://m.vk.ru/feed', [vkControl]).count, 0);
+  assert.equal(detect('https://m.avito.ru/', [link({href:null,ariaLabel:'Messages (7 unread)'})]).count, 7);
+});
+
+test('message navigation does not interpret listing prices, chat previews or hidden badges', () => {
+  const navControl = link({href:'/profile/messenger',ariaLabel:'Messages'});
+  navControl.querySelectorAll = () => [
+    {className:'conversation-counter',getAttribute:()=>null,get textContent(){throw new Error('read chat');}},
+    {className:'message-counter',hidden:true,getAttribute:()=>null,get textContent(){throw new Error('read hidden badge');}},
+    {className:'badge listing-price',getAttribute:()=>null,get textContent(){throw new Error('read listing');}}
+  ];
+  assert.equal(detect('https://m.avito.ru/',[navControl]).count,0);
+  assert.equal(detect('https://m.avito.ru/',[link({href:null,ariaLabel:'Messages for listing 42'})]),null);
+  assert.equal(detect('https://m.avito.ru/',[link({href:null,ariaLabel:'Message preview 42'})]),null);
 });

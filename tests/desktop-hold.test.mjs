@@ -106,6 +106,70 @@ test('private swipe exits only on a completed gesture and the dock stays fixed',
  assert.equal(locked,1);
  assert.equal(f.viewport.scrollLeft,360);
 });
+function blankFixture(){
+ const f=tileFixture({editing:false});
+ const source=fs.readFileSync(new URL('../BrowserUI/app.js',import.meta.url),'utf8');
+ const downStart=source.indexOf("document.querySelector('.home').addEventListener('pointerdown',event=>{");
+ const downEnd=source.indexOf('function beginGesture(',downStart);
+ const page={dataset:{page:'0',scope:'public'},scrollTop:50,scrollHeight:700,clientHeight:500};
+ f.viewport.children[0]=page;
+ f.page.document.querySelector=()=>f.viewport;
+ f.viewport.contains=()=>true;
+ f.viewport.addEventListener=(type,handler)=>{f.viewport[type]=handler;};
+ let alignments=0;
+ Object.assign(f.page,{desktopPage:0,toggleDesktopAlignment:()=>alignments++});
+ vm.runInContext('let blankPointer=null,lastBlankTap=null;'+source.slice(downStart,downEnd),f.page);
+ const event={...f.event(),pointerType:'touch',isPrimary:true,timeStamp:100};
+ return {...f,event,desktop:page,alignments:()=>alignments};
+}
+test('a swipe from a vacant slot or the viewport follows the same first horizontal motion',async()=>{
+ for(const onPage of [true,false]){
+  const f=blankFixture();
+  const press={...f.event,target:{closest:selector=>onPage&&selector==='.desktop-page'?f.desktop:null}};
+  f.viewport.pointerdown(press);
+  const diagonal={...press,clientX:12,clientY:40,timeStamp:110};
+  f.page.beginBlankSwipe(diagonal);
+  assert.equal(f.viewport.scrollLeft,0);
+  const horizontal={...press,clientX:-40,clientY:43,timeStamp:180};
+  f.page.beginBlankSwipe(horizontal);
+  assert.equal(f.viewport.scrollLeft,60);
+  await f.page.endGesture(horizontal);
+  assert.equal(f.viewport.scrollLeft,360);
+  assert.deepEqual(f.opened,[]);
+ }
+});
+test('free padding outside the grid turns the page but cannot align the icons',async()=>{
+ const f=blankFixture();
+ f.viewport.contains=()=>false;
+ for(let n=0;n<2;n++){f.viewport.pointerdown(f.event);f.page.document.events.get('pointerup')(f.event);}
+ assert.equal(f.alignments(),0);
+ f.viewport.pointerdown(f.event);
+ const move={...f.event,clientX:-42,timeStamp:170};
+ f.page.beginBlankSwipe(move);
+ await f.page.endGesture(move);
+ assert.equal(f.viewport.scrollLeft,360);
+});
+test('vertical blank scrolling works on an overflowing page and does not turn it',async()=>{
+ const f=blankFixture();
+ f.viewport.pointerdown(f.event);
+ const move={...f.event,clientX:22,clientY:2,timeStamp:160};
+ f.page.beginBlankSwipe(move);
+ assert.equal(f.desktop.scrollTop,78);
+ await f.page.endGesture(move);
+ assert.equal(f.viewport.scrollLeft,0);
+ assert.deepEqual(f.opened,[]);
+});
+test('a blank single tap stays on the current page and the second tap aligns',()=>{
+ const f=blankFixture();
+ const release=f.page.document.events.get('pointerup');
+ f.viewport.pointerdown(f.event);
+ release(f.event);
+ assert.equal(f.alignments(),0);
+ assert.equal(f.viewport.scrollLeft,0);
+ f.viewport.pointerdown(f.event);
+ release(f.event);
+ assert.equal(f.alignments(),1);
+});
 test('a 350 ms hold opens the folder icon menu on release; a 750 ms hold edits directly',async()=>{
  const f=tileFixture({editing:false,app:{id:'custom-image',url:'https://example.com',name:'Saved website'}});
  const shown=[],timers=[];

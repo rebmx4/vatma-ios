@@ -20,7 +20,7 @@ import {renderLegalInfo} from './assets/legal-ui.js';
 import {createWebsiteIconLoader} from './assets/site-icons.js';
 import {SHORTCUT_ICON_CHOICES,normalizeShortcutIconStyle,shortcutIconArtwork} from './assets/shortcut-artwork.js';
 import {createShortcutPhotoEditor,shortcutPhotoSource} from './assets/shortcut-photo.js';
-import {messageProvider,messagesEnabled,enabledMessageProviders,shortcutMessageCount,badgeLabel} from './assets/message-badges.js';
+import {messageProvider,messagesEnabled,defaultMessageNotifications,enabledMessageProviders,legacyMessageProviders,shortcutMessageCount,badgeLabel} from './assets/message-badges.js';
 import {installPressFeedback} from './press-feedback.js';
 const localization=createLocalization();
 document.body.dataset.runtime=window.webkit?.messageHandlers?.atma?'ios':'preview';
@@ -124,6 +124,7 @@ for(const system of SYSTEM_APPS)if(!flattenApps(apps).some(app=>app.id===system.
 try{localStorage.setItem('atma-preview-apps',JSON.stringify(apps));}catch{}
 let state, profiles = [], panel = null, editing = false, busy = false;
 let messageCounts={},messagePollBusy=false,messagePollTimer,messagePollAgain=false;
+let messageReadings={},messageContext=0;
 let stateActionVersion=0;
 let shortcutLaunchVersion=0;
 let appEditorVersion=0;
@@ -497,7 +498,7 @@ async function saveCurrentSite(target) {
     const iconUrl=await resolveShortcutIcon(site);
     if(!canSave()||savedSite(url,scope))return;
     const entry={id:`custom-${crypto.randomUUID()}`,name:site.siteName||site.title||new URL(url).hostname,url,iconUrl,color:'#337b96',custom:true,
-      messageNotifications:scope==='public'&&!target.incognito&&Boolean(messageProvider(url))};
+      messageNotifications:scope==='public'&&!target.incognito&&defaultMessageNotifications(poolFor(scope),url),messageNotificationsChoice:true};
     const previous=poolFor(scope),items=freezeSlots(freezeSlots([...previous,entry],4),6);
     try{
       await updatePool(scope,items);
@@ -629,6 +630,7 @@ function consume(next) {
   }
   if(panel==='tabs')renderTabs();
   updateQuickAdd();
+  if(privacyChanged){messageContext++;messageReadings={};}
   if((privacyChanged||next.messagePreferences?.shortcuts===false)&&Object.keys(messageCounts).length)paintMessageCounts({});
   if(next.capabilities?.messageBadges&&(privacyChanged||changedTab||previousMode!==next.mode||previousLoading&&!next.loading))scheduleMessageBadgePoll();
 }
@@ -694,19 +696,52 @@ function renderToolbarMessageBadge(){
   button.setAttribute('aria-label',localization.t('Рабочий стол')+(total?', '+localization.t('Непрочитанных — {count}',{count:total}):''));
   if(total>0){const badge=document.createElement('span');badge.className='toolbar-message-badge';badge.textContent=badgeLabel(total);badge.setAttribute('aria-hidden','true');button.append(badge);}
 }
+function requestedMessageProviders(){
+  return Object.values(getMessagePreferences()).some(Boolean)?enabledMessageProviders(apps):[];
+}
+function paintMessageStatuses(){
+  if(panel!=='notifications'||state?.privateDesktop||state?.privateBrowsing)return;
+  const requested=requestedMessageProviders();
+  const labels={closed:'Откройте сайт в обычной вкладке ATMA',unloaded:'Откройте вкладку сайта ещё раз',
+    loading:'Сайт загружается…',unknown:'Сайт не показывает число сообщений',error:'Не удалось обновить счётчик'};
+  for(const line of document.querySelectorAll('.notification-sites [data-message-site]')){
+    const provider=line.dataset.messageSite,{status,count}=messageReadings[provider]??{};
+    let value;
+    if(!requested.includes(provider))value=localization.t('Счётчик выключен');
+    else if(status==='ready'&&count!==undefined)value=localization.t('Непрочитанных — {count}',{count});
+    else{
+      value=localization.t(labels[status]??'Проверяем счётчик…');
+      if(count!==undefined)value+=' · '+localization.t('Последнее значение — {count}',{count});
+    }
+    if(line.textContent!==value)line.textContent=value;
+  }
+}
 async function pollMessageBadges(){
   if(document.hidden||state?.privateDesktop||state?.privateBrowsing||!state?.capabilities?.messageBadges)return;
   if(messagePollBusy){messagePollAgain=true;return;}
-  const providers=Object.values(getMessagePreferences()).some(Boolean)?enabledMessageProviders(apps):[];
+  const providers=requestedMessageProviders(),context=messageContext;
   messagePollBusy=true;
   try{
     const response=await api('message-badges',{providers});
-    if(document.hidden||state?.privateDesktop||state?.privateBrowsing||!getMessagePreferences().shortcuts)return;
-    if(providers.join(',')!==enabledMessageProviders(apps).join(',')){messagePollAgain=true;return;}
-    const next={};
-    for(const provider of providers){const count=response?.counts?.[provider];if(Number.isSafeInteger(count)&&count>=0&&count<=999)next[provider]=count;}
-    paintMessageCounts(next);
-  }catch{}finally{
+    if(document.hidden||state?.privateDesktop||state?.privateBrowsing||context!==messageContext)return;
+    if(providers.join(',')!==requestedMessageProviders().join(',')){messagePollAgain=true;return;}
+    const next={},readings={};
+    for(const provider of providers){
+      const count=response?.counts?.[provider];
+      if(Number.isSafeInteger(count)&&count>=0&&count<=999)next[provider]=count;
+      const status=response?.statuses?.[provider];
+      readings[provider]={count:next[provider],status:['closed','unloaded','loading','unknown','error','ready'].includes(status)?status:
+        next[provider]===undefined?'unknown':'ready'};
+    }
+    messageReadings=readings;
+    paintMessageCounts(getMessagePreferences().shortcuts?next:{});
+    paintMessageStatuses();
+  }catch{
+    if(context===messageContext&&!state?.privateDesktop&&!state?.privateBrowsing){
+      for(const provider of providers)messageReadings[provider]={status:'error',count:messageReadings[provider]?.count};
+      paintMessageStatuses();
+    }
+  }finally{
     messagePollBusy=false;
     if(messagePollAgain){messagePollAgain=false;scheduleMessageBadgePoll();}
   }
@@ -1126,26 +1161,30 @@ function toggleDesktopAlignment(){
   }
   localStorage.setItem('atma-preview-apps',JSON.stringify(apps));renderApps();
 }
-$('apps').addEventListener('pointerdown',event=>{
-  const page=event.target.closest('.desktop-page');
+document.querySelector('.home').addEventListener('pointerdown',event=>{
+  const viewport=$('apps');
+  const page=event.target.closest('.desktop-page')||viewport.children[desktopPage];
   if(!event.isPrimary)return;
-  blankPointer=event.button===0&&!editing&&!panel&&!gesture&&page&&!event.target.closest('.app-item,button,input')
+  blankPointer=event.button===0&&!editing&&!panel&&!gesture&&page&&!event.target.closest('.app-item,button,input,select,a,label,.page-dots,.desktop-dock,.desktop-focus-dock')
     ?{pointerId:event.pointerId,pointerType:event.pointerType,x:event.clientX,y:event.clientY,page:page.dataset.page,
+      inGrid:viewport.contains(event.target),
       scope:page.dataset.scope,startedAt:event.timeStamp,holdSlop:event.pointerType==='touch'?13:7,
-      viewport:$('apps'),scrollStart:$('apps').scrollLeft}:null;
+      viewport,scrollStart:viewport.scrollLeft,verticalPage:page,verticalStart:page.scrollTop}:null;
 });
 function beginBlankSwipe(event){
   if(!blankPointer||event.pointerId!==blankPointer.pointerId||editing||panel||gesture)return;
-  if(!canSwipeIconPage(blankPointer,event))return;
+  if(!canSwipeIconPage(blankPointer,event)&&!canScrollDesktopPage(blankPointer,event))return;
   gesture=blankPointer;blankPointer=null;lastBlankTap=null;
-  moveIconPage(gesture,event);
+  if(canSwipeIconPage(gesture,event))moveIconPage(gesture,event);
+  else moveDesktopPageVertically(gesture,event);
 }
-$('apps').addEventListener('pointermove',beginBlankSwipe);
-$('apps').addEventListener('pointercancel',()=>{blankPointer=null;});
-$('apps').addEventListener('pointerup',event=>{
+document.addEventListener('pointermove',beginBlankSwipe,{passive:false});
+document.addEventListener('pointercancel',event=>{if(blankPointer?.pointerId===event.pointerId)blankPointer=null;});
+document.addEventListener('pointerup',event=>{
+  if(blankPointer?.pointerId!==event.pointerId)return;
   beginBlankSwipe(event);
   const start=blankPointer;blankPointer=null;
-  if(start?.scope!=='public'||event.pointerId!==start.pointerId||gesture||Math.hypot(event.clientX-start.x,event.clientY-start.y)>12)return;
+  if(!start?.inGrid||start.scope!=='public'||event.pointerId!==start.pointerId||gesture||Math.hypot(event.clientX-start.x,event.clientY-start.y)>12)return;
   const now=Date.now();
   if(lastBlankTap&&lastBlankTap.page===start.page&&now-lastBlankTap.time<380&&Math.hypot(event.clientX-lastBlankTap.x,event.clientY-lastBlankTap.y)<40){
     lastBlankTap=null;toggleDesktopAlignment();
@@ -1157,6 +1196,10 @@ function beginGesture(event, app, parentId,scope='public') {
   const current = gesture = { id: app.id, parentId, scope, pointerId: event.pointerId, pointerType:event.pointerType, x:event.clientX, y:event.clientY, wasEditing:editing, active:false, viewport, scrollStart:viewport.scrollLeft, onTile:Boolean(event.target.closest('.app-tile')), fromDock:Boolean(event.target.closest('.desktop-dock')) };
   current.startedAt=event.timeStamp;
   current.holdSlop=event.pointerType==='touch'?13:7;
+  if(!editing&&!parentId&&!current.fromDock){
+    current.verticalPage=event.target.closest('.desktop-page');
+    current.verticalStart=current.verticalPage?.scrollTop||0;
+  }
   if (editing) { event.preventDefault(); capturePointer(current); setDesktopGrab(current,true); }
   if(!editing)current.tile=event.target.closest('.app-item')?.querySelector('.app-tile');
   current.hold = setTimeout(()=>startHeldEditing(current),editing?DESKTOP_HOLD_MS:ICON_EDIT_HOLD_MS);
@@ -1304,6 +1347,21 @@ function canSwipeIconPage(current,event) {
   return !current.wasEditing&&!current.held&&!current.active&&!current.fromDock&&
     Math.abs(dx)>current.holdSlop&&Math.abs(dx)>Math.abs(dy);
 }
+function canScrollDesktopPage(current,event){
+  const page=current.verticalPage;
+  const dx=event.clientX-current.x,dy=event.clientY-current.y;
+  return page&&page.scrollHeight>page.clientHeight+1&&
+    Math.abs(dy)>current.holdSlop&&Math.abs(dy)>Math.abs(dx)*1.35;
+}
+function moveDesktopPageVertically(current,event){
+  if(!current.verticalScroll){
+    current.verticalScroll=true;
+    clearTimeout(current.hold);
+    capturePointer(current);
+  }
+  event.preventDefault();
+  current.verticalPage.scrollTop=current.verticalStart-(event.clientY-current.y);
+}
 function moveIconPage(current,event) {
   if(!current.swipe){
     current.swipe=true;
@@ -1342,13 +1400,16 @@ document.addEventListener('pointermove', event => {
   if(event.pointerId!==current.pointerId)return;
   const distance = Math.hypot(event.clientX-current.x, event.clientY-current.y);
   if(current.swipe){moveIconPage(current,event);return;}
+  if(current.verticalScroll){moveDesktopPageVertically(current,event);return;}
   if (!current.active && distance > current.holdSlop) {
     if (!editing) {
       clearTimeout(current.hold);
       const canSwipe=panel==='folder'?Boolean(current.parentId):!panel&&!current.fromDock;
       if(canSwipe&&canSwipeIconPage(current,event)){
         moveIconPage(current,event);
-      }else if(!canSwipe||Math.abs(event.clientY-current.y)>current.holdSlop*1.5){
+      }else if(canSwipe&&canScrollDesktopPage(current,event)){
+        moveDesktopPageVertically(current,event);
+      }else if(!canSwipe||(!current.verticalPage&&Math.abs(event.clientY-current.y)>current.holdSlop*1.5)){
         gesture=null;
       }
       return;
@@ -1467,6 +1528,11 @@ async function endGesture(event, cancelled = false) {
     return;
   }
   if(event.pointerId!==current.pointerId)return;
+  if(current.verticalScroll){
+    gesture=null;suppressClickUntil=Date.now()+350;
+    try { document.body.releasePointerCapture(current.pointerId); } catch {}
+    return;
+  }
   if(!cancelled&&!editing&&!current.swipe&&canSwipeIconPage(current,event)&&
       (current.parentId?panel==='folder':!panel))moveIconPage(current,event);
   const heldFor=event.timeStamp-current.startedAt;
@@ -2027,6 +2093,7 @@ function renderSettings() {
   row(data,'open-history','История','history',openBrowserHistory);
   row(data,'open-downloads','Загрузки','download',()=>setPanel('files'));
   row(data,'open-notifications','Уведомления','bell',()=>setPanel('notifications'));
+  if(pendingBadgeChoices().length)$('open-notifications').classList.add('has-badge-choice');
   if(document.body.dataset.runtime==='ios'&&state?.mode==='browse'&&/^https?:\/\//i.test(state.url??'')){
     data.append(settingButton(state?.canDownloadPDF?'Скачать PDF':'Скачать по этому адресу','download',async()=>{
       try{await api('download-current');if(panel==='settings')await setPanel(null);}
@@ -2050,6 +2117,52 @@ function renderSettings() {
   row(info,'open-about',window.webkit?.messageHandlers?.atma?'О браузере':'О предпросмотре','info',()=>setPanel('about'));
   row(info,'open-privacy','Политика конфиденциальности','lock',()=>setPanel('privacy'));
   settingsPickers(root);
+}
+function pendingBadgeChoices(){
+  if(state?.privateBrowsing||state?.privateDesktop||!state?.capabilities?.messageBadges||!getMessagePreferences().shortcuts)return [];
+  return legacyMessageProviders(apps).filter(provider=>localStorage.getItem('atma-badge-offer-'+provider)!=='dismissed');
+}
+async function setSiteBadges(providers,enabled){
+  if(state?.privateBrowsing||state?.privateDesktop)return;
+  const current=flattenApps(apps).filter(item=>item.type!=='system'&&providers.includes(messageProvider(item.url)));
+  const before=current.map(item=>[item.messageNotifications,item.messageNotificationsChoice]);
+  for(const item of current){item.messageNotifications=enabled;item.messageNotificationsChoice=true;}
+  try{
+    await saveApps('public',{layoutChanged:false,render:false});
+  }catch(error){
+    current.forEach((item,index)=>{[item.messageNotifications,item.messageNotificationsChoice]=before[index];});
+    throw error;
+  }
+  messageContext++;
+  for(const provider of providers)delete messageReadings[provider];
+  if(!enabled)paintMessageCounts(Object.fromEntries(Object.entries(messageCounts).filter(([provider])=>!providers.includes(provider))));
+  paintShortcutCounts();
+  paintMessageStatuses();
+}
+function renderBadgeOffer(card,status){
+  $('badge-offer')?.remove();
+  const providers=pendingBadgeChoices();
+  if(!providers.length)return;
+  const offer=document.createElement('div');offer.id='badge-offer';offer.className='setting-card';
+  const prompt=document.createElement('span');
+  const names=providers.map(provider=>localization.t(provider==='avito'?'Авито':'ВКонтакте'));
+  const sites=Intl.ListFormat?new Intl.ListFormat(document.documentElement.lang||'ru').format(names):names.join(', ');
+  prompt.textContent=localization.t('Включить счётчики для {sites}?',{sites});
+  const accept=document.createElement('button'),dismiss=document.createElement('button');
+  accept.textContent=localization.t('Включить');
+  dismiss.innerHTML=icon('close');dismiss.setAttribute('aria-label',localization.t('Закрыть'));
+  accept.addEventListener('click',async()=>{
+    if(providers.join(',')!==pendingBadgeChoices().join(','))return;
+    try{
+      await setSiteBadges(providers,true);
+      if(panel==='notifications')renderPanel();
+    }catch{status.textContent='Не удалось сохранить настройку.';}
+  });
+  dismiss.addEventListener('click',()=>{
+    for(const provider of providers)localStorage.setItem('atma-badge-offer-'+provider,'dismissed');
+    offer.remove();
+  });
+  offer.append(prompt,accept,dismiss);card.before(offer);
 }
 function renderNotificationSettings() {
   const root=$('sheet-content');
@@ -2082,6 +2195,7 @@ function renderNotificationSettings() {
         status.textContent='Не удалось сохранить настройку.';
       }finally{
         refresh();
+        if(card.isConnected){renderBadgeOffer(card,status);paintMessageStatuses();}
       }
     });
   }
@@ -2090,6 +2204,7 @@ function renderNotificationSettings() {
   const perSite=document.createElement('p');perSite.className='sheet-note';
   perSite.textContent='Счётчики по сайтам';
   root.append(appearanceBack('Настройки','settings'),card,status,note);
+  renderBadgeOffer(card,status);
   // Include previously pinned shortcuts, whose old quick-add default was off.
   if(!state?.privateDesktop&&!state?.privateBrowsing){
     const sites=document.createElement('div');sites.className='setting-card notification-sites';
@@ -2099,19 +2214,17 @@ function renderNotificationSettings() {
       if(!shortcuts.length)continue;
       const row=document.createElement('label');row.className='setting-row notification-switch';
       const text=document.createElement('span');text.textContent=localization.t(name);
+      const detail=document.createElement('small');detail.dataset.messageSite=provider;detail.dataset.noTranslate='';
+      text.append(detail);
       const toggle=document.createElement('input');toggle.type='checkbox';toggle.setAttribute('role','switch');
       toggle.checked=shortcuts.some(messagesEnabled);
       toggle.addEventListener('change',async()=>{
         if(state?.privateDesktop||state?.privateBrowsing)return;
-        const current=shortcutsFor(provider);
-        const before=current.map(item=>item.messageNotifications);
-        for(const item of current)item.messageNotifications=toggle.checked;
         try{
-          await saveApps('public',{layoutChanged:false,render:false});
-          paintShortcutCounts();
+          await setSiteBadges([provider],toggle.checked);
+          renderBadgeOffer(card,status);
         }catch{
-          current.forEach((item,index)=>{item.messageNotifications=before[index];});
-          toggle.checked=current.some(messagesEnabled);
+          toggle.checked=shortcutsFor(provider).some(messagesEnabled);
           status.textContent='Не удалось сохранить настройку.';
         }
       });
@@ -2125,6 +2238,8 @@ function renderNotificationSettings() {
     status.after(unavailable);
   }
   refresh();
+  paintMessageStatuses();
+  scheduleMessageBadgePoll();
   root.scrollTop=0;
 }
 function setWallpaperImage(target,source) {
@@ -2233,7 +2348,8 @@ function renderAppForm(app,field) {
   gallery.addEventListener('change',event=>{
     if(field==='icon'&&event.target===photoRadio)$('sheet-content').scrollTop=0;
   });
-  const updateMessageChoice=()=>{const raw=urlInput.value.trim(),value=/^[a-z][\w+.-]*:/i.test(raw)?raw:`https://${raw}`;const supported=scope==='public'&&Boolean(messageProvider(value));$('message-choice').hidden=!supported;messageToggle.disabled=!supported;};
+  let previousMessageProvider=app?messageProvider(app.url):null;
+  const updateMessageChoice=()=>{const raw=urlInput.value.trim(),value=/^[a-z][\w+.-]*:/i.test(raw)?raw:`https://${raw}`;const provider=messageProvider(value),supported=scope==='public'&&Boolean(provider);$('message-choice').hidden=!supported;messageToggle.disabled=!supported;if(supported&&provider!==previousMessageProvider){messageToggle.checked=defaultMessageNotifications(poolFor(scope),value);previousMessageProvider=provider;}};
   urlInput.addEventListener('input',updateMessageChoice);updateMessageChoice();
   $('app-form').addEventListener('submit', async event => {
     event.preventDefault(); reportError(''); const form = new FormData(event.currentTarget); let url;
@@ -2271,7 +2387,7 @@ function renderAppForm(app,field) {
     const stockArtwork=sameURL&&bundledShortcutArtwork(app);
     const iconUrl=iconStyle==='site'&&!stockArtwork?await resolveShortcutIcon({url:url.href,iconUrl:sameURL?app.iconUrl:''}):sameURL?app.iconUrl||'':'';
     if(panel!==editorPanel||version!==appEditorVersion||scope==='private'&&(!vaultKey||vaultKey!==key))return;
-    const entry = { ...app, iconUrl, iconStyle, id: app?.id || `custom-${crypto.randomUUID()}`, name, url: url.href, color: app?.color || '#337b96', custom: Boolean(app?.custom||!app||!sameURL), messageNotifications: scope==='public'&&Boolean(messageProvider(url.href)&&form.get('messageNotifications')) };
+    const entry = { ...app, iconUrl, iconStyle, id: app?.id || `custom-${crypto.randomUUID()}`, name, url: url.href, color: app?.color || '#337b96', custom: Boolean(app?.custom||!app||!sameURL), messageNotifications: scope==='public'&&Boolean(messageProvider(url.href)&&form.get('messageNotifications')), messageNotificationsChoice:true };
     if(iconPhoto)entry.iconPhoto=iconPhoto;else delete entry.iconPhoto;
     delete entry.profileId;
     if (!entry.name) return;

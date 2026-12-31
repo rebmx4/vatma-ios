@@ -6,12 +6,17 @@
 
   // Read only the site's message navigation controls. Ignore thread links and previews.
   const path = provider === 'vk' ? /^\/(?:im|mail|messenger)\/?$/i : /^\/(?:profile\/)?(?:messenger|messages)\/?$/i;
-  const nav = 'header, nav, aside, footer, [role="navigation"], [role="tablist"]';
+  const nav = 'header, nav, aside, footer, [role="navigation"], [role="tablist"], [role="banner"], ' +
+    '[data-marker^="header/" i], [data-marker*="navigation" i], [data-marker*="tabbar" i], [data-marker*="bottom-menu" i], ' +
+    '[data-testid*="navigation" i], [data-testid*="tabbar" i], [class*="tabbar" i], [class*="bottom-nav" i], ' +
+    '#side_bar, #l_msg, [class~="LeftMenu" i], [class*="leftmenu__item" i]';
   const candidates = [
     'a[href*="/im"]', 'a[href*="/mail"]', 'a[href*="messenger"]', 'a[href*="messages"]',
-    'button[aria-label]', '[role="button"][aria-label]', '[role="tab"][aria-label]',
+    'button[aria-label]', '[role="button"][aria-label]', '[role="tab"][aria-label]', '[role="link"][aria-label]',
+    'div[aria-label]', 'span[aria-label]',
     '[data-marker*="messenger" i]', '[data-marker*="messages" i]', '[data-testid*="messenger" i]',
-    '[data-testid*="messages" i]'
+    '[data-testid*="messages" i]', '[data-testid*="mail" i]', '[data-marker*="mail" i]',
+    '[class*="messenger" i]', '[class*="messages" i]'
   ].join(',');
   const message = /сообщен|мессенджер|messages?|messenger|inbox/i;
   const counter = /counter|badge|unread|(?:^|[-_/ ])count|непрочит|(?:^|[-_/ ])(?:dot|indicator|loading|skeleton)/i;
@@ -25,19 +30,24 @@
     const text = String(value || '').trim();
     if (text.length > 85 || !/(?:unread|непрочит|сообщен|messages?|мессенджер|messenger)/i.test(text)) return null;
     const matches = text.match(/\d+/g);
-    return matches?.length === 1 ? number(matches[0]) : null;
+    if (matches?.length !== 1) return null;
+    const words = text.replace(/\d+\+?/g, '').replace(/[\s:,.!()\-–—]/g, ' ').trim();
+    if (!/^(?:(?:unread|new|messages?|messenger|inbox|непрочитанн\w*|непрочитанн[а-яё]*|нов[а-яё]*|сообщени[а-яё]*|мессенджер)\s*)+$/i.test(words)) return null;
+    return number(matches[0]);
   };
   const plainMessage = /^(?:сообщения|мессенджер|messages|messenger|inbox)$/i;
   const conversation = '[role="log"], [data-marker*="conversation" i], [data-testid*="conversation" i], [class*="message-body" i], [class*="message-text" i], [class*="chat-item" i]';
-  const context = /thread|dialog|conversation|preview|message[-_ ]?(?:text|body|item)|chat[-_ ]?(?:item|row|message)/i;
+  const context = /thread|dialog|conversation|preview|message[-_ ]?(?:text|body|item)|chat[-_ ]?(?:item|row|message)|(?:favorite|listing|advertisement)/i;
   function read() {
     const counts = [];
     let clear = false, unknown = false;
     for (const link of document.querySelectorAll(candidates)) {
-      const href = link.getAttribute('href');
+      // A nested badge must also satisfy its enclosing link's URL checks.
+      const href = link.getAttribute('href') || link.closest('a[href]')?.getAttribute('href');
       const label = link.getAttribute('aria-label') || '';
       const stamp = marker(link);
-      if (!link.closest(nav) || link.closest(conversation) || context.test(stamp)) continue;
+      if (!link.closest(nav) || link.closest(conversation) || link.querySelector?.(conversation) ||
+          context.test(stamp) || /notification/i.test(stamp) && !message.test(stamp)) continue;
       if (href) {
         let target;
         try { target = new URL(href, location.href); } catch { continue; }
@@ -45,8 +55,9 @@
         if (/(?:^|[?&#])(?:sel|peer|chat|dialog|conversation|thread|channel)(?:_?id)?[=/]/i.test(target.search + target.hash)) continue;
       } else {
         if (!message.test(label + ' ' + stamp)) continue;
+        if (label && (context.test(label) || (/\d/.test(label) && labelled(label) === null))) continue;
         if (!label && !counter.test(stamp) && !link.matches?.('button,[role="button"],[role="tab"],[role="link"]') &&
-            !/(?:header|navbar|navigation|tabbar|menu)[-_/]/i.test(stamp)) continue;
+            !/(?:header|navbar|navigation|tabbar|menu|bottom)[-_/ ]|(?:messenger|messages)[-_/ ](?:link|tab|button|entry|icon)/i.test(stamp)) continue;
       }
       if (link.closest('[hidden], [aria-hidden="true"]') || link.hidden) continue;
       if (link.closest('[aria-busy="true"]') || link.getAttribute('aria-busy') === 'true') {
@@ -54,7 +65,9 @@
         continue;
       }
       const marked = Array.from(link.querySelectorAll('[aria-label], [class], [data-testid], [data-marker]'))
-        .slice(0, 40).filter(node => !node.hidden && counter.test(marker(node) + ' ' + (node.getAttribute('aria-label') || '')));
+        .slice(0, 40).filter(node => !node.hidden && !node.closest?.('[hidden], [aria-hidden="true"]') &&
+          !node.closest?.(conversation) && !context.test(marker(node)) &&
+          counter.test(marker(node) + ' ' + (node.getAttribute('aria-label') || '')));
       // A partial navigation render can coexist with an apparently empty duplicate control.
       const local = [];
       const add = n => { if (n !== null) local.push(n); };
@@ -65,6 +78,7 @@
       }
       if (counter.test(stamp)) add(number(link.textContent));
       const text = String(link.textContent || '').trim();
+      if (href && !marked.length && !label.match(/\d/)) add(number(text));
       if (!marked.length && text.length <= 50 && message.test(text)) add(labelled(text));
       if (local.some(n => n > 0)) {
         counts.push(...local);

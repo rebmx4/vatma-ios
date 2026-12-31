@@ -225,7 +225,7 @@ body[data-theme][data-glass=true] :is(.incognito-mark, .pin-lock, .media-art > s
 
 /* Keep text clear even on renderers that accept backdrop-filter but do
    not paint it, such as a software-composited WebKit. */
-body:has(.overlay:not([hidden], .tabs-overlay, .pin-overlay, .folder-overlay)) > :is(.home, .incognito-start, .browser-bar) {
+body:has(.overlay:not([hidden], [data-panel=settings], .tabs-overlay, .pin-overlay, .folder-overlay)) > :is(.home, .incognito-start, .browser-bar) {
   filter: blur(8px);
 }
 @media (prefers-reduced-transparency: reduce) {
@@ -239,6 +239,17 @@ body:has(.overlay:not([hidden], .tabs-overlay, .pin-overlay, .folder-overlay)) >
   body[data-theme]:has(.overlay:not([hidden], .tabs-overlay, .pin-overlay, .folder-overlay)) > :is(.home, .incognito-start, .browser-bar) { filter: none }
   body[data-theme] .tabs-overview .tabs-search { color: var(--chrome-text); background: var(--glass-opaque) }
 }
+/* The three-dot popover keeps the desktop legible. The clear scrim still
+   catches outside taps, while the sheet retains its own glass material. */
+body[data-theme] #overlay[data-panel=settings] .scrim {
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+body[data-theme] #overlay[data-panel=settings] #sheet {
+  /* Keep the menu readable over icon labels even without GPU compositing. */
+  background-color: color-mix(in srgb, var(--chrome-sheet) 30%, var(--glass-opaque));
+}
 .notification-switch{min-height:57px;gap:14px;line-height:1.35}
 .notification-switch span{min-width:0;overflow-wrap:anywhere}
 body[data-theme] .setting-row.notification-switch input[type=checkbox]{appearance:none;-webkit-appearance:none;position:relative;flex:none;width:44px;height:27px;margin:0 0 0 auto;border:0;border-radius:20px;background:color-mix(in srgb,currentColor 24%,transparent);color:inherit;transition:background .15s}
@@ -250,3 +261,21 @@ body[data-theme] .setting-row.notification-switch input[type=checkbox]:checked{b
 .notification-status{color:var(--appearance-danger,#a03240)}
 .notification-status:empty{display:none}
 .notification-sites{margin-top:8px}
+.notification-sites small{display:block;font-size:13px;line-height:1.3;margin:3px 0;color:var(--chrome-muted,currentColor);white-space:normal}
+#open-notifications.has-badge-choice > span::after {
+  content:"";display:inline-block;width:7px;height:7px;margin-inline-start:7px;vertical-align:middle;
+  background:var(--app-accent-text);border-radius:50%;
+}
+#badge-offer {
+  display:grid;grid-template-columns:minmax(0,1fr) 44px;align-items:center;
+  padding:8px 5px 8px 15px;gap:4px 8px;font-size:15px;line-height:1.35;
+}
+#badge-offer > span{overflow-wrap:anywhere}
+#badge-offer button{
+  -webkit-appearance:none;appearance:none;border:0;min-height:44px;font:inherit;font-weight:600;
+  padding:0 14px;background:var(--app-accent);color:var(--app-on-accent);border-radius:22px;
+  justify-self:start;max-width:100%;overflow-wrap:anywhere
+}
+#badge-offer button:last-child{grid-area:1 / 2;display:grid;place-items:center;width:44px;padding:0;background:transparent;color:var(--chrome-muted)}
+#badge-offer button:active{opacity:.75}
+#badge-offer button:last-child svg{width:18px;height:18px}

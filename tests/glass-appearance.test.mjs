@@ -6,6 +6,17 @@ import { THEMES, normalizeAppearance, parseAppearance, resolveTheme } from '../B
 import { LANGUAGE_NAMES, translate } from '../BrowserUI/assets/i18n.js';
 import { observeSiteIsland } from '../BrowserUI/site-island.js';
 
+test('the settings popover leaves the wallpaper, shortcuts and toolbar sharp', () => {
+  const css=readFileSync(new URL('../BrowserUI/glass-panels.css',import.meta.url),'utf8');
+  const scrim=css.match(/#overlay\[data-panel=settings\] \.scrim\s*\{([^}]+)\}/)?.[1] || '';
+  assert.match(scrim,/background:\s*transparent/);
+  assert.match(scrim,/-webkit-backdrop-filter:\s*none/);
+  assert.match(scrim,/\sbackdrop-filter:\s*none/);
+  assert.doesNotMatch(scrim,/pointer-events:\s*none/);
+  assert.match(css,/body:has\(\.overlay:not\([^)]*\[data-panel=settings\][^)]*\)\) [^{]+\{\s*filter: blur/);
+  assert.match(css,/#overlay:not\([^)]*\) #sheet,[^{]*\{[^}]*backdrop-filter: var\(--glass-filter\)/);
+});
+
 test('all three styles and automatic appearance round-trip without resetting preferences', () => {
   const saved = { showDock:false, icon:'a1-08', accent:'#9876de', textSize:130 };
   assert.deepEqual(Object.keys(THEMES), ['auto','light','dark','glass']);

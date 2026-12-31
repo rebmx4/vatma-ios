@@ -11,8 +11,29 @@ export function messageProvider(value) {
 
 export function messagesEnabled(app) {
   if (!app || app.type === 'system' || !messageProvider(app.url)) return false;
-  return app.messageNotifications === true ||
-    (app.messageNotifications !== false && ['vk', 'avito'].includes(app.id));
+  return app.messageNotifications !== false;
+}
+
+function providerShortcuts(items, provider) {
+  return items.flatMap(item => Array.isArray(item.children) ? providerShortcuts(item.children, provider) :
+    item.type !== 'system' && messageProvider(item.url) === provider ? [item] : []);
+}
+
+export function defaultMessageNotifications(items, url) {
+  const provider = messageProvider(url);
+  if (!provider) return false;
+  const shortcuts = providerShortcuts(items, provider);
+  return shortcuts.length === 0 || shortcuts.every(messagesEnabled);
+}
+
+export function legacyMessageProviders(items) {
+  return ['avito', 'vk'].filter(provider => {
+    const shortcuts = providerShortcuts(items, provider);
+    // A working copy on a different page doesn't enable an old dock shortcut.
+    // Respect a deliberate opt-out anywhere, including an incognito pin.
+    return shortcuts.some(app => app.custom && app.messageNotifications === false && app.messageNotificationsChoice !== true) &&
+      !shortcuts.some(app => app.messageNotifications === false && app.messageNotificationsChoice === true);
+  });
 }
 
 export function enabledMessageProviders(items) {
