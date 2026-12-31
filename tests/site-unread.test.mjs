@@ -157,3 +157,61 @@ test('message navigation does not interpret listing prices, chat previews or hid
   assert.equal(detect('https://m.avito.ru/',[link({href:null,ariaLabel:'Messages for listing 42'})]),null);
   assert.equal(detect('https://m.avito.ru/',[link({href:null,ariaLabel:'Message preview 42'})]),null);
 });
+
+function genericControl({href = null, label = null, data = null, nav = true, conversation = false, hidden = false, busy = false, control = true} = {}) {
+  return {
+    getAttribute: name => name === 'href' ? href : name === 'aria-label' ? label : name === 'data-unread-messages' ? data : null,
+    matches: () => control,
+    closest: selector => selector.startsWith('header,') ? (nav ? {} : null) :
+      selector.startsWith('[role="log"]') ? (conversation ? {} : null) :
+      selector.startsWith('[hidden]') ? (hidden || busy ? {} : null) : null,
+    get textContent() { throw new Error('page text must not be read'); },
+    querySelectorAll() { throw new Error('messages or child nodes must not be inspected'); },
+  };
+}
+
+test('generic sites recognize explicit unread labels in ATMA languages', () => {
+  for (const label of ['3 непрочитанных сообщения', 'Сообщения, 3 непрочитанных', 'Messages (3 unread)',
+    '3 mensajes no leídos', '3 ungelesene Nachrichten', '3 messages non lus',
+    '3 mensagens não lidas', '3 messaggi non letti', '3条未读消息', '읽지 않은 메시지 3개', '未読メッセージ3件']) {
+    const value = detect('https://social.example/home', [genericControl({label})]);
+    assert.equal(value?.provider, 'site:social.example', label);
+    assert.equal(value?.count, 3, label);
+  }
+});
+
+test('generic sites accept explicit zero and numeric data on navigation buttons or message root links', () => {
+  const url = 'https://social.example/home';
+  assert.deepEqual(JSON.parse(JSON.stringify(detect(url,[genericControl({data:'0'})]))),{provider:'site:social.example',count:0});
+  assert.equal(detect(url,[genericControl({href:'/messages', data:'7'})]).count,7);
+  assert.equal(detect(url,[genericControl({href:'/messages', label:'Messages (4 unread)'})]).count,4);
+});
+
+test('generic sites exclude ambiguous counters, conversation links and untrusted navigation', () => {
+  const url = 'https://social.example/home';
+  for (const control of [
+    genericControl({label:'Messages 9'}), genericControl({label:'9 unread'}),
+    genericControl({label:'Notifications 8 unread'}), genericControl({label:'Messages (3 unread) from Alice'}),
+    genericControl({label:'Messages 3 unread, 8 total'}), genericControl({data:'9+'}),
+    genericControl({data:'9',control:false}), genericControl({data:'9',nav:false}),
+    genericControl({data:'9',conversation:true}), genericControl({data:'9',hidden:true}), genericControl({data:'9',busy:true}),
+    genericControl({data:'9',href:'/messages/123'}), genericControl({data:'9',href:'/messages?threadId=123'}),
+    genericControl({data:'9',href:'/notifications'}), genericControl({data:'9',href:'https://foreign.example/messages'}),
+    genericControl({data:'9',href:'http://social.example/messages'}),
+  ]) assert.equal(detect(url,[control]),null);
+  for (const badURL of ['http://social.example/', 'https://social.example:8443/', 'https://vk.com.evil.example/',
+    'https://avito.ru.evil.example/', 'https://social.example/messages/123','https://social.example/inbox',
+    'https://social.example/thread/123','https://social.example/messages?threadId=123']) {
+    assert.equal(detect(badURL,[genericControl({data:'9'})]),null,badURL);
+  }
+});
+
+test('generic navigation polling does not install a mutation observer', () => {
+  let instances = 0;
+  const context = vm.createContext({location:new URL('https://social.example/'),URL,
+    document:{querySelectorAll:()=>[genericControl({label:'5 unread messages'})]},
+    webkit:{messageHandlers:{atmaUnread:{postMessage(){throw new Error('unexpected signal');}}}},
+    MutationObserver:class{constructor(){instances++;}}});
+  assert.equal(vm.runInContext(source,context).count,5);
+  assert.equal(instances,0);
+});

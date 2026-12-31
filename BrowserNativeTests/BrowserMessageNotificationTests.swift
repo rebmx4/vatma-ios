@@ -35,5 +35,12 @@ final class BrowserMessageNotificationTests: XCTestCase {
         XCTAssertNil(BrowserUnread.provider(for: URL(string: "https://vk.com.example.org/")))
         XCTAssertNil(BrowserUnread.provider(for: URL(string: "http://avito.ru/")))
         XCTAssertNil(BrowserUnread.provider(for: nil))
+        XCTAssertEqual(BrowserUnread.provider(for: URL(string: "https://mail.example.org/inbox")), "site:mail.example.org")
+        XCTAssertNil(BrowserUnread.provider(for: URL(string: "https://example.org:444/")))
+        XCTAssertTrue(BrowserUnread.isValidRequest(["avito", "vk", "site:example.org"]))
+        XCTAssertFalse(BrowserUnread.isValidRequest(["site:example.org/path"]))
+        XCTAssertFalse(BrowserUnread.isValidRequest(["site:vk.com"]))
+        XCTAssertFalse(BrowserUnread.isValidRequest(["site:127.0.0.1"]))
+        XCTAssertFalse(BrowserUnread.isValidRequest(["site:example.org:443"]))
     }
 }

@@ -339,8 +339,16 @@ body[data-theme=light] .private-desktop-artwork {
 }
 
 .desktop-controls {
+  --desktop-new-tab-size: var(--chrome-control-size, 54px);
   position: relative;
   flex: none;
+  min-height: calc(var(--desktop-new-tab-size) * 1.1);
+  display: flex;
+  align-items: center;
+}
+
+.home:not(:has(.desktop-dock:not([hidden]))) {
+  padding-bottom: 8px;
 }
 
 .desktop-controls .page-dots {
@@ -377,7 +385,6 @@ body[data-theme] .desktop-controls .page-dots button.active {
 }
 
 .desktop-new-tab {
-  --desktop-new-tab-size: 48px;
   position: absolute;
   right: max(0px, calc(var(--chrome-control-right, 22px) + (var(--chrome-control-size, 54px) - var(--desktop-new-tab-size)) / 2 - var(--desktop-page-gutter)));
   top: 50%;
@@ -401,7 +408,7 @@ body[data-theme] .desktop-controls .page-dots button.active {
 }
 
 body:not(.editing):not([data-desktop-search]) .desktop-controls:has(.desktop-new-tab) .page-dots {
-  max-width: calc(100% - 116px);
+  max-width: calc(100% - 136px);
   margin-inline: auto;
 }
 
@@ -699,17 +706,6 @@ body[data-desktop-search] .home :is(.desktop-pages, .desktop-controls) {
   .desktop-controls .page-dots, body[data-theme] .desktop-controls .page-dots button {
     height: 28px;
   }
-  .desktop-new-tab {
-    --desktop-new-tab-size: 34px;
-    top: calc(50% - 3px);
-  }
-  .desktop-new-tab::before {
-    content: '';
-    position: absolute;
-    inset: 0 -5px;
-  }
-  .desktop-new-tab svg { width: 19px; height: 19px; }
-
   .desktop-dock-grid > * {
     min-height: 60px;
   }

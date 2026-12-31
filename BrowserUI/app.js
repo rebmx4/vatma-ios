@@ -21,7 +21,7 @@ import {renderLegalInfo} from './assets/legal-ui.js';
 import {createWebsiteIconLoader} from './assets/site-icons.js';
 import {SHORTCUT_ICON_CHOICES,normalizeShortcutIconStyle,shortcutIconArtwork} from './assets/shortcut-artwork.js';
 import {createShortcutPhotoEditor,shortcutPhotoSource} from './assets/shortcut-photo.js';
-import {messageProvider,messagesEnabled,defaultMessageNotifications,enabledMessageProviders,legacyMessageProviders,shortcutMessageCount,badgeLabel} from './assets/message-badges.js';
+import {messageProvider,messagesEnabled,defaultMessageNotifications,enabledMessageProviders,migrateMessageNotifications,shortcutMessageCount,badgeLabel} from './assets/message-badges.js';
 import {installPressFeedback} from './press-feedback.js';
 const localization=createLocalization();
 document.body.dataset.runtime=window.webkit?.messageHandlers?.atma?'ios':'preview';
@@ -119,6 +119,11 @@ if(!Array.isArray(apps)){
   try{localStorage.setItem(desktopLayoutKey,'five-rows');}catch{}
 }
 apps=collapseSingletonFolders(withoutRetiredDefaults(apps));
+function migratePublicMessageNotifications(items){
+  const dismissed=['vk','avito'].filter(provider=>localStorage.getItem('atma-badge-offer-'+provider)==='dismissed');
+  return migrateMessageNotifications(items,dismissed);
+}
+apps=migratePublicMessageNotifications(apps);
 for(const system of SYSTEM_APPS)if(!flattenApps(apps).some(app=>app.id===system.id)){
   apps=freezeSlots(freezeSlots(apps,4),6);apps.push({...system});
 }
@@ -498,8 +503,9 @@ async function saveCurrentSite(target) {
     if(!canSave()||normalizedSiteUrl(site.url)!==url||savedSite(url,scope))return;
     const iconUrl=await resolveShortcutIcon(site);
     if(!canSave()||savedSite(url,scope))return;
+    const enabledMessages=scope==='public'&&!target.incognito&&defaultMessageNotifications(poolFor(scope),url);
     const entry={id:`custom-${crypto.randomUUID()}`,name:site.siteName||site.title||new URL(url).hostname,url,iconUrl,color:'#337b96',custom:true,
-      messageNotifications:scope==='public'&&!target.incognito&&defaultMessageNotifications(poolFor(scope),url),messageNotificationsChoice:true};
+      messageNotifications:enabledMessages,messageNotificationsChoice:!enabledMessages,messageNotificationsPrivate:scope==='private'||target.incognito};
     const previous=poolFor(scope),items=freezeSlots(freezeSlots([...previous,entry],4),6);
     try{
       await updatePool(scope,items);
@@ -698,7 +704,9 @@ function renderToolbarMessageBadge(){
   if(total>0){const badge=document.createElement('span');badge.className='toolbar-message-badge';badge.textContent=badgeLabel(total);badge.setAttribute('aria-hidden','true');button.append(badge);}
 }
 function requestedMessageProviders(){
-  return Object.values(getMessagePreferences()).some(Boolean)?enabledMessageProviders(apps):[];
+  if(!Object.values(getMessagePreferences()).some(Boolean))return [];
+  const tabs=state?.tabs||[],active=tabs.find(tab=>tab.id===state.activeTabId);
+  return enabledMessageProviders(apps,active?[active,...tabs]:tabs);
 }
 function paintMessageStatuses(){
   if(panel!=='notifications'||state?.privateDesktop||state?.privateBrowsing)return;
@@ -2120,7 +2128,6 @@ function renderSettings() {
   row(data,'open-history','История','history',openBrowserHistory);
   row(data,'open-downloads','Загрузки','download',()=>setPanel('files'));
   row(data,'open-notifications','Уведомления','bell',()=>setPanel('notifications'));
-  if(pendingBadgeChoices().length)$('open-notifications').classList.add('has-badge-choice');
   if(document.body.dataset.runtime==='ios'&&state?.mode==='browse'&&/^https?:\/\//i.test(state.url??'')){
     data.append(settingButton(state?.canDownloadPDF?'Скачать PDF':'Скачать по этому адресу','download',async()=>{
       try{await api('download-current');if(panel==='settings')await setPanel(null);}
@@ -2145,19 +2152,15 @@ function renderSettings() {
   row(info,'open-privacy','Политика конфиденциальности','lock',()=>setPanel('privacy'));
   settingsPickers(root);
 }
-function pendingBadgeChoices(){
-  if(state?.privateBrowsing||state?.privateDesktop||!state?.capabilities?.messageBadges||!getMessagePreferences().shortcuts)return [];
-  return legacyMessageProviders(apps).filter(provider=>localStorage.getItem('atma-badge-offer-'+provider)!=='dismissed');
-}
 async function setSiteBadges(providers,enabled){
   if(state?.privateBrowsing||state?.privateDesktop)return;
-  const current=flattenApps(apps).filter(item=>item.type!=='system'&&providers.includes(messageProvider(item.url)));
-  const before=current.map(item=>[item.messageNotifications,item.messageNotificationsChoice]);
-  for(const item of current){item.messageNotifications=enabled;item.messageNotificationsChoice=true;}
+  const current=flattenApps(apps).filter(item=>item.type!=='system'&&item.messageNotificationsPrivate!==true&&providers.includes(messageProvider(item.url)));
+  const before=current.map(item=>[item.messageNotifications,item.messageNotificationsChoice,item.messageNotificationsPrivate]);
+  for(const item of current){item.messageNotifications=enabled;item.messageNotificationsChoice=true;item.messageNotificationsPrivate=false;}
   try{
     await saveApps('public',{layoutChanged:false,render:false});
   }catch(error){
-    current.forEach((item,index)=>{[item.messageNotifications,item.messageNotificationsChoice]=before[index];});
+    current.forEach((item,index)=>{[item.messageNotifications,item.messageNotificationsChoice,item.messageNotificationsPrivate]=before[index];});
     throw error;
   }
   messageContext++;
@@ -2165,31 +2168,6 @@ async function setSiteBadges(providers,enabled){
   if(!enabled)paintMessageCounts(Object.fromEntries(Object.entries(messageCounts).filter(([provider])=>!providers.includes(provider))));
   paintShortcutCounts();
   paintMessageStatuses();
-}
-function renderBadgeOffer(card,status){
-  $('badge-offer')?.remove();
-  const providers=pendingBadgeChoices();
-  if(!providers.length)return;
-  const offer=document.createElement('div');offer.id='badge-offer';offer.className='setting-card';
-  const prompt=document.createElement('span');
-  const names=providers.map(provider=>localization.t(provider==='avito'?'Авито':'ВКонтакте'));
-  const sites=Intl.ListFormat?new Intl.ListFormat(document.documentElement.lang||'ru').format(names):names.join(', ');
-  prompt.textContent=localization.t('Включить счётчики для {sites}?',{sites});
-  const accept=document.createElement('button'),dismiss=document.createElement('button');
-  accept.textContent=localization.t('Включить');
-  dismiss.innerHTML=icon('close');dismiss.setAttribute('aria-label',localization.t('Закрыть'));
-  accept.addEventListener('click',async()=>{
-    if(providers.join(',')!==pendingBadgeChoices().join(','))return;
-    try{
-      await setSiteBadges(providers,true);
-      if(panel==='notifications')renderPanel();
-    }catch{status.textContent='Не удалось сохранить настройку.';}
-  });
-  dismiss.addEventListener('click',()=>{
-    for(const provider of providers)localStorage.setItem('atma-badge-offer-'+provider,'dismissed');
-    offer.remove();
-  });
-  offer.append(prompt,accept,dismiss);card.before(offer);
 }
 function renderNotificationSettings() {
   const root=$('sheet-content');
@@ -2222,7 +2200,7 @@ function renderNotificationSettings() {
         status.textContent='Не удалось сохранить настройку.';
       }finally{
         refresh();
-        if(card.isConnected){renderBadgeOffer(card,status);paintMessageStatuses();}
+        if(card.isConnected)paintMessageStatuses();
       }
     });
   }
@@ -2231,16 +2209,24 @@ function renderNotificationSettings() {
   const perSite=document.createElement('p');perSite.className='sheet-note';
   perSite.textContent='Счётчики по сайтам';
   root.append(appearanceBack('Настройки','settings'),card,status,note);
-  renderBadgeOffer(card,status);
-  // Include previously pinned shortcuts, whose old quick-add default was off.
+
+  // Other sites appear here only once they have provided an explicit count.
   if(!state?.privateDesktop&&!state?.privateBrowsing){
     const sites=document.createElement('div');sites.className='setting-card notification-sites';
-    const shortcutsFor=provider=>flattenApps(apps).filter(app=>app.type!=='system'&&messageProvider(app.url)===provider);
-    for(const [provider,name] of [['vk','ВКонтакте'],['avito','Авито']]){
+    const shortcutsFor=provider=>flattenApps(apps).filter(app=>app.type!=='system'&&app.messageNotificationsPrivate!==true&&messageProvider(app.url)===provider);
+    const others=new Set(Object.keys(messageReadings).filter(key=>key.startsWith('site:')&&messageReadings[key].status==='ready'));
+    for(const app of flattenApps(apps)){
+      const key=messageProvider(app.url);
+      if(key?.startsWith('site:')&&app.messageNotificationsChoice===true&&app.messageNotificationsPrivate===false)others.add(key);
+    }
+    const siteNames=[['vk','ВКонтакте'],['avito','Авито'],...[...others].sort().map(key=>[key,key.slice(5)])];
+    for(const [provider,name] of siteNames){
       const shortcuts=shortcutsFor(provider);
       if(!shortcuts.length)continue;
       const row=document.createElement('label');row.className='setting-row notification-switch';
-      const text=document.createElement('span');text.textContent=localization.t(name);
+      const text=document.createElement('span');
+      if(provider.startsWith('site:')){text.dataset.noTranslate='';text.textContent=name;}
+      else text.textContent=localization.t(name);
       const detail=document.createElement('small');detail.dataset.messageSite=provider;detail.dataset.noTranslate='';
       text.append(detail);
       const toggle=document.createElement('input');toggle.type='checkbox';toggle.setAttribute('role','switch');
@@ -2249,7 +2235,6 @@ function renderNotificationSettings() {
         if(state?.privateDesktop||state?.privateBrowsing)return;
         try{
           await setSiteBadges([provider],toggle.checked);
-          renderBadgeOffer(card,status);
         }catch{
           toggle.checked=shortcutsFor(provider).some(messagesEnabled);
           status.textContent='Не удалось сохранить настройку.';
@@ -2346,7 +2331,7 @@ function openAddShortcut() {
 function renderAppForm(app,field) {
   const editorPanel=panel,version=++appEditorVersion;
   const scope=editorScope,key=vaultKey;
-  const destination=editorFolder;
+  const destination=editorFolder,messagePrivate=scope==='private'||state?.privateBrowsing===true||app?.messageNotificationsPrivate===true;
   const submitLabel=app?(field==='icon'?'Установить':'Сохранить'):destination?'Добавить ярлык':scope==='private'?'Добавить на приватный стол':'Добавить на рабочий стол';
   const selectedIcon=normalizeShortcutIconStyle(app?.iconStyle);
   const initialPhoto=shortcutPhotoSource(app?.iconPhoto);
@@ -2375,8 +2360,9 @@ function renderAppForm(app,field) {
   gallery.addEventListener('change',event=>{
     if(field==='icon'&&event.target===photoRadio)$('sheet-content').scrollTop=0;
   });
-  let previousMessageProvider=app?messageProvider(app.url):null;
-  const updateMessageChoice=()=>{const raw=urlInput.value.trim(),value=/^[a-z][\w+.-]*:/i.test(raw)?raw:`https://${raw}`;const provider=messageProvider(value),supported=scope==='public'&&Boolean(provider);$('message-choice').hidden=!supported;messageToggle.disabled=!supported;if(supported&&provider!==previousMessageProvider){messageToggle.checked=defaultMessageNotifications(poolFor(scope),value);previousMessageProvider=provider;}};
+  let previousMessageProvider=app?messageProvider(app.url):null,messageChoiceChanged=false;
+  messageToggle.addEventListener('change',()=>{messageChoiceChanged=true;});
+  const updateMessageChoice=()=>{const raw=urlInput.value.trim(),value=/^[a-z][\w+.-]*:/i.test(raw)?raw:`https://${raw}`;const provider=messageProvider(value),supported=!messagePrivate&&Boolean(provider);$('message-choice').hidden=!supported;messageToggle.disabled=!supported;if(provider!==previousMessageProvider){messageChoiceChanged=false;if(supported)messageToggle.checked=defaultMessageNotifications(poolFor(scope),value);previousMessageProvider=provider;}};
   urlInput.addEventListener('input',updateMessageChoice);updateMessageChoice();
   $('app-form').addEventListener('submit', async event => {
     event.preventDefault(); reportError(''); const form = new FormData(event.currentTarget); let url;
@@ -2414,7 +2400,7 @@ function renderAppForm(app,field) {
     const stockArtwork=sameURL&&bundledShortcutArtwork(app);
     const iconUrl=iconStyle==='site'&&!stockArtwork?await resolveShortcutIcon({url:url.href,iconUrl:sameURL?app.iconUrl:''}):sameURL?app.iconUrl||'':'';
     if(panel!==editorPanel||version!==appEditorVersion||scope==='private'&&(!vaultKey||vaultKey!==key))return;
-    const entry = { ...app, iconUrl, iconStyle, id: app?.id || `custom-${crypto.randomUUID()}`, name, url: url.href, color: app?.color || '#337b96', custom: Boolean(app?.custom||!app||!sameURL), messageNotifications: scope==='public'&&Boolean(messageProvider(url.href)&&form.get('messageNotifications')), messageNotificationsChoice:true };
+    const entry = { ...app, iconUrl, iconStyle, id: app?.id || `custom-${crypto.randomUUID()}`, name, url: url.href, color: app?.color || '#337b96', custom: Boolean(app?.custom||!app||!sameURL), messageNotifications: !messagePrivate&&!state?.privateBrowsing&&Boolean(messageProvider(url.href)&&form.get('messageNotifications')),messageNotificationsPrivate:messagePrivate||state?.privateBrowsing===true, messageNotificationsChoice:messageChoiceChanged||!form.get('messageNotifications')||messagePrivate||state?.privateBrowsing===true||Boolean(sameURL&&app?.messageNotificationsChoice) };
     if(iconPhoto)entry.iconPhoto=iconPhoto;else delete entry.iconPhoto;
     delete entry.profileId;
     if (!entry.name) return;
@@ -2678,7 +2664,7 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden)resumeArtw
 $('lock-private').addEventListener('click',lockVault);
 window.addEventListener('storage',event=>{
   if(event.key===APPEARANCE_KEY){appearance=parseAppearance(event.newValue);applyAppearance();renderApps();if(panel==='folder')renderFolder();if(panel==='appearance')updateAppearanceControls();if(panel==='app-icon')renderAppIconPicker();}
-  if(event.key==='atma-preview-apps'&&event.newValue&&!gesture){try{apps=JSON.parse(event.newValue);renderApps();updateQuickAdd();}catch{}}
+  if(event.key==='atma-preview-apps'&&event.newValue&&!gesture){try{apps=migratePublicMessageNotifications(JSON.parse(event.newValue));renderApps();updateQuickAdd();}catch{}}
   if(event.key==='atma-preview-vault'){try{vaultRecord=JSON.parse(event.newValue);}catch{}lockVault();pinEpoch++;firstPin=null;pinDigits='';pinBusy=false;if(panel==='pin')renderPIN();}
 });
 $('address-form').addEventListener('submit', event => {

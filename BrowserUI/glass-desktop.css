@@ -209,24 +209,21 @@ body[data-theme] .desktop-controls .page-dots {
   width: fit-content;
   max-width: 100%;
   margin-inline: auto;
-  border-radius: 999px;
-  background: var(--glass-dock);
   color: var(--desktop-contrast);
-  box-shadow: var(--glass-bevel), 0 1px 5px var(--glass-shade);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
+}
+body[data-wallpaper-tone=light] .desktop-controls .page-dots { color: #181818 }
+body[data-wallpaper-tone=dark] .desktop-controls .page-dots { color: #f7f7f7 }
+body[data-wallpaper-tone=light] .desktop-controls .page-dots button:not(.private-dot)::before {
+  box-shadow: 0 0 2px #fff9;
+}
+body[data-wallpaper-tone=dark] .desktop-controls .page-dots button:not(.private-dot)::before {
+  box-shadow: 0 0 2px #000b;
 }
 body[data-theme] .desktop-controls:has(.private-incognito-shortcut:not([hidden])) .page-dots {
   max-width: calc(100% - 92px);
 }
 body[data-theme] .desktop-controls .page-dots button.active::before { width: 6px }
 body[data-theme] .desktop-controls .page-dots:empty { visibility: hidden }
-body[data-theme] .desktop-controls .page-dots:has(button:only-child) {
-  background: none;
-  box-shadow: none;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-}
 body[data-theme] .desktop-search-dismiss {
   background: var(--desktop-search-veil);
   -webkit-backdrop-filter: blur(29px) saturate(1.25);

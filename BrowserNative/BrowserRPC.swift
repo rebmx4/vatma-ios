@@ -99,8 +99,7 @@ extension BrowserController: WKScriptMessageHandlerWithReply {
             }
             return
         case "message-badges":
-            guard let requested = body["providers"] as? [String], requested.count <= 2,
-                  requested.allSatisfy({ ["vk", "avito"].contains($0) }) else {
+            guard let requested = body["providers"] as? [String], BrowserUnread.isValidRequest(requested) else {
                 throw BrowserFailure.invalid("Unsupported message badge request.")
             }
             Task { [weak self] in

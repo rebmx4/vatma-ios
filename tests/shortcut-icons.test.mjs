@@ -45,7 +45,7 @@ test('quick add enables a supported public shortcut count without prompting for 
   const f=setup();f.context.state.url='https://m.vk.ru/feed';f.context.api=async()=>({url:f.context.state.url,title:'ВКонтакте',iconUrl:''});
   await f.context.saveCurrentSite();
   assert.equal(f.context.apps[0].messageNotifications,true);
-  assert.equal(f.context.apps[0].messageNotificationsChoice,true);
+  assert.equal(f.context.apps[0].messageNotificationsChoice,false);
   assert.deepEqual(f.effects,[['icon','https://m.vk.ru/feed'],['save','data:image/png;base64,site-icon']]);
 });
 test('pinning from an incognito session never opts a site into message counts',async()=>{

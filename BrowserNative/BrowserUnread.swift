@@ -20,10 +20,26 @@ final class BrowserUnread: NSObject, WKScriptMessageHandler {
     }
 
     static func provider(for url: URL?) -> String? {
-        guard let url, url.scheme == "https", let host = url.host?.lowercased() else { return nil }
+        guard let url, url.scheme == "https", let host = url.host?.lowercased(), url.user == nil, url.password == nil,
+              url.port == nil || url.port == 443 else { return nil }
         if ["vk.com", "vk.ru"].contains(where: { host == $0 || host.hasSuffix("." + $0) }) { return "vk" }
         if host == "avito.ru" || host.hasSuffix(".avito.ru") { return "avito" }
-        return nil
+        // Unrecognized sites are independent HTTPS origins. A number must be
+        // explicitly labelled by the site's navigation in the isolated world.
+        guard host.utf8.count <= 253,
+              host.range(of: #"(?:^|\.)(?:vk\.(?:com|ru)|avito\.ru)\."#, options: .regularExpression) == nil,
+              host.range(of: #"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]*$"#, options: .regularExpression) != nil
+        else { return nil }
+        return "site:" + host
+    }
+
+    static func isValidRequest(_ keys: [String]) -> Bool {
+        guard keys.count <= 34 else { return false }
+        return keys.allSatisfy { key in
+            if key == "vk" || key == "avito" { return true }
+            guard key.hasPrefix("site:"), key.utf8.count <= 258 else { return false }
+            return provider(for: URL(string: "https://" + String(key.dropFirst(5)))) == key
+        }
     }
 
     func interruptObservation() {
@@ -85,14 +101,14 @@ final class BrowserUnread: NSObject, WKScriptMessageHandler {
         }
     }
 
-    private func read(_ source: String, in view: WKWebView) async -> Any? {
+    private func read(_ source: String, in view: WKWebView, timeout: TimeInterval) async -> Any? {
         await withCheckedContinuation { continuation in
             let pending = PendingRead()
             pending.continuation = continuation
             view.evaluateJavaScript(source, in: nil, in: .defaultClient) { result in
                 pending.finish(try? result.get())
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { pending.finish(nil) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { pending.finish(nil) }
         }
     }
 
@@ -107,16 +123,22 @@ final class BrowserUnread: NSObject, WKScriptMessageHandler {
         let request = generation
         var watching = Set<String>()
         let tabs = browser.model.workspaceTabs.reversed().filter { !$0.isPrivate && !$0.isPrivateDesktop }
-        let openProviders = Set(tabs.compactMap { tab in
-            Self.provider(for: URL(string: tab.url)) ?? Self.provider(for: browser.renderers[tab.id]?.url)
-        })
+        let byProvider = Dictionary(grouping: tabs) { tab in
+            Self.provider(for: browser.renderers[tab.id]?.url ?? URL(string: tab.url)) ?? ""
+        }
+        let openProviders = Set(byProvider.keys)
         var result = Self.retainedCounts(known, providers: providers, openProviders: openProviders)
         var statuses: [String: String] = [:]
-        for provider in providers.sorted() {
+        // Bound the additional time spent on suspended general sites, even
+        // with many tabs. A healthy renderer usually replies within one frame.
+        let priority = ["vk", "avito"].filter { providers.contains($0) }
+        let declared = providers.filter { $0.hasPrefix("site:") && openProviders.contains($0) }.sorted()
+        let additionalTimeout = min(0.8, 1.6 / Double(max(1, declared.count)))
+        for provider in priority + declared {
+            let generic = provider.hasPrefix("site:")
             let priorSource = latest[provider]
-            let siteTabs = tabs.filter { tab in
-                Self.provider(for: URL(string: tab.url)) == provider || Self.provider(for: browser.renderers[tab.id]?.url) == provider
-            }
+            let siteTabs = byProvider[provider] ?? []
+            if generic { result.removeValue(forKey: provider) }
             var candidates = siteTabs.filter { tab in
                 guard let view = browser.renderers[tab.id], !view.isLoading, !tab.loading, tab.error == nil else { return false }
                 return Self.provider(for: view.url) == provider
@@ -137,12 +159,12 @@ final class BrowserUnread: NSObject, WKScriptMessageHandler {
                 }
             }
             var found = false
-            for tab in candidates.prefix(4) {
+            for tab in candidates.prefix(generic ? 1 : 4) {
                 guard request == generation, !browser.model.active.isPrivateDesktop, !browser.model.active.isPrivate,
                       UIApplication.shared.applicationState == .active else { return (visibleKnown(providers: providers), [:]) }
                 guard let view = browser.renderers[tab.id], let page = view.url, Self.provider(for: page) == provider else { continue }
-                watching.insert(tab.id)
-                guard let raw = await read(source, in: view) else {
+                if !generic { watching.insert(tab.id) }
+                guard let raw = await read(source, in: view, timeout: generic ? additionalTimeout : 0.8) else {
                     if !found { statuses[provider] = "error" }
                     continue
                 }
@@ -150,12 +172,13 @@ final class BrowserUnread: NSObject, WKScriptMessageHandler {
                       browser.model.workspaceTabs.contains(where: { $0.id == tab.id && !$0.isPrivate && !$0.isPrivateDesktop && !$0.loading && $0.error == nil }),
                       let value = raw as? [String: Any], value["provider"] as? String == provider,
                       let count = value["count"] as? Int, (0...999).contains(count) else { continue }
-                if !found && (selectedSource == nil || tab.id == selectedSource || known[provider] == nil) {
+                if !found && (selectedSource == nil || tab.id == selectedSource || (!generic && known[provider] == nil)) {
                     found = true
                     result[provider] = count
                     statuses[provider] = "ready"
                     // Retain this choice on return to the desktop unless another tab just changed.
                     if latest[provider] == priorSource { latest[provider] = tab.id }
+                    if generic { break }
                 }
             }
         }

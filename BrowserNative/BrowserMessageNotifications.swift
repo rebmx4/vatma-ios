@@ -13,6 +13,7 @@ final class BrowserMessageNotifications {
     private var preferenceRevision: [String: Int] = [:]
     private var revision = 0
     private var pendingOperation: Task<Void, Never>?
+    private var requestingDefaultAlerts = false
 
     var preferences: [String: Bool] {
         ["shortcuts": defaults.object(forKey: prefix + "shortcuts") as? Bool ?? true,
@@ -56,10 +57,11 @@ final class BrowserMessageNotifications {
         defaults.set(enabled, forKey: prefix + key)
         if key == "alerts" {
             revision += 1
+            let providers = Array(previous.keys) + ["avito", "vk"]
             previous = [:]
             if !enabled {
-                removeAlerts(["avito", "vk"])
-                enqueue { [weak self] in self?.removeAlerts(["avito", "vk"]) }
+                removeAlerts(providers)
+                enqueue { [weak self] in self?.removeAlerts(providers) }
             }
         }
         if key == "appIcon" {
@@ -88,7 +90,7 @@ final class BrowserMessageNotifications {
 
     func interruptAlerts() {
         revision += 1
-        removeAlerts(["avito", "vk"])
+        removeAlerts(Array(previous.keys) + ["avito", "vk"])
     }
 
     func canPresent(_ identifier: String) -> Bool {
@@ -104,9 +106,37 @@ final class BrowserMessageNotifications {
         }.sorted()
     }
 
+    // Shortcut badges do not require iOS permission. Ask once in context,
+    // after an ordinary, pinned site has actually produced a message count.
+    private func enableDefaultAlertsIfNeeded(in browser: BrowserController) {
+        let key = prefix + "alerts"
+        guard !requestingDefaultAlerts, defaults.object(forKey: key) == nil,
+              preferences["shortcuts"] == true, !previous.isEmpty else { return }
+        requestingDefaultAlerts = true
+        let pendingVersion = preferenceRevision["alerts"]
+        Task { [weak self, weak browser] in
+            guard let self else { return }
+            defer { self.requestingDefaultAlerts = false }
+            var settings = await self.center.notificationSettings()
+            guard let browser, self.preferenceRevision["alerts"] == pendingVersion,
+                  self.preferences["shortcuts"] == true, !self.previous.isEmpty,
+                  UIApplication.shared.applicationState == .active,
+                  !browser.model.active.isPrivate, !browser.model.active.isPrivateDesktop else { return }
+            if settings.authorizationStatus == .notDetermined {
+                _ = try? await self.center.requestAuthorization(options: [.alert, .badge])
+                settings = await self.center.notificationSettings()
+            }
+            guard self.preferenceRevision["alerts"] == pendingVersion, self.defaults.object(forKey: key) == nil,
+                  self.preferences["shortcuts"] == true, settings.authorizationStatus != .notDetermined else { return }
+            self.defaults.set(self.permitted("alerts", settings), forKey: key)
+            browser.publish()
+        }
+    }
+
     func update(_ counts: [String: Int], in browser: BrowserController) {
         let old = previous
         previous = counts
+        enableDefaultAlertsIfNeeded(in: browser)
         let version = revision
         desiredBadge = counts.values.reduce(0, +)
         let cleared = old.keys.filter { (old[$0] ?? 0) > 0 && (counts[$0] ?? 0) == 0 }
@@ -124,7 +154,7 @@ final class BrowserMessageNotifications {
                       let current = self.previous[provider], current > 0 else { continue }
                 let localization = BrowserLocalization(language: browser.interfaceLanguage)
                 let content = UNMutableNotificationContent()
-                content.title = provider == "vk" ? "VK" : "Avito"
+                content.title = provider == "vk" ? "VK" : provider == "avito" ? "Avito" : String(provider.dropFirst(5))
                 content.body = localization.label("messages.new")
                 let request = UNNotificationRequest(identifier: self.prefix + provider, content: content, trigger: nil)
                 try? await self.center.add(request)

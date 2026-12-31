@@ -2,7 +2,59 @@
   const providerOf = host => /(^|\.)vk\.(com|ru)$/i.test(host) ? 'vk'
     : /(^|\.)avito\.ru$/i.test(host) ? 'avito' : null;
   const provider = providerOf(location.hostname);
-  if (location.protocol !== 'https:' || !provider || !document.querySelectorAll) return null;
+  if (location.protocol !== 'https:' || location.port || !document.querySelectorAll) return null;
+
+  // Generic sites must declare the unread message count on a navigation control.
+  // No page text, child badges, message content, or mutation observer is used.
+  if (!provider) {
+    const host = location.hostname.toLowerCase();
+    if (/(?:^|\.)(?:vk\.(?:ru|com)|avito\.ru)\./i.test(host)) return null;
+    const conversationRoute = /(?:^|\/)(?:thread|threads|conversation|conversations|dialog|dialogs|chat|chats|inbox)(?:\/|$)|(?:^|\/)(?:messages?|messenger|mail|direct)\/.+/i;
+    if (conversationRoute.test(location.pathname) ||
+        /(?:^|[?&#])(?:sel|peer|chat|dialog|conversation|thread|channel)(?:_?id)?[=/]/i.test(location.search + location.hash)) return null;
+    const navigation = 'header, nav, [role="navigation"], [role="banner"], [role="tablist"]';
+    const controls = 'button[aria-label], a[href][aria-label], [role="button"][aria-label], [role="link"][aria-label], [role="tab"][aria-label], ' +
+      'button[data-unread-messages], a[href][data-unread-messages], [role="button"][data-unread-messages], [role="link"][data-unread-messages], [role="tab"][data-unread-messages]';
+    const conversation = '[role="log"], [data-marker*="conversation" i], [data-testid*="conversation" i], [class*="message-body" i], [class*="message-text" i], [class*="chat-item" i], [class*="thread" i], [class*="inbox" i], [class*="conversation" i]';
+    const messageRoute = /^\/(?:account\/|profile\/|user\/)?(?:messages?|messenger|mail|inbox|direct(?:\/inbox)?|im)\/?$/i;
+    const labels = [
+      /^#\s+unread\s+messages?$|^messages?\s+#\s+unread$|^messages?\s+unread\s+#$/i,
+      /^#\s+непрочитанн[а-яё]*\s+сообщени[а-яё]*$|^сообщени[а-яё]*\s+#\s+непрочитанн[а-яё]*$/i,
+      /^#\s+mensajes?\s+no\s+leídos?$|^mensajes?\s+#\s+no\s+leídos?$/i,
+      /^#\s+ungelesene[nr]?\s+nachrichten?$|^nachrichten?\s+#\s+ungelesen$/i,
+      /^#\s+messages?\s+non\s+lus?$|^messages?\s+#\s+non\s+lus?$/i,
+      /^#\s+mensage(?:m|ns)\s+não\s+lidas?$|^mensage(?:m|ns)\s+#\s+não\s+lidas?$/i,
+      /^#\s+messagg[io]\s+non\s+lett[io]$|^messagg[io]\s+#\s+non\s+lett[io]$/i,
+      /^#\s*条?\s*未读消息$|^未读消息\s*#\s*条?$|^消息\s*#\s*条?\s*未读$/,
+      /^읽지\s*않은\s*메시지\s*#\s*개?$|^#\s*개?\s*읽지\s*않은\s*메시지$|^메시지\s*#\s*개?\s*읽지\s*않음$/,
+      /^未読(?:の)?メッセージ\s*#\s*件?$|^#\s*件?\s*(?:の)?未読メッセージ$|^メッセージ\s*#\s*件?\s*未読$/,
+    ];
+    function explicitCount(value) {
+      const label = String(value || '').trim();
+      if (label.length > 85) return null;
+      const numbers = label.match(/\d+/g);
+      if (numbers?.length !== 1 || numbers[0].length > 3) return null;
+      const words = label.replace(/\d+/g, '#').replace(/[(),:]/g, ' ').replace(/\s+/g, ' ').trim();
+      return labels.some(pattern => pattern.test(words)) ? Number(numbers[0]) : null;
+    }
+    const counts = [];
+    for (const control of document.querySelectorAll(controls)) {
+      if (!control.matches?.('button,a[href],[role="button"],[role="link"],[role="tab"]') ||
+          !control.closest(navigation) || control.closest(conversation) ||
+          control.hidden || control.closest('[hidden], [aria-hidden="true"], [aria-busy="true"]')) continue;
+      const href = control.getAttribute('href') || control.closest('a[href]')?.getAttribute('href');
+      if (href) {
+        let target;
+        try { target = new URL(href, location.href); } catch { continue; }
+        if (target.origin !== location.origin || target.username || target.password ||
+            !messageRoute.test(target.pathname) || target.search || target.hash) continue;
+      }
+      const data = control.getAttribute('data-unread-messages');
+      const count = data !== null && /^\d{1,3}$/.test(data) ? Number(data) : explicitCount(control.getAttribute('aria-label'));
+      if (count !== null) counts.push(count);
+    }
+    return counts.length ? {provider:'site:' + host, count:Math.max(...counts)} : null;
+  }
 
   // Read only the site's message navigation controls. Ignore thread links and previews.
   const path = provider === 'vk' ? /^\/(?:im|mail|messenger)\/?$/i : /^\/(?:profile\/)?(?:messenger|messages)\/?$/i;
