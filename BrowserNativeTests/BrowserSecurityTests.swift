@@ -29,6 +29,24 @@ final class BrowserSecurityTests: XCTestCase {
                        "two words & more")
     }
 
+    func testCopiedAddressAcrossLineBreaksKeepsTheHostPathAndParameters() throws {
+        let expected = "https://www.youtube.com/live/Example_123?si=demo_Ab7-Example"
+        for input in ["https://\nwww.youtube.com/live/Example_123?\nsi=demo_Ab7-Example", "https:// www.youtube.com/live/Example_123? si=demo_Ab7-Example"] {
+            XCTAssertEqual(try AddressResolver.resolve(input, engine: "google").absoluteString, expected)
+        }
+        XCTAssertEqual(try AddressResolver.resolve("https://example.com/path? a=one%20two&b=C%2B%2B#section", engine: "google").absoluteString,
+                       "https://example.com/path?a=one%20two&b=C%2B%2B#section")
+        for input in ["https://ex ample.com/", "https://exa\nmple.com/", "https://\nuser:pass@example.com", "ftp://\nexample.com", "https://"] {
+            XCTAssertThrowsError(try AddressResolver.resolve(input, engine: "google"), input)
+        }
+        let query = "  find these links with spaces  "
+        let search = try AddressResolver.resolve(query, engine: "google")
+        XCTAssertEqual(URLComponents(url: search, resolvingAgainstBaseURL: false)?.queryItems?.first?.value, query.trimmingCharacters(in: .whitespaces))
+        XCTAssertThrowsError(try AddressResolver.resolve("find these\nlinks", engine: "google"))
+        let nested = "https://example.com/path?next=https://nested.example/?q=2&b=3#fragment?query=1"
+        XCTAssertEqual(try AddressResolver.resolve(nested, engine: "google").absoluteString, nested)
+    }
+
     func testCookieIdentityIncludesProfileDomainPathAndName() {
         let root = CookieIdentity.id(profile: "one", domain: ".example.com", path: "/", name: "sid")
         XCTAssertNotEqual(root, CookieIdentity.id(profile: "one", domain: ".example.com", path: "/admin", name: "sid"))

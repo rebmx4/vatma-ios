@@ -9,6 +9,7 @@ import {renderBrowserHistory} from './history-view.js';
 import {observeDesktopViewport} from './desktop-viewport.js';
 import {selectAddressOnFirstTap} from './address-selection.js';
 import {addressSuggestions, installAddressSuggestions} from './address-suggestions.js';
+import {normalizeAddressInput,isInvalidAddressInput,installAddressPaste} from './address-input.js';
 import {previewCookieRequest} from './assets/cookie-rpc.js';
 import {previewMediaRequest} from './assets/media-rpc.js';
 import {renderMediaPlayer} from './assets/media-ui.js';
@@ -366,10 +367,10 @@ function reportError(message) {
   status.textContent = localization.t(message);
   status.hidden = !message;
 }
-async function action(name, data = {}) {
+async function action(name, data = {}, {report=true} = {}) {
   const version=++stateActionVersion;
   try { const result = await api(name, data); if(version===stateActionVersion)consume(result); return result; }
-  catch (error) { reportError(error.message); throw error; }
+  catch (error) { if(report)reportError(error.message); throw error; }
 }
 const shortcutIcons=createWebsiteIconLoader((kind,url)=>api('site-resource',{kind,url}));
 observeLocalArtwork(document.body);
@@ -748,6 +749,8 @@ async function pollMessageBadges(){
 }
 async function newBrowserTab(){
  setEditing(false);
+ $('address').blur();
+ $('incognito-address').blur();
  try{await action('tabs/new');chooseDesktopSurface(null);$('address').value='';}catch{}
 }
 async function newIncognitoTab({sourceTabId}={}){
@@ -1677,9 +1680,33 @@ function renderFolder() {
   });
   animatePositions($('sheet-content'),previous);
 }
-async function launch(url,scope='public',options={}) {
-  setEditing(false);
-  try { await action('open', { url, webApp:state?.mode==='browse'&&Boolean(state.webApp), privateDesktop:scope==='private', ...options }); $('address').blur(); } catch {}
+function setAddressError(input,message='') {
+  const status=$(input.id+'-error');
+  if(!status)return;
+  status.textContent=message?localization.t(message):'';
+  status.hidden=!message;
+  if(message){
+    input.setAttribute('aria-invalid','true');
+    const suggestions=$(input.id==='incognito-address'?'incognito-suggestions':'address-suggestions');
+    if(suggestions)suggestions.hidden=true;
+  }else input.removeAttribute('aria-invalid');
+}
+let addressLaunchPending=false;
+async function launch(value,scope='public',options={},input=$('address')) {
+  if(addressLaunchPending)return false;
+  const url=normalizeAddressInput(value);
+  if(!url||input.dataset?.invalidPastedAddress||isInvalidAddressInput(url)){setAddressError(input,'Введите корректный адрес сайта.');return false;}
+  setAddressError(input);
+  addressLaunchPending=true;
+  try {
+    setEditing(false);
+    const result=await action('open', { url, webApp:state?.mode==='browse'&&Boolean(state.webApp), privateDesktop:scope==='private', ...options },{report:false});
+    if(result?.mode!=='browse')throw new Error('Navigation did not open');
+    input.blur();
+    closeDesktopSearch();
+    return true;
+  }catch{setAddressError(input,'Не удалось открыть страницу. Попробуйте ещё раз.');return false;}
+  finally{addressLaunchPending=false;}
 }
 async function launchShortcut(app,scope='public') {
   if(scope==='private'&&!vaultKey)return;
@@ -2658,12 +2685,21 @@ $('address-form').addEventListener('submit', event => {
   event.preventDefault(); const value = $('address').value.trim(); if (!value) return;
   const scope=shortcutDestination(),matching=document.body.dataset.surface==='home'?flattenApps(poolFor(scope)).find(app=>[app.name,appLabel(app)].some(name=>name.toLocaleLowerCase()===value.toLocaleLowerCase())):null;
   document.body.classList.remove('address-submit-hold');
-  closeDesktopSearch();
-  if(matching)activate(matching,scope);else launch(value,scope);
+  if(matching){closeDesktopSearch();activate(matching,scope);}else launch(value,scope);
 });
 function holdSubmitLayout(input,button,className){
   let timer,touchSubmitted=false;
-  const release=()=>{clearTimeout(timer);touchSubmitted=false;document.body.classList.remove(className);};
+  const release=()=>{
+    clearTimeout(timer);touchSubmitted=false;document.body.classList.remove(className);
+    document.removeEventListener('click',consumeTouchClick,true);
+    document.removeEventListener('pointerdown',release,true);
+  };
+  const consumeTouchClick=event=>{
+    if(!touchSubmitted||event.detail===0)return;
+    // The click can be retargeted when native navigation changes the layout
+    // before pointerup. Consume the submitted touch even over another button.
+    event.preventDefault();event.stopImmediatePropagation();release();
+  };
   button.addEventListener('pointerdown',event=>{
     if(document.activeElement!==input)return;
     document.body.classList.add(className);
@@ -2671,18 +2707,27 @@ function holdSubmitLayout(input,button,className){
     // The native keyboard can start closing before click and move the whole WebKit viewport.
     // Submit on the touch start while the button is still in its original position.
     if(event.pointerType==='touch'){
-      event.preventDefault();touchSubmitted=true;button.form.requestSubmit(button);
+      event.preventDefault();touchSubmitted=true;
+      document.addEventListener('click',consumeTouchClick,true);
+      document.addEventListener('pointerdown',release,true);
+      button.form.requestSubmit(button);
     }
   });
+  button.addEventListener('touchstart',event=>{if(touchSubmitted&&event.cancelable)event.preventDefault();},{passive:false});
   button.addEventListener('mousedown',event=>{if(document.activeElement===input)event.preventDefault();});
-  button.addEventListener('pointercancel',release);
-  button.addEventListener('click',event=>{if(touchSubmitted)event.preventDefault();setTimeout(release,0);});
+  button.addEventListener('pointercancel',()=>{document.body.classList.remove(className);if(!touchSubmitted)release();});
+  button.addEventListener('click',()=>{if(!touchSubmitted)setTimeout(release,0);});
 }
 holdSubmitLayout($('address'),$('address-go'),'address-submit-hold');
 holdSubmitLayout($('incognito-address'),$('incognito-form').querySelector('button[type=submit]'),'incognito-submit-hold');
 selectAddressOnFirstTap($('address'), $('address-clear'));
 selectAddressOnFirstTap($('incognito-address'), $('incognito-address-clear'));
 for (const [inputId, listId] of [['address','address-suggestions'],['incognito-address','incognito-suggestions']]) {
+  const input=$(inputId);
+  input.addEventListener('input',()=>{delete input.dataset.invalidPastedAddress;setAddressError(input);});
+  input.addEventListener('blur',()=>{if(input.hasAttribute('aria-invalid'))setAddressError(input);});
+  installAddressPaste(input,()=>{input.dataset.invalidPastedAddress='true';setAddressError(input,'Введите корректный адрес сайта.');});
+  document.addEventListener('atma-address-context-change',()=>{delete input.dataset.invalidPastedAddress;setAddressError(input);});
   let editingTabID;
   const reset = installAddressSuggestions($(inputId), $(listId), {
     suggest: value => {
@@ -2694,7 +2739,7 @@ for (const [inputId, listId] of [['address','address-suggestions'],['incognito-a
       const scope=shortcutDestination();
       if (result.kind === 'tab') selectBrowserTab(result.entry.id);
       else if (result.kind === 'shortcut') launchShortcut(result.entry,scope);
-      else launch(result.query,scope);
+      else launch(result.query,scope,{},input);
     },
     editing: editing => {
       if (editing) editingTabID = state?.activeTabId;
@@ -2705,13 +2750,15 @@ for (const [inputId, listId] of [['address','address-suggestions'],['incognito-a
   });
   document.addEventListener('atma-address-context-change', reset);
 }
-$('incognito-form').addEventListener('submit',event=>{event.preventDefault();const value=$('incognito-address').value.trim();if(!value)return;$('incognito-address').blur();$('incognito-address').value='';launch(value,hasPrivateWorkspace()?'private':'public',{webApp:false});});
+$('incognito-form').addEventListener('submit',async event=>{event.preventDefault();const input=$('incognito-address'),value=input.value.trim();if(!value)return;if(await launch(value,hasPrivateWorkspace()?'private':'public',{webApp:false},input))input.value='';});
 $('end-incognito').addEventListener('click',async()=>{try{await action('tabs/private/close');chooseDesktopSurface(state.activeTabId);$('incognito-address').value='';}catch{}});
 $('address').addEventListener('input', () => { if (document.body.hasAttribute('data-desktop-search')) renderDesktopQuickAccess(); });
 $('settings').addEventListener('click', () => setPanel('settings'));
 $('pin-site').addEventListener('click',()=>saveCurrentSite());
 $('tabs-button').addEventListener('click',()=>{setEditing(false);if(workspaceTabs().length)setPanel('tabs');else newBrowserTab();});
 $('new-tab-button').addEventListener('click',newBrowserTab);
+$('desktop-new-tab').innerHTML=icon('plus');
+$('desktop-new-tab').addEventListener('click',newBrowserTab);
 const desktopDone=$('edit-apps');
 let doneTouch;
 desktopDone.addEventListener('pointerdown',event=>{
@@ -2748,6 +2795,7 @@ function showDesktopAfterNavigation(tabId){
   desktopPage=hasPrivateWorkspace()?Math.max(desktopPage,privatePageStart):0;
   chooseDesktopSurface(tabId);
   $('address').value='';
+  document.dispatchEvent?.(new Event('atma-address-context-change'));
   renderApps();
   showDesktopPage(desktopPage);
 }

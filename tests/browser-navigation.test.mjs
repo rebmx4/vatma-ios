@@ -9,7 +9,7 @@ function setup(){
  const nodes=new Map(),documentEvents=new Map(),effects=[],timers=new Map();let timerId=0;
  class Element{constructor(){this.events=new Map();this.value='typed address';}addEventListener(name,fn){this.events.set(name,fn);}setPointerCapture(){}closest(selector){return selector==='.home'?get('home'):null;}}
  const get=id=>{if(!nodes.has(id))nodes.set(id,new Element());return nodes.get(id);};
- const context={Element,Math,Date,DESKTOP_HOLD_MS:Number(source.match(/DESKTOP_HOLD_MS\s*=\s*(\d+)/)[1]),setTimeout:fn=>{const id=++timerId;timers.set(id,fn);return id;},clearTimeout:id=>timers.delete(id),$:get,state:{activeTabId:'active',mode:'browse',tabs:[{id:'active'}]},editing:false,panel:null,gesture:null,desktopPage:2,
+ const context={Element,Math,Date,icon:name=>name,DESKTOP_HOLD_MS:Number(source.match(/DESKTOP_HOLD_MS\s*=\s*(\d+)/)[1]),setTimeout:fn=>{const id=++timerId;timers.set(id,fn);return id;},clearTimeout:id=>timers.delete(id),$:get,state:{activeTabId:'active',mode:'browse',tabs:[{id:'active'}]},editing:false,panel:null,gesture:null,desktopPage:2,
  document:{body:{dataset:{surface:'home'}},querySelector:()=>get('home'),addEventListener:(name,fn)=>documentEvents.set(name,fn)},
  action:async name=>effects.push(['action',name]),setPanel:name=>effects.push(['panel',name]),saveCurrentSite:()=>effects.push(['pin']),
  newBrowserTab:()=>effects.push(['new-tab']),setEditing:value=>{context.editing=value;effects.push(['editing',value]);},
@@ -19,6 +19,13 @@ function setup(){
  const click=async id=>{const handler=get(id).events.get('click');assert.equal(typeof handler,'function','Missing button action: '+id);await handler();};
  return{context,effects,get,click,documentEvents,runHolds:()=>{const work=[...timers.values()];timers.clear();work.forEach(fn=>fn());}};
 }
+test('desktop and browser plus buttons each create exactly one new tab',async()=>{
+ const f=setup();
+ for(const id of ['desktop-new-tab','new-tab-button']){
+  await f.click(id);
+  assert.deepEqual(f.effects.splice(0),[['new-tab']]);
+ }
+});
 test('back, tab start, forward, reload and Home retain distinct actions',async()=>{
  const f=setup();for(const id of ['go-back','go-start','go-forward','refresh','go-home'])await f.click(id);
  assert.deepEqual(f.effects.filter(e=>e[0]==='action'),[['action','back'],['action','tabs/start'],['action','forward'],['action','refresh'],['action','home']]);

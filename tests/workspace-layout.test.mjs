@@ -17,7 +17,7 @@ test('double-tap layout shifts top icons down and bottom icons up without changi
 
 test('a second double tap restores saved positions, including after an app restart',()=>{
   const source=fs.readFileSync(new URL('../BrowserUI/app.js',import.meta.url),'utf8');
-  const start=source.indexOf('function toggleDesktopAlignment()'),end=source.indexOf("$('apps').addEventListener('pointerdown'",start);
+  const start=source.indexOf('function toggleDesktopAlignment()'),end=source.indexOf("document.querySelector('.home').addEventListener('pointerdown'",start);
   assert.ok(start>0&&end>start);
   const saved=new Map(),context={apps:[shortcut('top',0),shortcut('next',5),shortcut('bottom',19)],
     alignmentSnapshot:null,ALIGNMENT_SNAPSHOT_KEY:'alignment',gridMetrics:()=>({columns:4,rows:5}),

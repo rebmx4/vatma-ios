@@ -1,4 +1,7 @@
 export default {
+  "Введите в поле ваш запрос": "Enter your search in the field below",
+  "Введите корректный адрес сайта.": "Enter a valid website address.",
+  "Не удалось открыть страницу. Попробуйте ещё раз.": "Couldn’t open the page. Try again.",
   "Включить счётчики для {sites}?": "Enable badges for {sites}?",
   "Включить": "Enable",
   "Счётчик выключен": "Badge disabled",

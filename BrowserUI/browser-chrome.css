@@ -36,6 +36,20 @@ body[data-theme] :is(.address-entry,#incognito-form,.downloads-search) {
 }
 body[data-theme] :is(.address-entry,#incognito-form,.downloads-search):focus-within { background:var(--chrome-input-focus) }
 .address-entry { position:relative }
+#incognito-address-error { position:static; flex:none; margin-bottom:7px }
+.address-form:has(.address-error:not([hidden])) #address-suggestions,
+.incognito-card:has(.address-error:not([hidden])) #incognito-suggestions { display:none }
+.address-error[hidden] { display:none }
+.address-error {
+  position:absolute; inset:auto 0 calc(100% + 7px); z-index:3;
+  padding:10px 13px; border:1px solid #bc4141; border-radius:12px;
+  background:#fff4f4; color:#8d2323; box-shadow:0 3px 14px #0002;
+  font-size:calc(13px * var(--text-scale,1)); line-height:1.35; text-align:left;
+}
+body[data-theme=dark] .address-error { background:#372121; color:#ffd5d5; border-color:#975252 }
+body[data-surface=site] .address-form:not(:focus-within) .address-error:not([hidden]) {
+  inset:0; display:flex; align-items:center; pointer-events:none; padding:5px 10px;
+}
 .browser-nav button[data-press-active] { z-index:2 }
 .page-load-progress {
   position:absolute; inset:0; overflow:hidden; border-radius:inherit; pointer-events:none;

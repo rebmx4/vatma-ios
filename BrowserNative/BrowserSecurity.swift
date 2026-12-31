@@ -19,9 +19,21 @@ enum AddressResolver {
     ]
 
     static func resolve(_ input: String, engine: String) throws -> URL {
-        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let explicitHTTP = trimmed.range(of: "^https?://", options: [.regularExpression, .caseInsensitive]) != nil
+        let text = explicitHTTP ? normalizedCopiedAddress(trimmed) : trimmed
         guard !text.isEmpty, !text.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
             throw BrowserFailure.invalid("Enter an address or search query.")
+        }
+        if explicitHTTP {
+            guard let separator = text.range(of: "://") else {
+                throw BrowserFailure.invalid("Invalid HTTP(S) address or embedded credentials.")
+            }
+            let authority = text[separator.upperBound...].prefix { !"/?#".contains($0) }
+            guard !authority.isEmpty, !authority.contains(where: { $0.isWhitespace || $0 == "\\" }) else {
+                throw BrowserFailure.invalid("Invalid HTTP(S) address or embedded credentials.")
+            }
+            return try validated(text)
         }
         if let colon = text.firstIndex(of: ":"), !text[..<colon].contains(".") {
             let scheme = String(text[..<colon]).lowercased()
@@ -42,6 +54,16 @@ enum AddressResolver {
         components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         guard let url = components.url else { throw BrowserFailure.invalid("Invalid search query.") }
         return url
+    }
+
+    private static func normalizedCopiedAddress(_ input: String) -> String {
+        let normalized = input.replacingOccurrences(of: "^(https?://)[ \\r\\n]+", with: "$1", options: [.regularExpression, .caseInsensitive])
+        let fragment = normalized.firstIndex(of: "#") ?? normalized.endIndex
+        guard let query = normalized.firstIndex(of: "?"), query < fragment else { return normalized }
+        let start = normalized.index(after: query)
+        let parameters = String(normalized[start..<fragment])
+            .replacingOccurrences(of: "^[ \\r\\n]+(?=[^\\s&#=]+=)", with: "", options: .regularExpression)
+        return String(normalized[..<start]) + parameters + String(normalized[fragment...])
     }
 
     static func isSearchResults(_ url: URL) -> Bool {

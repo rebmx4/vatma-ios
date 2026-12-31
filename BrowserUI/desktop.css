@@ -376,6 +376,37 @@ body[data-theme] .desktop-controls .page-dots button.active {
   height:44px; margin-inline:46px;
 }
 
+.desktop-new-tab {
+  --desktop-new-tab-size: 48px;
+  position: absolute;
+  right: max(0px, calc(var(--chrome-control-right, 22px) + (var(--chrome-control-size, 54px) - var(--desktop-new-tab-size)) / 2 - var(--desktop-page-gutter)));
+  top: 50%;
+  transform: translateY(-50%);
+  width: var(--desktop-new-tab-size);
+  height: var(--desktop-new-tab-size);
+  padding: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: var(--desktop-contrast);
+  background: var(--glass-face, var(--desktop-surface));
+  box-shadow: var(--chrome-rim);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+}
+
+.desktop-new-tab svg {
+  width: 22px;
+  height: 22px;
+}
+
+body:not(.editing):not([data-desktop-search]) .desktop-controls:has(.desktop-new-tab) .page-dots {
+  max-width: calc(100% - 116px);
+  margin-inline: auto;
+}
+
+body:is(.editing, [data-desktop-search]) .desktop-new-tab { display: none; }
+
 .desktop-controls .page-dots button:not(.private-dot)::before {
   content: '';
   width: 6px;
@@ -668,6 +699,16 @@ body[data-desktop-search] .home :is(.desktop-pages, .desktop-controls) {
   .desktop-controls .page-dots, body[data-theme] .desktop-controls .page-dots button {
     height: 28px;
   }
+  .desktop-new-tab {
+    --desktop-new-tab-size: 34px;
+    top: calc(50% - 3px);
+  }
+  .desktop-new-tab::before {
+    content: '';
+    position: absolute;
+    inset: 0 -5px;
+  }
+  .desktop-new-tab svg { width: 19px; height: 19px; }
 
   .desktop-dock-grid > * {
     min-height: 60px;

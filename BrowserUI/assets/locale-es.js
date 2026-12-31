@@ -1,4 +1,7 @@
 export default {
+  "Введите в поле ваш запрос": "Escribe tu búsqueda en el campo de abajo",
+  "Введите корректный адрес сайта.": "Introduce una dirección web válida.",
+  "Не удалось открыть страницу. Попробуйте ещё раз.": "No se pudo abrir la página. Vuelve a intentarlo.",
   "Включить счётчики для {sites}?": "¿Activar los contadores de {sites}?",
   "Включить": "Activar",
   "Счётчик выключен": "Contador desactivado",

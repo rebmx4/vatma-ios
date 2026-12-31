@@ -13,6 +13,14 @@ body[data-surface=blank] :is(.home,.wallpaper){display:none}
 body[data-theme][data-surface=blank] .browser-bar{background:var(--appearance-chrome)}
 body[data-theme][data-surface=blank] :is(.nav-button,.step-device){color:var(--ink)}
 body[data-theme][data-surface=blank] .home-indicator{background:var(--appearance-muted)}
+.new-tab-hint {
+ display:none;position:absolute;inset:auto 12px calc(100% + 12px);
+ margin:0;text-align:center;pointer-events:none;
+ color:var(--chrome-muted,#535762);font-size:calc(14px * var(--text-scale,1));line-height:1.35;
+}
+body[data-surface=blank] .address-form:has(#address:placeholder-shown) .new-tab-hint {
+ display:block;
+}
 
 .overlay.tabs-overlay .sheet{
  --tabs-backdrop:#000;--tabs-tile:#252525;--tabs-active:#333;--tabs-section:#202020;
