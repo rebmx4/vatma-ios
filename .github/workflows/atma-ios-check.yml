@@ -1,6 +1,6 @@
 {
-  "name": "ATMA 44 • native Release build only",
-  "run-name": "ATMA 44 • device build only • no simulator tests",
+  "name": "ATMA 45 • native Release build only",
+  "run-name": "ATMA 45 • device build only • no simulator tests",
   "on": {
     "workflow_dispatch": {
       "inputs": {
@@ -8,7 +8,7 @@
           "description": "Source branch or exact SHA to check",
           "required": true,
           "type": "string",
-          "default": "a941947eeebdf5124de9f33428dae8064a03a238"
+          "default": "f17cf372801abf948f4177df7f3499a08e960344"
         },
         "test_scope": {
           "description": "iPhone and iPad Release compilation without simulator tests",
@@ -46,12 +46,12 @@
       },
       "steps": [
         {
-          "name": "Pin build-only source 44",
+          "name": "Pin build-only source 45",
           "env": {
             "REV": "${{ inputs.revision }}",
             "SCOPE": "${{ inputs.test_scope }}"
           },
-          "run": "test \"$REV\" = \"a941947eeebdf5124de9f33428dae8064a03a238\" && test \"$SCOPE\" = \"build-only\""
+          "run": "test \"$REV\" = \"f17cf372801abf948f4177df7f3499a08e960344\" && test \"$SCOPE\" = \"build-only\""
         },
         {
           "name": "Checkout requested source",
@@ -70,7 +70,7 @@
         },
         {
           "name": "Build Release and verify bundle, target families and source",
-          "run": "set -euo pipefail\ntest \"$(git rev-parse HEAD)\" = \"a941947eeebdf5124de9f33428dae8064a03a238\"\nexport HOMEBREW_CACHE=\"$GITHUB_WORKSPACE/.cache/homebrew\"\nmkdir -p out .cache/tmp\npython3 -B release/validate.py --report out/source-validation.json\nif ! command -v xcodegen >/dev/null; then brew install xcodegen; fi\nxcodegen generate --spec project.yml\nplutil -lint BrowserResources/Info.plist BrowserResources/PrivacyInfo.xcprivacy\nplutil -lint BrowserResources/*.lproj/InfoPlist.strings\nxcodebuild build -project ATMA.xcodeproj -scheme ATMA -configuration Release -destination 'generic/platform=iOS' -derivedDataPath \"$GITHUB_WORKSPACE/.cache/derived-device\" CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION=44 2>&1 | tee out/release-device.log\npython3 - <<'PY'\nimport plistlib, pathlib, json, subprocess\napp = pathlib.Path('.cache/derived-device/Build/Products/Release-iphoneos/ATMA.app')\np = plistlib.loads((app/'Info.plist').read_bytes())\nassert (app/p['CFBundleExecutable']).stat().st_size > 0\nassert p['CFBundleIdentifier']=='ru.atma.browser' and p['CFBundleShortVersionString']=='1.0.6' and str(p['CFBundleVersion'])=='44'\nassert set(p['UIDeviceFamily'])=={1,2}\nsha = subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()\nassert sha=='a941947eeebdf5124de9f33428dae8064a03a238'\npathlib.Path('out/release-build.json').write_text(json.dumps(dict(revision=sha,mode='build-only',version='1.0.6',build=44,simulatorTests='not run',deviceFamilies=p['UIDeviceFamily'])))\npathlib.Path('out/verified-commit.txt').write_text(sha+'\\n')\nPY\necho 'Native Release build for iPhone and iPad succeeded. No simulator tests were run in this job.' >> \"$GITHUB_STEP_SUMMARY\""
+          "run": "set -euo pipefail\ntest \"$(git rev-parse HEAD)\" = \"f17cf372801abf948f4177df7f3499a08e960344\"\nexport HOMEBREW_CACHE=\"$GITHUB_WORKSPACE/.cache/homebrew\"\nmkdir -p out .cache/tmp\npython3 -B release/validate.py --report out/source-validation.json\nif ! command -v xcodegen >/dev/null; then brew install xcodegen; fi\nxcodegen generate --spec project.yml\nplutil -lint BrowserResources/Info.plist BrowserResources/PrivacyInfo.xcprivacy\nplutil -lint BrowserResources/*.lproj/InfoPlist.strings\nxcodebuild build -project ATMA.xcodeproj -scheme ATMA -configuration Release -destination 'generic/platform=iOS' -derivedDataPath \"$GITHUB_WORKSPACE/.cache/derived-device\" CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION=45 2>&1 | tee out/release-device.log\npython3 - <<'PY'\nimport plistlib, pathlib, json, subprocess\napp = pathlib.Path('.cache/derived-device/Build/Products/Release-iphoneos/ATMA.app')\np = plistlib.loads((app/'Info.plist').read_bytes())\nassert (app/p['CFBundleExecutable']).stat().st_size > 0\nassert p['CFBundleIdentifier']=='ru.atma.browser' and p['CFBundleShortVersionString']=='1.0.6' and str(p['CFBundleVersion'])=='45'\nassert set(p['UIDeviceFamily'])=={1,2}\nsha = subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()\nassert sha=='f17cf372801abf948f4177df7f3499a08e960344'\npathlib.Path('out/release-build.json').write_text(json.dumps(dict(revision=sha,mode='build-only',version='1.0.6',build=45,simulatorTests='not run',deviceFamilies=p['UIDeviceFamily'])))\npathlib.Path('out/verified-commit.txt').write_text(sha+'\\n')\nPY\necho 'Native Release build for iPhone and iPad succeeded. No simulator tests were run in this job.' >> \"$GITHUB_STEP_SUMMARY\""
         },
         {
           "name": "Record native device build evidence",
